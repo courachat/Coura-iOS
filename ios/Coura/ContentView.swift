@@ -187,6 +187,7 @@ struct SessionRunner: ViewModifier {
                     for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent }) == true {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
+                    for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
                     for mid in inbox.delivered {
                         for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {
                             chats.setStatus("delivered", message: mid, peer: c.id)

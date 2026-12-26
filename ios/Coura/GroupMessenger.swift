@@ -97,5 +97,19 @@ enum GroupMessenger {
         return delivered
     }
 
+    // Leaving: every other member is told (GroupManager.notifyMemberLeft), then the group goes from
+    // this phone.
+    static func notifyLeft(groupId gid: String, members: [String], me: Identity, relays: RelayPool) async {
+        await withTaskGroup(of: Void.self) { group in
+            for m in members where m != me.id {
+                group.addTask {
+                    let payload: [String: Any] = ["type": "group-member-left", "from": me.id, "to": m, "groupId": gid,
+                                                  "ts": nowMs(), "id": UUID().uuidString.lowercased()]
+                    _ = try? await Messenger.sendPayload(payload, to: m, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)
+                }
+            }
+        }
+    }
+
     private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 }

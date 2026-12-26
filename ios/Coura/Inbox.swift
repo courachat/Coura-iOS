@@ -20,6 +20,9 @@ final class Inbox: ObservableObject {
     private(set) var groupMessages: [GroupMessage] = []
     // Group messages of mine a member confirmed receiving: (groupId, messageId).
     private(set) var groupDelivered: [(String, String)] = []
+    // Members who left a group: (groupId, memberId), the member being the authenticated sender.
+    private(set) var membersLeft: [(String, String)] = []
+    func takeMembersLeft() -> [(String, String)] { defer { membersLeft = [] }; return membersLeft }
     // Wraps already opened: a Signal message can be decrypted only once.
     private var handled = Set<String>()
     // Group messages that arrived before their sender's key (Android parks them the same way):
@@ -82,6 +85,8 @@ final class Inbox: ObservableObject {
                 if !openGroupMessage(gid: gid, sender: env.from, body: body, id: mid, ts: ts, store: store) {
                     parked.append((gid, env.from, body, mid, ts))
                 }
+            case "group-member-left":
+                if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:
                 continue
             }

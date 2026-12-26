@@ -21,6 +21,8 @@ final class GroupStore: ObservableObject {
         var messages: [Message]
         var unread: Int
         var muted: Bool? = nil
+        var createdAt: Int64? = nil
+        var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
     }
 
@@ -48,7 +50,7 @@ final class GroupStore: ObservableObject {
             groups[i].description = description
         } else {
             groups.append(Group(id: id, name: name, adminId: adminId, members: members, description: description,
-                                messages: [], unread: 0))
+                                messages: [], unread: 0, createdAt: Int64(Date().timeIntervalSince1970 * 1000)))
         }
         save()
     }
@@ -72,6 +74,31 @@ final class GroupStore: ObservableObject {
     func markRead(_ id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }), groups[i].unread > 0 else { return }
         groups[i].unread = 0
+        save()
+    }
+
+    func setMuted(_ muted: Bool, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[i].muted = muted
+        save()
+    }
+
+    func clear(_ id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[i].messages = []
+        groups[i].unread = 0
+        save()
+    }
+
+    // A member left: off the roster (Android handles "group-member-left" the same way).
+    func removeMember(_ member: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[i].members.removeAll { $0 == member }
+        save()
+    }
+
+    func delete(_ id: String) {
+        groups.removeAll { $0.id == id }
         save()
     }
 

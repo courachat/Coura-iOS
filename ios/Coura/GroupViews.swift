@@ -4,6 +4,7 @@ import SwiftUI
 // COURA's wallpaper, the bubbles with the sender's name in their color, the writing bar.
 struct GroupChatView: View {
     let groupId: String
+    var onInfo: () -> Void = {}
     @EnvironmentObject var account: Account
     @EnvironmentObject var groups: GroupStore
     @EnvironmentObject var chats: ChatStore
@@ -25,14 +26,20 @@ struct GroupChatView: View {
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                ProfileAvatar(id: groupId, name: group?.name ?? "", size: 40, isGroup: true)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(group?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                    let n = group?.members.count ?? 0
-                    Text(n == 1 ? "1 member" : "\(n) members").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                // Avatar, name and size open the group info, as on Android.
+                HStack(spacing: 0) {
+                    ProfileAvatar(id: groupId, name: group?.name ?? "", size: 40, isGroup: true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(group?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        let n = group?.members.count ?? 0
+                        Text(n == 1 ? "1 member" : "\(n) members").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    }
+                    .padding(.leading, 12)
+                    Spacer()
                 }
-                .padding(.leading, 12)
-                Spacer()
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onInfo)
+                .accessibilityIdentifier("groupTitle")
                 Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))

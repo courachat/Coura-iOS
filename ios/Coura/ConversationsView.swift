@@ -13,7 +13,7 @@ struct MainView: View {
     @State private var showMenu = false
     @State private var showAddContact = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup, groupInfo(String) }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -49,7 +49,9 @@ struct MainView: View {
                 case .contactInfo(let id): ContactInfoView(peerId: id, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
-                case .group(let id): GroupChatView(groupId: id)
+                case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) })
+                // Leaving the group goes back to the list.
+                case .groupInfo(let id): GroupInfoView(groupId: id, onLeft: { path = [] })
                 // The new group replaces its creation screen: back goes to the list.
                 case .newGroup: NewGroupView(onCreated: { gid in path = [.group(gid)] })
                 case .profile: MyProfileView()
