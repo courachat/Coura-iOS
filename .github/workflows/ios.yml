@@ -40,10 +40,14 @@ jobs:
 
       - name: Build the app for the simulator
         working-directory: ios
+        # arm64 only: the runner is an Apple Silicon Mac and the core is built for aarch64-apple-ios-sim.
+        # On failure, the compiler's own messages (errors with their file and line) are printed.
         run: |
           xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
-            -configuration Debug -derivedDataPath build \
-            -destination 'generic/platform=iOS Simulator' build | tail -n 40
+            -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            -destination 'generic/platform=iOS Simulator' build > build.log 2>&1 \
+            || { grep -E "error:" -A3 build.log | head -n 80; tail -n 30 build.log; exit 1; }
+          tail -n 5 build.log
 
       - name: Run it and take a screenshot
         run: |
