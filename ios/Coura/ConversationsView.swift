@@ -11,6 +11,7 @@ struct MainView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab = "chats"
     @State private var showMenu = false
+    @State private var showAddContact = false
     // Screens on top of the main one, as Android's navigation back stack.
     enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup }
     @State private var path: [Route] = []
@@ -22,7 +23,7 @@ struct MainView: View {
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab()
-                    case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) })
+                    case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) }, onAdd: { showAddContact = true })
                     case "coura": FilesTab()
                     default:
                         ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
@@ -39,6 +40,7 @@ struct MainView: View {
                 if showMenu {
                     OverflowMenu(tab: tab, onClose: { showMenu = false }, onSelect: menuAction)
                 }
+                if showAddContact { ContactDialog(onClose: { showAddContact = false }) }
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
@@ -86,6 +88,7 @@ struct MainView: View {
         case "profile": path.append(.profile)
         case "settings": path.append(.settings)
         case "new_group": path.append(.newGroup)
+        case "add_contact": showAddContact = true
         // Set by hand: leaves "System".
         case "theme": settings.themeMode = scheme == .dark ? .light : .dark
         case "airplane": settings.airplane.toggle()
@@ -163,7 +166,7 @@ struct ConversationList: View {
     }
 
     var body: some View {
-        let all: [Item] = (chats.conversations.map { Item.chat($0) } + groups.groups.map { Item.group($0) }).sorted { $0.ts > $1.ts }
+        let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }).sorted { $0.ts > $1.ts }
         let shown = filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all
         if all.isEmpty {
             VStack(spacing: 0) {

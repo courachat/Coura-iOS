@@ -133,7 +133,15 @@ final class SendTests: XCTestCase {
         app.buttons["chatMenu"].tap()
         sleep(1)
         shot("64-chat-menu.png")
+        // Not saved yet: "Add to contacts" opens the New contact dialog with the ID filled in.
         app.descendants(matching: .any).matching(identifier: "chatMenu-contact").firstMatch.tap()
+        let contactName = app.textFields["contactName"]
+        XCTAssertTrue(contactName.waitForExistence(timeout: 5))
+        contactName.typeText("Android")
+        shot("64b-new-contact.png")
+        app.buttons["contactSave"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "chatTitle").firstMatch.tap()
         sleep(1)
         shot("65-contact-info.png")
         app.swipeUp()

@@ -19,6 +19,10 @@ final class ChatStore: ObservableObject {
         var unread: Int
         // Optional so the file written by earlier versions still reads.
         var muted: Bool? = nil
+        // A conversation once written in stays in the list after its content is cleared; a contact
+        // saved without any message does not appear there.
+        var started: Bool? = nil
+        var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
         var lastText: String { messages.last.map { ($0.sent ? "You: " : "") + $0.text } ?? "" }
@@ -44,10 +48,11 @@ final class ChatStore: ObservableObject {
         if let i = conversations.firstIndex(where: { $0.id == peer }) {
             guard !conversations[i].messages.contains(where: { $0.id == message.id }) else { return }
             conversations[i].messages.append(message)
+            conversations[i].started = true
             conversations[i].messages.sort { $0.ts < $1.ts }
             if !message.sent { conversations[i].unread += 1 }
         } else {
-            conversations.append(Conversation(id: peer, name: peer, messages: [message], unread: message.sent ? 0 : 1))
+            conversations.append(Conversation(id: peer, name: peer, messages: [message], unread: message.sent ? 0 : 1, started: true))
         }
         save()
     }
@@ -62,6 +67,17 @@ final class ChatStore: ObservableObject {
     func markRead(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }), conversations[i].unread > 0 else { return }
         conversations[i].unread = 0
+        save()
+    }
+
+    // A saved contact: its conversation takes the nickname, and exists even with no message yet
+    // (the Contacts tab and "New conversation" list it).
+    func saveContact(id: String, name: String) {
+        if let i = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[i].name = name
+        } else {
+            conversations.append(Conversation(id: id, name: name, messages: [], unread: 0))
+        }
         save()
     }
 

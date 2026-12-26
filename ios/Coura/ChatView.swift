@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var showMenu = false
     @State private var showClear = false
+    @State private var showAddContact = false
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -56,7 +57,8 @@ struct ChatView: View {
                          onClose: { showMenu = false }) { id in
                     showMenu = false
                     switch id {
-                    case "contact": onContactInfo()
+                    case "contact":
+                        if (conv?.name ?? peerId) != peerId { onContactInfo() } else { showAddContact = true }
                     case "clear": showClear = true
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
                     default: break
@@ -64,6 +66,7 @@ struct ChatView: View {
                 }
             }
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
+            if showAddContact { ContactDialog(prefillId: peerId, onClose: { showAddContact = false }) }
         }
     }
 

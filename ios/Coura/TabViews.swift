@@ -36,9 +36,11 @@ struct CallsTab: View {
 struct ContactsTab: View {
     @EnvironmentObject var chats: ChatStore
     let onOpen: (String) -> Void
+    var onAdd: () -> Void = {}
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            let contacts = chats.conversations.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            // Saved contacts: the ones given a nickname.
+            let contacts = chats.conversations.filter { $0.name != $0.id }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             if contacts.isEmpty {
                 EmptyState(asset: "ic_contacts", title: "No contacts", message: "Your contacts\nwill appear here")
             } else {
@@ -63,7 +65,7 @@ struct ContactsTab: View {
                     .padding(.top, 8)
                 }
             }
-            SquareFab(systemName: "plus") {}
+            SquareFab(systemName: "plus", action: onAdd)
                 .padding(16)
         }
     }
