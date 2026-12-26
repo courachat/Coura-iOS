@@ -26,6 +26,8 @@ targets:
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Generated/include
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/Libs
         OTHER_LDFLAGS: -lcoura_core
+        # No app icon yet (COURA's comes with the App Store setup).
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         # Ad-hoc signing ("Sign to Run Locally"): no Apple account needed in the simulator, and the
         # Keychain refuses unsigned apps there. A real iPhone will need the developer account.
         CODE_SIGN_IDENTITY: "-"
