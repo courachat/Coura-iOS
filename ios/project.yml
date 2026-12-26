@@ -26,5 +26,34 @@ targets:
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Generated/include
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/Libs
         OTHER_LDFLAGS: -lcoura_core
-        # Simulator builds need no signing; a real iPhone will (Apple developer account).
-        CODE_SIGNING_ALLOWED: NO
+        # Ad-hoc signing ("Sign to Run Locally"): no Apple account needed in the simulator, and the
+        # Keychain refuses unsigned apps there. A real iPhone will need the developer account.
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+  # Drives the app's screens in the simulator (CI), with screenshots.
+  CouraUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: CouraUITests
+    dependencies:
+      - target: Coura
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.courachat.coura.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: Coura
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
+schemes:
+  Coura:
+    build:
+      targets:
+        Coura: all
+        CouraUITests: [test]
+    test:
+      targets:
+        - CouraUITests

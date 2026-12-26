@@ -38,28 +38,22 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Build the app for the simulator
+      # Builds the app and its UI tests, then drives the app in a simulator (CouraUITests): each test
+      # writes its screenshots to out/. arm64 only: the runner is an Apple Silicon Mac and the core is
+      # built for aarch64-apple-ios-sim. On failure, the compiler's and the tests' own messages are
+      # printed.
+      - name: Build and run the UI tests in the simulator
         working-directory: ios
-        # arm64 only: the runner is an Apple Silicon Mac and the core is built for aarch64-apple-ios-sim.
-        # On failure, the compiler's own messages (errors with their file and line) are printed.
         run: |
-          xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
-            -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            -destination 'generic/platform=iOS Simulator' build > build.log 2>&1 \
-            || { grep -E "error:" -A3 build.log | head -n 80; tail -n 30 build.log; exit 1; }
-          tail -n 5 build.log
-
-      - name: Run it and take a screenshot
-        run: |
+          mkdir -p ../out
           UDID=$(xcrun simctl list devices available | grep -m1 -E "iPhone [0-9]+ " | grep -oE "[0-9A-F-]{36}")
           echo "Simulator: $UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" ios/build/Build/Products/Debug-iphonesimulator/Coura.app
-          xcrun simctl launch "$UDID" org.courachat.coura
-          sleep 15
-          mkdir -p out
-          xcrun simctl io "$UDID" screenshot out/screen.png
+          TEST_RUNNER_SCREENSHOTS_DIR="$GITHUB_WORKSPACE/out" \
+          xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
+            -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            -destination "id=$UDID" test > build.log 2>&1 \
+            || { grep -E "error:|failed|XCTAssert" -A3 build.log | head -n 100; tail -n 40 build.log; exit 1; }
+          grep -E "Test Case|Executed" build.log | tail -n 10
 
       - name: Keep the screenshot
         if: always()
