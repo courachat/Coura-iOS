@@ -116,9 +116,10 @@ struct ChatBackground: View {
     var body: some View {
         let dark = scheme == .dark
         let ink = dark ? Color(hex: 0x5B8FD6, alpha: 0.05) : Color(hex: 0x8DBDEB, alpha: 0.13)
+        // The tile goes in as a symbol, tinted by foregroundStyle (a resolved image's own shading
+        // is ignored for this vector asset).
         Canvas { ctx, size in
-            var tile = ctx.resolve(Image("coura_motifs").renderingMode(.template))
-            tile.shading = .color(ink)
+            guard let tile = ctx.resolveSymbol(id: 0) else { return }
             let side: CGFloat = 480
             var y: CGFloat = 0
             while y < size.height {
@@ -129,6 +130,9 @@ struct ChatBackground: View {
                 }
                 y += side
             }
+        } symbols: {
+            Image("coura_motifs").renderingMode(.template).resizable()
+                .foregroundStyle(ink).frame(width: 480, height: 480).tag(0)
         }
         .background(dark ? Color(hex: 0x0E1A2B) : Color(hex: 0xE5F1FC))
         .clipped()
