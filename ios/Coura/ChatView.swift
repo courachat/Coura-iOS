@@ -196,22 +196,29 @@ struct DayLabel: View {
 // "Classic" bubble: 8 dp corners, the bottom one on the sender's side nearly square (2 dp).
 struct MessageBubble: View {
     let message: ChatStore.Message
-    // In a group: who wrote a received message, in their bright color (13 pt bold, as Android).
+    // In a group: who wrote a received message, in their bright color (13 pt bold, as Android),
+    // with their avatar beside the bubble. Inside a run from the same member the avatar keeps its
+    // place but is not drawn, so the bubbles stay aligned.
     var senderName: String? = nil
     var senderColor: Color = .clear
+    var avatarId: String? = nil
+    var showSender = true
     @EnvironmentObject var settings: AppSettings
     var body: some View {
-        HStack {
+        HStack(alignment: .top, spacing: 0) {
             if message.sent { Spacer(minLength: 60) }
-            VStack(alignment: .trailing, spacing: 2) {
-                if let senderName, !message.sent {
+            if !message.sent, let avatarId {
+                ProfileAvatar(id: avatarId, name: senderName ?? "", size: 32)
+                    .opacity(showSender ? 1 : 0)
+                    .padding(.top, 4).padding(.trailing, 6)
+            }
+            BubbleLayout {
+                if let senderName, !message.sent, showSender {
                     Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Text(message.text)
                     .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                     .foregroundStyle(message.sent ? .white : Palette.textWhite)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
                     Text(formatTimestamp(message.ts)).font(roboto(12))
@@ -219,7 +226,6 @@ struct MessageBubble: View {
                     if message.sent { Tick(status: message.status) }
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(UnevenRoundedRectangle(
                 topLeadingRadius: 8,
@@ -227,9 +233,32 @@ struct MessageBubble: View {
                 bottomTrailingRadius: message.sent ? 2 : 8,
                 topTrailingRadius: 8
             ).fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived))
+            // Same maximum width as Android's bubbles (305 dp).
+            .frame(maxWidth: 305, alignment: message.sent ? .trailing : .leading)
             if !message.sent { Spacer(minLength: 60) }
         }
         .padding(.horizontal, 12)
+    }
+}
+
+// A bubble's content: the lines stacked, the text at the start, the last one (time and ticks) at the
+// end; as wide as its widest line, never wider than offered, so a long text wraps.
+struct BubbleLayout: Layout {
+    var spacing: CGFloat = 2
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) }
+        let width = min(sizes.map(\.width).max() ?? 0, proposal.width ?? .infinity)
+        let height = sizes.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: width, height: height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for (i, sub) in subviews.enumerated() {
+            let size = sub.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let x = i == subviews.count - 1 ? bounds.maxX - size.width : bounds.minX
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: bounds.width, height: nil))
+            y += size.height + spacing
+        }
     }
 }
 

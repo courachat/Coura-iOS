@@ -45,9 +45,13 @@ struct GroupChatView: View {
                 ScrollView {
                     LazyVStack(spacing: 4) {
                         EncryptionBanner().padding(.top, 8)
-                        ForEach(group?.messages ?? []) { m in
+                        let msgs = group?.messages ?? []
+                        ForEach(Array(msgs.enumerated()), id: \.element.id) { i, m in
+                            // Name and avatar once per run of messages from the same member.
+                            let first = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
                             MessageBubble(message: .init(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status),
-                                          senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId))
+                                          senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
+                                          avatarId: m.senderId, showSender: first)
                                 .id(m.id)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
