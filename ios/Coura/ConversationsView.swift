@@ -11,7 +11,7 @@ struct MainView: View {
     @State private var tab = "chats"
     @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String) }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -41,7 +41,9 @@ struct MainView: View {
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
-                case .chat(let id): ChatView(peerId: id)
+                case .chat(let id): ChatView(peerId: id, onContactInfo: { path.append(.contactInfo(id)) })
+                // Deleting the conversation goes back to the list.
+                case .contactInfo(let id): ContactInfoView(peerId: id, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] })
                 case .profile: MyProfileView()

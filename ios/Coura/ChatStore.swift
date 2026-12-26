@@ -17,6 +17,9 @@ final class ChatStore: ObservableObject {
         var name: String
         var messages: [Message]
         var unread: Int
+        // Optional so the file written by earlier versions still reads.
+        var muted: Bool? = nil
+        var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
         var lastText: String { messages.last.map { ($0.sent ? "You: " : "") + $0.text } ?? "" }
     }
@@ -59,6 +62,26 @@ final class ChatStore: ObservableObject {
     func markRead(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }), conversations[i].unread > 0 else { return }
         conversations[i].unread = 0
+        save()
+    }
+
+    func setMuted(_ muted: Bool, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        conversations[i].muted = muted
+        save()
+    }
+
+    // The messages go, the conversation stays (Android clearConversation).
+    func clear(_ peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        conversations[i].messages = []
+        conversations[i].unread = 0
+        save()
+    }
+
+    // The conversation goes from the list (Android deleteConversation).
+    func delete(_ peer: String) {
+        conversations.removeAll { $0.id == peer }
         save()
     }
 

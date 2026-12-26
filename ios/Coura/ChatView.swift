@@ -5,15 +5,19 @@ import SwiftUI
 // ("classic" shape, 16 sp text, time and ticks), and the writing bar.
 struct ChatView: View {
     let peerId: String
+    var onContactInfo: () -> Void = {}
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
+    @State private var showMenu = false
+    @State private var showClear = false
 
     var body: some View {
         let conv = chats.conversation(peerId)
         VStack(spacing: 0) {
-            ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() })
+            ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
+                       onContactInfo: onContactInfo, onMenu: { showMenu = true })
             Divider().overlay(Palette.border)
             // The writing bar floats on the chat background, as on Android.
             VStack(spacing: 0) {
@@ -46,6 +50,21 @@ struct ChatView: View {
         .background(ChatBackground().ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId) }
+        .overlay {
+            if showMenu {
+                ChatMenu(known: (conv?.name ?? peerId) != peerId, muted: conv?.isMuted ?? false,
+                         onClose: { showMenu = false }) { id in
+                    showMenu = false
+                    switch id {
+                    case "contact": onContactInfo()
+                    case "clear": showClear = true
+                    case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
+                    default: break
+                    }
+                }
+            }
+            if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
+        }
     }
 
     private func send() {
@@ -87,6 +106,8 @@ struct ChatHeader: View {
     let peerId: String
     let name: String
     let onBack: () -> Void
+    var onContactInfo: () -> Void = {}
+    var onMenu: () -> Void = {}
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onBack) {
@@ -94,14 +115,23 @@ struct ChatHeader: View {
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
             }
             .accessibilityIdentifier("back")
-            ProfileAvatar(id: peerId, name: name, size: 40, fontSize: 16)
-            Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
-                .lineLimit(1).padding(.leading, 12)
-            Spacer()
+            // Avatar and name open the contact info, as on Android.
+            HStack(spacing: 0) {
+                ProfileAvatar(id: peerId, name: name, size: 40, fontSize: 16)
+                Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                    .lineLimit(1).padding(.leading, 12)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onContactInfo)
+            .accessibilityIdentifier("chatTitle")
             Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
                 .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
-            Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
-                .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            Button(action: onMenu) {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("chatMenu")
         }
         .padding(.horizontal, 4).padding(.vertical, 4)
         .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
@@ -268,5 +298,48 @@ struct SendGlyph: Shape {
         p.addLine(to: CGPoint(x: 2 * s, y: 14 * s))
         p.closeSubpath()
         return p.offsetBy(dx: rect.minX, dy: rect.minY)
+    }
+}
+
+// The chat's ⋮ menu, as Android's DropdownMenu there: a small card under the header's right corner,
+// 48 pt rows. Key mode reads like airplane mode in the main menu (OFF in grey).
+struct ChatMenu: View {
+    let known: Bool
+    let muted: Bool
+    let onClose: () -> Void
+    let onSelect: (String) -> Void
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onClose)
+            VStack(alignment: .leading, spacing: 0) {
+                item("contact", known ? "View contact" : "Add to contacts")
+                item("search", "Search")
+                item("clear", "Clear content")
+                item("mute", muted ? "Unmute" : "Mute")
+                Button { onSelect("keymode") } label: {
+                    (Text("Key mode:") + Text("OFF").foregroundColor(Palette.textMuted).font(roboto(15, .semibold)))
+                        .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                item("verify", "Verify security code")
+            }
+            .padding(.vertical, 8)
+            .fixedSize()
+            .background(RoundedRectangle(cornerRadius: 4).fill(Palette.dialogBg)
+                .shadow(color: .black.opacity(0.2), radius: 4, y: 2))
+            .padding(.top, 56).padding(.trailing, 8)
+        }
+    }
+
+    private func item(_ id: String, _ label: String) -> some View {
+        Button { onSelect(id) } label: {
+            Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chatMenu-" + id)
     }
 }

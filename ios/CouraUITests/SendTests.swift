@@ -130,6 +130,17 @@ final class SendTests: XCTestCase {
         app.buttons["conv-" + SendTests.androidId].tap()
         sleep(2)
         shot("63-dark-chat.png")
+        app.buttons["chatMenu"].tap()
+        sleep(1)
+        shot("64-chat-menu.png")
+        app.descendants(matching: .any).matching(identifier: "chatMenu-contact").firstMatch.tap()
+        sleep(1)
+        shot("65-contact-info.png")
+        app.swipeUp()
+        sleep(1)
+        shot("66-contact-info-end.png")
+        app.buttons["back"].tap()
+        sleep(1)
 
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
         let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch
