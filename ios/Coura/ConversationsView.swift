@@ -7,22 +7,23 @@ struct MainView: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
     @State private var tab = "chats"
-    @State private var openChat: String? = nil
-    @State private var newConversation = false
+    // Screens on top of the main one, as Android's navigation back stack.
+    enum Route: Hashable { case chat(String), newConversation }
+    @State private var path: [Route] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 AppHeader(showSearch: tab != "coura")
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab()
-                    case "contacts": ContactsTab(onOpen: { openChat = $0 })
+                    case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) })
                     case "coura": FilesTab()
                     default:
-                        ConversationList(onOpen: { openChat = $0 })
+                        ConversationList(onOpen: { path.append(.chat($0)) })
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
-                        FabButton { newConversation = true }
+                        FabButton { path.append(.newConversation) }
                             .padding(16)
                     }
                 }
@@ -30,11 +31,13 @@ struct MainView: View {
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count) { tab = $0 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
-            .navigationDestination(item: $openChat) { ChatView(peerId: $0) }
-            .navigationDestination(isPresented: $newConversation) { NewConversationView(onOpen: { id in
-                newConversation = false
-                openChat = id
-            }) }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .chat(let id): ChatView(peerId: id)
+                // The chat replaces "New conversation", as on Android: back goes to the list.
+                case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] })
+                }
+            }
             .toolbar(.hidden, for: .navigationBar)
         }
     }
