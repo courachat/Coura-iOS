@@ -38,7 +38,9 @@ final class SendTests: XCTestCase {
         app.buttons["newConvOpen"].tap()
 
         let message = app.textFields["messageField"]
-        XCTAssertTrue(message.waitForExistence(timeout: 40), "the ID is checked on the relays, then the chat opens")
+        let opened = message.waitForExistence(timeout: 40)
+        if !opened { shot("18-link-failed.png") }
+        XCTAssertTrue(opened, "the ID is checked on the relays, then the chat opens")
         message.tap()
         message.typeText("Hello from COURA iOS (\(Date().formatted(date: .omitted, time: .standard)))")
         app.buttons["sendMessage"].tap()
