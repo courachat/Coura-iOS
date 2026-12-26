@@ -39,3 +39,16 @@ final class CouraContainerTests: XCTestCase {
         XCTAssertTrue(k.contains { $0.isLowercase } && k.contains { $0.isUppercase } && k.contains { $0.isNumber })
     }
 }
+
+// A .coura made by the Android app (Files → Encrypt a file, key "InteropKey-2026", on a text file
+// "interop.txt"): the iPhone opens it to the same name and bytes.
+final class CouraAndroidInteropTests: XCTestCase {
+    func testOpensAnAndroidCoura() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "android-interop", withExtension: "coura"))
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let opened = try CouraContainer.decrypt(password: "InteropKey-2026", input: url, outputDir: outDir)
+        XCTAssertEqual(opened.name, "interop.txt")
+        XCTAssertEqual(String(data: try Data(contentsOf: opened.url), encoding: .utf8), "Hello from Android .coura interop test\n")
+    }
+}
