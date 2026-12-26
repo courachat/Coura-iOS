@@ -34,10 +34,11 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(idField.waitForExistence(timeout: 10))
         idField.tap()
         idField.typeText(SendTests.androidId)
+        shot("17-new-conversation.png")
         app.buttons["newConvOpen"].tap()
 
         let message = app.textFields["messageField"]
-        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertTrue(message.waitForExistence(timeout: 40), "the ID is checked on the relays, then the chat opens")
         message.tap()
         message.typeText("Hello from COURA iOS (\(Date().formatted(date: .omitted, time: .standard)))")
         app.buttons["sendMessage"].tap()

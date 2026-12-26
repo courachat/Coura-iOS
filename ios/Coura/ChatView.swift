@@ -236,22 +236,3 @@ struct InputBar: View {
     }
 }
 
-// Temporary: start a conversation with an ID (the real "New conversation" screen comes next).
-struct NewConversationView: View {
-    let onOpen: (String) -> Void
-    @State private var id = ""
-    var body: some View {
-        VStack(spacing: 16) {
-            TextField("COURA ID", text: $id)
-                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("newConvId")
-            Button("Open") { onOpen(id.trimmingCharacters(in: .whitespaces).uppercased()) }
-                .buttonStyle(.borderedProminent)
-                .disabled(id.count < 11)
-                .accessibilityIdentifier("newConvOpen")
-            Spacer()
-        }
-        .padding(24)
-    }
-}
