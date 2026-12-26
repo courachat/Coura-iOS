@@ -167,7 +167,7 @@ struct HelpView: View {
                 Text(item.title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
                 Text(item.desc).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
                 if let note = item.note {
-                    Text(note).font(roboto(13)).foregroundStyle(Palette.textMuted.opacity(0.8).fixedSize(horizontal: false, vertical: true)).lineSpacing(3).padding(.top, 1)
+                    Text(note).font(roboto(13)).foregroundStyle(Palette.textMuted.opacity(0.8)).fixedSize(horizontal: false, vertical: true).lineSpacing(3).padding(.top, 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
