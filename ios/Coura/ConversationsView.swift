@@ -13,19 +13,20 @@ struct MainView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                AppHeader()
+                AppHeader(showSearch: tab != "coura")
                 ZStack(alignment: .bottomTrailing) {
-                    if tab == "chats" {
+                    switch tab {
+                    case "calls": CallsTab()
+                    case "contacts": ContactsTab(onOpen: { openChat = $0 })
+                    case "coura": FilesTab()
+                    default:
                         ConversationList(onOpen: { openChat = $0 })
-                    } else {
-                        Spacer().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    if tab == "chats" {
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
                         FabButton { newConversation = true }
                             .padding(16)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count) { tab = $0 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
@@ -40,6 +41,7 @@ struct MainView: View {
 }
 
 struct AppHeader: View {
+    var showSearch = true
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
 
@@ -50,7 +52,7 @@ struct AppHeader: View {
                 .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
                 .padding(.leading, 5)
             Spacer()
-            IconButton(systemName: "magnifyingglass") {}
+            if showSearch { IconButton(systemName: "magnifyingglass") {} }
             // My avatar in normal display mode: initials in a thin ring, same weight as the icons.
             ZStack {
                 Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
@@ -227,6 +229,7 @@ struct BottomNav: View {
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { onTab(t.id) }
+                .accessibilityIdentifier("tab-" + t.id)
             }
         }
         .padding(.vertical, 6).padding(.horizontal, 4)

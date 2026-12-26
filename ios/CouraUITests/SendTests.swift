@@ -51,6 +51,13 @@ final class SendTests: XCTestCase {
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")
+        for (tab, name) in [("calls", "26-calls.png"), ("contacts", "27-contacts.png"), ("coura", "28-files.png")] {
+            app.descendants(matching: .any)["tab-" + tab].tap()
+            sleep(1)
+            shot(name)
+        }
+        app.descendants(matching: .any)["tab-chats"].tap()
+        sleep(1)
         app.buttons["conv-" + SendTests.androidId].tap()
         sleep(1)
 
