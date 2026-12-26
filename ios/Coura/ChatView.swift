@@ -15,8 +15,8 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() })
             Divider().overlay(Palette.border)
-            ZStack {
-                ChatBackground()
+            // The writing bar floats on the chat background, as on Android.
+            VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 4) {
@@ -39,8 +39,9 @@ struct ChatView: View {
                         }
                     }
                 }
+                InputBar(text: $draft, onSend: send)
             }
-            InputBar(text: $draft, onSend: send)
+            .background(ChatBackground())
         }
         .background(Palette.bgDark2.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -92,8 +93,9 @@ struct ChatHeader: View {
                 Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
             }
+            .accessibilityIdentifier("back")
             ProfileAvatar(id: peerId, name: name, size: 40, fontSize: 16)
-            Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.textWhite)
+            Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                 .lineLimit(1).padding(.leading, 12)
             Spacer()
             Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
@@ -137,7 +139,7 @@ struct EncryptionBanner: View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "lock").font(.system(size: 12))
             Text("End-to-end encrypted conversation. Only the people in this conversation can read your messages.")
-                .font(.system(size: 13, weight: .medium)).multilineTextAlignment(.center)
+                .font(roboto(13, .medium)).multilineTextAlignment(.center)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -149,7 +151,7 @@ struct EncryptionBanner: View {
 struct DayLabel: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+        Text(text).font(roboto(13, .semibold)).foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
             .padding(.vertical, 6)
@@ -164,12 +166,12 @@ struct MessageBubble: View {
             if message.sent { Spacer(minLength: 60) }
             VStack(alignment: .trailing, spacing: 2) {
                 Text(message.text)
-                    .font(.system(size: 16))
+                    .font(roboto(16))
                     .foregroundStyle(message.sent ? .white : Palette.textWhite)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
-                    Text(formatTimestamp(message.ts)).font(.system(size: 12))
+                    Text(formatTimestamp(message.ts)).font(roboto(12))
                         .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
                     if message.sent { Tick(status: message.status) }
                 }
@@ -214,16 +216,17 @@ struct InputBar: View {
                 Image(systemName: "plus").font(.system(size: 22, weight: .regular))
                     .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
                 TextField("Message…", text: $text, axis: .vertical)
-                    .font(.system(size: 16)).lineLimit(1...5)
+                    .font(roboto(16)).lineLimit(1...5)
                     .accessibilityIdentifier("messageField")
                 Image(systemName: "camera").font(.system(size: 20))
                     .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
             }
             .padding(.leading, 4).padding(.trailing, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 26).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.bgDark))
+            .background(RoundedRectangle(cornerRadius: 26).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.bgDark)
+                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.08), radius: 3, y: 1))
             Button(action: onSend) {
                 Image(systemName: text.isEmpty ? "mic.fill" : "paperplane.fill")
-                    .font(.system(size: 20)).foregroundStyle(.white)
+                    .font(roboto(20)).foregroundStyle(.white)
                     .frame(width: 52, height: 52)
                     .background(Circle().fill(Palette.appAccent))
             }

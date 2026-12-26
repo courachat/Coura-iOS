@@ -46,7 +46,7 @@ struct AppHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             Text("COURA")
-                .font(.system(size: 23, weight: .heavy))
+                .font(roboto(23, .heavy))
                 .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
                 .padding(.leading, 5)
             Spacer()
@@ -55,7 +55,7 @@ struct AppHeader: View {
             ZStack {
                 Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
                 Text(profileInitials(name: "", id: account.couraId ?? ""))
-                    .font(.system(size: 28 / 2.4, weight: .bold))
+                    .font(roboto(28 / 2.4, .bold))
                     .foregroundStyle(Palette.textWhite)
             }
             .frame(width: 28, height: 28)
@@ -76,7 +76,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 20, weight: .medium))
+                .font(roboto(20, .medium))
                 .foregroundStyle(Palette.textWhite)
                 .frame(width: 48, height: 48)
         }
@@ -95,7 +95,7 @@ struct ConversationList: View {
                     .resizable().frame(width: 52, height: 52)
                     .foregroundStyle(Color(hex: 0xD1D5DB))
                 Text("No conversations yet")
-                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(hex: 0x8b949e))
+                    .font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e))
                     .padding(.top, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -129,7 +129,7 @@ struct FilterChip: View {
 
     var body: some View {
         Text("\(label)  \(count)")
-            .font(.system(size: 13, weight: .medium))
+            .font(roboto(13, .medium))
             .foregroundStyle(selected && scheme != .dark ? Palette.appAccent : Palette.textWhite)
             .padding(.horizontal, 14).padding(.vertical, 7)
             .background(
@@ -148,11 +148,11 @@ struct ConversationRow: View {
             ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(conv.name)
-                    .font(.system(size: 17, weight: .bold))
+                    .font(roboto(17, .bold))
                     .foregroundStyle(Palette.textWhite)
                     .lineLimit(1)
                 Text(conv.lastText)
-                    .font(.system(size: 14))
+                    .font(roboto(14))
                     .foregroundStyle(Palette.textWhite.opacity(0.65))
                     .lineLimit(1)
             }
@@ -160,11 +160,11 @@ struct ConversationRow: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
                 Text(formatTimestamp(conv.lastTs))
-                    .font(.system(size: 12))
+                    .font(roboto(12))
                     .foregroundStyle(conv.unread > 0 ? Palette.accentBlue : Palette.textMuted)
                 if conv.unread > 0 {
                     Text("\(conv.unread)")
-                        .font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        .font(roboto(11, .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Palette.accentBlue))
                 }
@@ -213,14 +213,14 @@ struct BottomNav: View {
                                 .fill(isActive ? (isDark ? Palette.fabDarkNavy : Palette.appAccent.opacity(0.30)) : .clear))
                         if t.id == "chats" && unread > 0 {
                             Text(unread > 99 ? "99+" : "\(unread)")
-                                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                .font(roboto(10, .bold)).foregroundStyle(.white)
                                 .padding(.horizontal, unread > 9 ? 4 : 5).padding(.vertical, 1)
                                 .background(Capsule().fill(Palette.accentBlue))
                                 .offset(x: 6, y: -4)
                         }
                     }
                     Text(t.label)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(roboto(13, .medium))
                         .foregroundStyle(tint)
                 }
                 .padding(.vertical, 5)
@@ -246,7 +246,7 @@ struct TabIcon: View {
                 Image("ic_files").renderingMode(.template).resizable()
                     .frame(width: 28, height: 28).foregroundStyle(tint)
                 Text(".coura")
-                    .font(.system(size: 5, weight: .heavy))
+                    .font(roboto(5, .heavy))
                     .foregroundStyle(Palette.bgDark2)
                     .padding(.horizontal, 2).padding(.vertical, 0.5)
                     .background(RoundedRectangle(cornerRadius: 2).fill(Palette.textWhite))

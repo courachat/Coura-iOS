@@ -14,6 +14,12 @@ targets:
       # Only the Swift side of the binding: its header and module map are found through
       # SWIFT_INCLUDE_PATHS below.
       - path: Generated/coura.swift
+    # Roboto (Android's system font) and JetBrains Mono (IDs and codes, as on Android), bundled so
+    # the letters are the same on both platforms.
+    info:
+      path: Coura/Info.plist
+      properties:
+        UIAppFonts: [Roboto.ttf, jetbrains_mono_regular.ttf, jetbrains_mono_medium.ttf]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.courachat.coura

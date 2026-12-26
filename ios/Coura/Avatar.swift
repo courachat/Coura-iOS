@@ -49,11 +49,11 @@ struct ProfileAvatar: View {
             Circle().fill(AvatarColors.background(id, dark: isDark))
             if isGroup {
                 Image(systemName: "person.2.fill")
-                    .font(.system(size: size * 0.42))
+                    .font(roboto(size * 0.42))
                     .foregroundStyle(AvatarColors.text(id, dark: isDark))
             } else {
                 Text(profileInitials(name: name, id: id))
-                    .font(.system(size: fontSize ?? size / 2.4, weight: .bold))
+                    .font(roboto(fontSize ?? size / 2.4, .bold))
                     .foregroundStyle(AvatarColors.text(id, dark: isDark))
             }
         }

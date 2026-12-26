@@ -47,14 +47,18 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(bubble.waitForExistence(timeout: 10))
         sleep(20)
         shot("20-sent.png")
+        app.buttons["back"].tap()
+        sleep(2)
+        shot("25-list.png")
+        app.buttons["conv-" + SendTests.androidId].tap()
+        sleep(1)
 
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
         let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 600), "a reply from the Android account arrives")
         print("REPLY RECEIVED: \(reply.label)")
         shot("30-received.png")
-        // Back to the list: the conversation with its last message.
-        app.buttons.element(boundBy: 0).tap()
+        app.buttons["back"].tap()
         sleep(2)
         shot("40-list.png")
     }

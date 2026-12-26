@@ -29,7 +29,7 @@ struct WelcomeView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Text("COURA").font(.system(size: 44, weight: .bold))
+            Text("COURA").font(roboto(44, .bold))
             Text("Private messaging").foregroundStyle(.secondary)
             Spacer()
             if working { ProgressView() }
@@ -71,7 +71,7 @@ struct NewAccountView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Your ID").font(.caption).foregroundStyle(.secondary)
                 Text(account.couraId ?? "")
-                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                    .font(mono(28, .semibold))
                     .accessibilityIdentifier("couraId")
                 Text("Recovery code").font(.caption).foregroundStyle(.secondary)
                 Text(account.recoveryCode ?? "")
