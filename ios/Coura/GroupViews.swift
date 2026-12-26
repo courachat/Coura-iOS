@@ -46,23 +46,8 @@ struct GroupChatView: View {
                     LazyVStack(spacing: 4) {
                         EncryptionBanner().padding(.top, 8)
                         let msgs = group?.messages ?? []
-                        ForEach(Array(msgs.enumerated()), id: \.element.id) { i, m in
-                            // Name and avatar once per run of messages from the same member.
-                            let first = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
-                            if m.senderId.isEmpty {
-                                // A system line (Android GroupSystemMessage): small, centered, no bubble.
-                                Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 12).padding(.vertical, 5)
-                                    .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
-                                    .padding(.vertical, 4).id(m.id)
-                            } else {
-                            MessageBubble(message: .init(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status),
-                                          senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
-                                          avatarId: m.senderId, showSender: first)
-                            }
-                                .id(m.id)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
+                        ForEach(msgs.indices, id: \.self) { i in
+                            row(msgs, i).id(msgs[i].id)
                         }
                     }
                     .padding(.bottom, 8)
@@ -76,6 +61,25 @@ struct GroupChatView: View {
         .background(ChatBackground().ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
+    }
+
+    // One line of the group: a system line (small, centered, no bubble, as Android's group system
+    // messages) or a bubble, the member's name and avatar once per run of their messages.
+    @ViewBuilder private func row(_ msgs: [GroupStore.Message], _ i: Int) -> some View {
+        let m = msgs[i]
+        if m.senderId.isEmpty {
+            Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
+                .padding(.vertical, 4)
+        } else {
+            let first: Bool = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
+            MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status),
+                          senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
+                          avatarId: m.senderId, showSender: first)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
+        }
     }
 
     private func send() {
