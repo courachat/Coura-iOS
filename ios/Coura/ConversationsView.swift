@@ -11,7 +11,7 @@ struct MainView: View {
     @State private var tab = "chats"
     @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -45,6 +45,7 @@ struct MainView: View {
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] })
                 case .profile: MyProfileView()
+                case .settings: SettingsView(onOpen: { id in if id == "profile" { path.append(.profile) } })
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -54,6 +55,7 @@ struct MainView: View {
     private func menuAction(_ id: String) {
         switch id {
         case "profile": path.append(.profile)
+        case "settings": path.append(.settings)
         // Set by hand: leaves "System".
         case "theme": settings.themeMode = scheme == .dark ? .light : .dark
         case "airplane": settings.airplane.toggle()
