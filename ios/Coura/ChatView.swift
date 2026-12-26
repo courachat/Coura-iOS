@@ -162,12 +162,13 @@ struct DayLabel: View {
 // "Classic" bubble: 8 dp corners, the bottom one on the sender's side nearly square (2 dp).
 struct MessageBubble: View {
     let message: ChatStore.Message
+    @EnvironmentObject var settings: AppSettings
     var body: some View {
         HStack {
             if message.sent { Spacer(minLength: 60) }
             VStack(alignment: .trailing, spacing: 2) {
                 Text(message.text)
-                    .font(roboto(16))
+                    .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                     .foregroundStyle(message.sent ? .white : Palette.textWhite)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

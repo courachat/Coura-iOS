@@ -11,7 +11,9 @@ struct CouraApp: App {
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
             FileKeyValueStore().eraseAll()
-            UserDefaults.standard.removeObject(forKey: "coura.displayName")
+            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize"] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
             try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("chats.json"))
         }
