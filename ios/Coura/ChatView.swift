@@ -41,9 +41,9 @@ struct ChatView: View {
                 }
                 InputBar(text: $draft, onSend: send)
             }
-            .background(ChatBackground())
         }
-        .background(Palette.bgDark2.ignoresSafeArea())
+        // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
+        .background(ChatBackground().ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId) }
     }
@@ -104,7 +104,7 @@ struct ChatHeader: View {
                 .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
         }
         .padding(.horizontal, 4).padding(.vertical, 4)
-        .background(Palette.bgDark2)
+        .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
     }
 }
 
