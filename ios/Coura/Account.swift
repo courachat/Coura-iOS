@@ -7,6 +7,11 @@ import Foundation
 final class Account: ObservableObject {
     @Published private(set) var couraId: String? = nil
     @Published private(set) var pubkeyHex: String? = nil
+    // The name shown on my profile (Android MyDisplayName: 32 characters at most), kept on the phone.
+    @Published var displayName: String = UserDefaults.standard.string(forKey: "coura.displayName") ?? "" {
+        didSet { UserDefaults.standard.set(displayName, forKey: "coura.displayName") }
+    }
+    static let displayNameMax = 32
     // Signal keys and sessions kept by coura-core (KeyStore.swift).
     let store = FileKeyValueStore()
 
@@ -74,6 +79,7 @@ final class Account: ObservableObject {
     func erase() {
         for key in [Key.privkey, Key.pubkey, Key.couraId, Key.recoveryCode] { Keychain.delete(key) }
         store.eraseAll()
+        displayName = ""
         couraId = nil
         pubkeyHex = nil
     }

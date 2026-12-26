@@ -32,6 +32,8 @@ final class RelayPool {
     }
 
     private func publishOne(relay: String, text: String, eventId: String, timeout: TimeInterval) async -> Bool {
+        // Airplane mode: nothing goes out.
+        if AppSettings.airplaneOn { return false }
         guard let url = URL(string: relay) else { return false }
         let task = session.webSocketTask(with: url)
         task.resume()
@@ -76,6 +78,7 @@ extension RelayPool {
     }
 
     private func queryOne(relay: String, text: String, subId: String, timeout: TimeInterval) async -> [[String: Any]] {
+        if AppSettings.airplaneOn { return [] }
         guard let url = URL(string: relay) else { return [] }
         let task = URLSession.shared.webSocketTask(with: url)
         task.resume()

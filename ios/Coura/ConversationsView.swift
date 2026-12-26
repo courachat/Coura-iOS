@@ -6,15 +6,18 @@ import SwiftUI
 struct MainView: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.colorScheme) private var scheme
     @State private var tab = "chats"
+    @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation }
+    enum Route: Hashable { case chat(String), newConversation, profile }
     @State private var path: [Route] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                AppHeader(showSearch: tab != "coura")
+                AppHeader(showSearch: tab != "coura", onMenu: { showMenu = true })
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab()
@@ -31,20 +34,37 @@ struct MainView: View {
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count) { tab = $0 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
+            .overlay {
+                if showMenu {
+                    OverflowMenu(tab: tab, onClose: { showMenu = false }, onSelect: menuAction)
+                }
+            }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .chat(let id): ChatView(peerId: id)
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] })
+                case .profile: MyProfileView()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private func menuAction(_ id: String) {
+        switch id {
+        case "profile": path.append(.profile)
+        // Set by hand: leaves "System".
+        case "theme": settings.themeMode = scheme == .dark ? .light : .dark
+        case "airplane": settings.airplane.toggle()
+        default: break
         }
     }
 }
 
 struct AppHeader: View {
     var showSearch = true
+    var onMenu: () -> Void = {}
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
 
@@ -59,14 +79,15 @@ struct AppHeader: View {
             // My avatar in normal display mode: initials in a thin ring, same weight as the icons.
             ZStack {
                 Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
-                Text(profileInitials(name: "", id: account.couraId ?? ""))
+                Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
                     .font(roboto(28 / 2.4, .bold))
                     .foregroundStyle(Palette.textWhite)
             }
             .frame(width: 28, height: 28)
             .frame(width: 48, height: 48)
-            IconButton(systemName: "ellipsis") {}
+            IconButton(systemName: "ellipsis", action: onMenu)
                 .rotationEffect(.degrees(90))
+                .accessibilityIdentifier("menu")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -232,6 +253,8 @@ struct BottomNav: View {
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { onTab(t.id) }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("tab-" + t.id)
             }
         }

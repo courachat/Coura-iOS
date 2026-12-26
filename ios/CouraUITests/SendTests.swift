@@ -54,14 +54,47 @@ final class SendTests: XCTestCase {
         sleep(2)
         shot("25-list.png")
         for (tab, name) in [("calls", "26-calls.png"), ("contacts", "27-contacts.png"), ("coura", "28-files.png")] {
-            app.descendants(matching: .any)["tab-" + tab].tap()
+            app.descendants(matching: .any).matching(identifier: "tab-" + tab).firstMatch.tap()
             sleep(1)
             shot(name)
         }
-        app.descendants(matching: .any)["tab-chats"].tap()
+        app.descendants(matching: .any).matching(identifier: "tab-chats").firstMatch.tap()
+        sleep(1)
+        // The ⋮ menu, then my profile (name typed, ID copied), then the same screens in dark theme.
+        app.buttons["menu"].tap()
+        sleep(1)
+        shot("50-menu.png")
+        app.descendants(matching: .any).matching(identifier: "menu-profile").firstMatch.tap()
+        sleep(1)
+        shot("51-profile.png")
+        app.descendants(matching: .any).matching(identifier: "profileName").firstMatch.tap()
+        let nameField = app.textFields["profileNameField"]
+        if nameField.waitForExistence(timeout: 5) {
+            nameField.typeText("iPhone test\n")
+            sleep(1)
+            shot("52-profile-named.png")
+        }
+        app.descendants(matching: .any).matching(identifier: "profileTab1").firstMatch.tap()
+        sleep(1)
+        shot("53-profile-link.png")
+        app.buttons["back"].tap()
+        sleep(1)
+        app.buttons["menu"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "menu-theme").firstMatch.tap()
+        sleep(2)
+        shot("60-dark-list.png")
+        app.buttons["menu"].tap()
+        sleep(1)
+        shot("61-dark-menu.png")
+        app.descendants(matching: .any).matching(identifier: "menu-profile").firstMatch.tap()
+        sleep(1)
+        shot("62-dark-profile.png")
+        app.buttons["back"].tap()
         sleep(1)
         app.buttons["conv-" + SendTests.androidId].tap()
-        sleep(1)
+        sleep(2)
+        shot("63-dark-chat.png")
 
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
         let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch

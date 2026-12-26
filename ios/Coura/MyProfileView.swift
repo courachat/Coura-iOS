@@ -1,0 +1,256 @@
+import SwiftUI
+import CoreImage.CIFilterBuiltins
+
+// "My profile", as Android's MyProfileScreen: the header with the scanner, the "My ID" and
+// "One-time link" tabs, the avatar with its camera badge, the name (tap to edit), the ID (tap to
+// copy), the QR code in its blue frame, and the share buttons.
+struct MyProfileView: View {
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @State private var tab = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text("My profile").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                    .padding(.leading, 4)
+                Spacer()
+                Image("ic_scan_qr").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            }
+            .padding(.horizontal, 4).padding(.vertical, 8)
+            .background(Palette.bgDark2)
+
+            HStack(spacing: 0) {
+                ForEach([(0, "My ID"), (1, "One-time link")], id: \.0) { index, label in
+                    let selected = tab == index
+                    VStack(spacing: 0) {
+                        Text(label).font(roboto(13.5, .semibold))
+                            .foregroundStyle(selected ? Palette.accentBlue : Palette.textMuted)
+                            .padding(.vertical, 13)
+                        Rectangle().fill(selected ? Palette.accentBlue : .clear).frame(height: 3)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tab = index }
+                    .accessibilityIdentifier("profileTab\(index)")
+                }
+            }
+            .background(Palette.bgDark2)
+            Rectangle().fill(Palette.border.opacity(0.3)).frame(height: 1)
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    if tab == 0 { myIdTab } else { linkTab }
+                }
+                .padding(24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var myId: String { account.couraId ?? "" }
+    // My ID, then my exact key: whoever scans or taps it reaches this account (CouraLink.build).
+    private var addLink: String {
+        "https://link.courachat.org/add/" + (account.pubkeyHex.map { "\(myId)/\($0)" } ?? myId)
+    }
+
+    @ViewBuilder private var myIdTab: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ProfileAvatar(id: myId, name: account.displayName, size: 72, fontSize: 24)
+            CameraBadge()
+        }
+        EditableName(name: $account.displayName).padding(.top, 6)
+        IdCopyRow(id: myId).padding(.top, 10)
+        QrBox(link: addLink).padding(.top, 18)
+        Text("Your permanent ID, QR code and link.\nAnyone who has them can contact you.")
+            .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+            .lineSpacing(3).padding(.horizontal, 8).padding(.top, 14)
+        PrimaryShareButton(title: "Share my QR code") {}.padding(.top, 18)
+        OutlinedShareButton(title: "Share my link", shareText: addLink).padding(.top, 8)
+    }
+
+    // The one-time link (24 h, single use) comes with the link handshake; until then its QR code
+    // waits, as Android shows it while a new one is being made.
+    @ViewBuilder private var linkTab: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ZStack {
+                Circle().fill(Palette.accentBlue.opacity(0.15))
+                Image(systemName: "link").font(.system(size: 26, weight: .medium)).foregroundStyle(Palette.accentBlue)
+            }
+            .frame(width: 72, height: 72)
+            CameraBadge()
+        }
+        EditableName(name: .constant("")).padding(.top, 6)
+        QrBox(link: nil).padding(.top, 18)
+        HStack(spacing: 8) {
+            Circle().stroke(Palette.accentBlue.opacity(0.15), lineWidth: 2).frame(width: 14, height: 14)
+            Text("This QR code renews automatically").font(roboto(13)).foregroundStyle(Palette.textMuted)
+        }
+        .padding(.top, 14)
+        Text("To invite someone remotely, share a link (24 h, single use).")
+            .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+            .lineSpacing(3).padding(.horizontal, 8).padding(.top, 6)
+        PrimaryShareButton(title: "Share a QR code") {}.padding(.top, 18)
+        OutlinedShareButton(title: "Share a one-time link", shareText: nil).padding(.top, 8)
+    }
+}
+
+private struct CameraBadge: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(Palette.accentBlue)
+            Image(systemName: "camera.fill").font(.system(size: 10)).foregroundStyle(.white)
+        }
+        .frame(width: 22, height: 22)
+    }
+}
+
+// The name, tap to edit; saved on every keystroke, closed with Done or by leaving the field.
+private struct EditableName: View {
+    @Binding var name: String
+    @State private var editing = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if editing {
+            TextField("", text: $name, prompt: Text("Add a display name").foregroundColor(Palette.textMuted.opacity(0.5)))
+                .font(roboto(14)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center)
+                .submitLabel(.done)
+                .focused($focused)
+                .padding(.horizontal, 16).frame(height: 56)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.accentBlue, lineWidth: 1))
+                .containerRelativeFrame(.horizontal) { w, _ in w * 0.8 }
+                .onChange(of: name) { _, v in if v.count > Account.displayNameMax { name = String(v.prefix(Account.displayNameMax)) } }
+                .onSubmit { close() }
+                .onChange(of: focused) { _, f in if !f { close() } }
+                .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { focused = true } }
+                .accessibilityIdentifier("profileNameField")
+        } else {
+            Text(name.isEmpty ? "My profile" : name)
+                .font(roboto(15, .bold))
+                .foregroundStyle(name.isEmpty ? Palette.textWhite.opacity(0.85) : Palette.textWhite)
+                .onTapGesture { editing = true }
+                .accessibilityIdentifier("profileName")
+        }
+    }
+
+    private func close() {
+        guard editing else { return }
+        editing = false
+        Toast.shared.show("✓ Name saved")
+    }
+}
+
+// The ID in clear with a copy icon; a tap copies it, the icon turns into a check for a moment.
+private struct IdCopyRow: View {
+    let id: String
+    @State private var copied = false
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let tint = scheme == .dark ? Palette.teal : Palette.accentBlue
+        HStack(spacing: 6) {
+            Text(id).font(mono(13, .medium)).foregroundStyle(tint)
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: copied ? 13 : 11, weight: copied ? .semibold : .regular))
+                .foregroundStyle(copied ? tint : tint.opacity(0.5))
+                .frame(width: 14, height: 14)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            UIPasteboard.general.string = id
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Toast.shared.show("✓ ID copied")
+            withAnimation { copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { withAnimation { copied = false } }
+        }
+        .accessibilityIdentifier("profileId")
+    }
+}
+
+// Blue frame, white card, the QR code with COURA's logo in the middle, and the "Scan" caption.
+private struct QrBox: View {
+    let link: String?
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if let link, let image = qrImage(link) {
+                    Image(uiImage: image).interpolation(.none).resizable()
+                } else {
+                    ProgressView().tint(Palette.appAccent).scaleEffect(1.4)
+                }
+                ZStack {
+                    Circle().fill(.white)
+                    if let logo = UIImage(named: "coura_logo.webp") {
+                        Image(uiImage: logo).resizable().scaledToFill().scaleEffect(1.3)
+                    }
+                }
+                .frame(width: 38, height: 38).clipShape(Circle())
+            }
+            .frame(width: 200, height: 200)
+            HStack(spacing: 6) {
+                Image("ic_scan_qr").renderingMode(.template).resizable().frame(width: 16, height: 16)
+                Text("Scan").font(roboto(13, .medium))
+            }
+            .foregroundStyle(Color(hex: 0x6B7280))
+            .padding(.top, 10)
+        }
+        .padding(.top, 14).padding(.horizontal, 14).padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 16).fill(.white))
+        .padding(20)
+        .frame(width: 260)
+        .background(RoundedRectangle(cornerRadius: 24).fill(Palette.appAccent))
+    }
+
+    // High error correction, no margin: the logo covers a few percent of the code (as Android).
+    private func qrImage(_ text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "H"
+        guard let output = filter.outputImage,
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+private struct PrimaryShareButton: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
+                Text(title).font(roboto(14, .semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity).frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+        }
+    }
+}
+
+private struct OutlinedShareButton: View {
+    let title: String
+    let shareText: String?
+    var body: some View {
+        let label = HStack(spacing: 6) {
+            Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
+            Text(title).font(roboto(14, .semibold))
+        }
+        .foregroundStyle(Palette.accentBlue)
+        .frame(maxWidth: .infinity).frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.accentBlue, lineWidth: 1))
+        // The bare link, nothing around it: it pastes straight into "New conversation".
+        if let shareText { ShareLink(item: shareText) { label } } else { label }
+    }
+}

@@ -31,6 +31,8 @@ enum Palette {
     static let bubbleSent = Color(hex: 0x1a73c8)
     static let bubbleReceived = dynamic(light: 0xFAFAFA, dark: 0x2d3748)
     static let dialogBg = dynamic(light: 0xFFFFFF, dark: 0x1c2128)
+    // Info pages (profile, contact info): light grey, the main background in dark mode.
+    static let infoPage = dynamic(light: 0xF4F5F6, dark: 0x0d1117)
     static let fabDarkNavy = Color(hex: 0x1a315e)
 }
 
