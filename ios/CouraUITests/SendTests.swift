@@ -141,6 +141,34 @@ final class SendTests: XCTestCase {
         shot("66-contact-info-end.png")
         app.buttons["back"].tap()
         sleep(1)
+        // A group with the Android account, created from the main menu, and a first message in it.
+        app.buttons["back"].tap()
+        sleep(1)
+        app.buttons["menu"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "menu-new_group").firstMatch.tap()
+        let groupName = app.textFields["groupName"]
+        XCTAssertTrue(groupName.waitForExistence(timeout: 5))
+        groupName.tap()
+        groupName.typeText("IOS GROUP")
+        app.buttons["member-" + SendTests.androidId].tap()
+        shot("70-new-group.png")
+        app.buttons["createGroup"].tap()
+        let groupField = app.textFields["messageField"]
+        XCTAssertTrue(groupField.waitForExistence(timeout: 60), "the group opens once announced")
+        for _ in 0..<3 {
+            groupField.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break }
+        }
+        groupField.typeText("Hello group from COURA iOS")
+        app.buttons["sendMessage"].tap()
+        sleep(15)
+        shot("71-group-chat.png")
+        app.buttons["back"].tap()
+        sleep(1)
+        shot("72-list-with-group.png")
+        app.descendants(matching: .any).matching(identifier: "conv-" + SendTests.androidId).firstMatch.tap()
+        sleep(1)
 
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
         let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch

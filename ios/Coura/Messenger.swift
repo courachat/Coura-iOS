@@ -77,26 +77,52 @@ enum Messenger {
         return Peer(pubkeyHex: pub, bundle: bundle, envKem: (p["envKem"] as? String).flatMap { Data(base64Encoded: $0) })
     }
 
+    // Peers already looked up in this session: a group message goes to every member, and the
+    // directory and keys of each are not fetched again for every message.
+    private static let peerCache = PeerCache()
+
+    static func peer(_ alias: String, relays: RelayPool) async throws -> Peer {
+        if let p = await peerCache.get(alias) { return p }
+        let p = try await fetchPeer(alias, relays: relays)
+        await peerCache.set(alias, p)
+        return p
+    }
+
+    // A text encrypted for an ID by its Signal session: "SIG3.<3|1>.<base64>" (3 carries the
+    // session setup), as SignalSessionManager.encryptMessage.
+    static func signalEncrypt(_ text: String, to alias: String, myId: String, store: FileKeyValueStore,
+                              relays: RelayPool) async throws -> String {
+        let p = try await peer(alias, relays: relays)
+        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: p.bundle,
+                                   plaintext: Data(text.utf8), nowMs: nowMs)
+        return "SIG3.\(c.prekey ? 3 : 1).\(c.body.base64EncodedString())"
+    }
+
+    // Any payload to an ID, in a NIP-59 gift wrap (NostrMessageManager.sendMessage). Returns how
+    // many relays took it.
+    @discardableResult
+    static func sendPayload(_ payload: [String: Any], to alias: String, myPubkeyHex: String, privkey: Data,
+                            relays: RelayPool) async throws -> Int {
+        let p = try await peer(alias, relays: relays)
+        let wrap = try giftWrap(jsonString(payload), senderPrivkey: privkey, senderPubkeyHex: myPubkeyHex,
+                                recipientPubkeyHex: p.pubkeyHex, recipientKem: p.envKem)
+        let sent = await relays.publish(Publisher.eventJson(wrap))
+        if sent == 0 { throw Failure.notPublished }
+        return sent
+    }
+
     // Sends a text to an ID. Returns how many relays took it.
     @discardableResult
     static func sendText(_ text: String, to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
                          store: FileKeyValueStore, relays: RelayPool,
                          messageId: String = UUID().uuidString.lowercased()) async throws -> Int {
-        let peer = try await fetchPeer(alias, relays: relays)
-        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
-        let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: peer.bundle,
-                                   plaintext: Data(text.utf8), nowMs: nowMs)
-        let encrypted = "SIG3.\(c.prekey ? 3 : 1).\(c.body.base64EncodedString())"
-        let payload = jsonString([
+        let encrypted = try await signalEncrypt(text, to: alias, myId: myId, store: store, relays: relays)
+        return try await sendPayload([
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,
-            "ts": Int64(nowMs), "type": "message", "nokey": true, "sent": false, "hasFile": false,
-            "allowReceipts": false,
-        ])
-        let wrap = try giftWrap(payload, senderPrivkey: privkey, senderPubkeyHex: myPubkeyHex,
-                                recipientPubkeyHex: peer.pubkeyHex, recipientKem: peer.envKem)
-        let sent = await relays.publish(Publisher.eventJson(wrap))
-        if sent == 0 { throw Failure.notPublished }
-        return sent
+            "ts": Int64(Date().timeIntervalSince1970 * 1000), "type": "message", "nokey": true, "sent": false,
+            "hasFile": false, "allowReceipts": false,
+        ], to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
     }
 
     // NIP-59 gift wrap, as NostrCrypto.wrapEvent on Android.
@@ -143,4 +169,10 @@ extension Data {
         }
         self = data
     }
+}
+
+actor PeerCache {
+    private var peers: [String: Messenger.Peer] = [:]
+    func get(_ alias: String) -> Messenger.Peer? { peers[alias.uppercased()] }
+    func set(_ alias: String, _ peer: Messenger.Peer) { peers[alias.uppercased()] = peer }
 }

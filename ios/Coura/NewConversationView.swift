@@ -5,6 +5,7 @@ import SwiftUI
 // new channel, new ephemeral room, and the saved contacts.
 struct NewConversationView: View {
     let onOpen: (String) -> Void
+    var onNewGroup: () -> Void = {}
     @EnvironmentObject var chats: ChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -70,7 +71,8 @@ struct NewConversationView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     FeedRow(asset: "ic_scan_qr", iconSize: 18, label: "Scan a contact's QR code")
-                    FeedRow(asset: "ic_group", iconSize: 20, label: "New group")
+                    FeedRow(asset: "ic_group", iconSize: 20, label: "New group").contentShape(Rectangle())
+                        .onTapGesture(perform: onNewGroup).accessibilityIdentifier("feed-newgroup")
                     FeedRow(asset: "ic_channel_megaphone", iconSize: 20, label: "New channel")
                     FeedRow(systemName: "timer", iconSize: 20, label: "New ephemeral room")
                     let contacts = chats.sorted.filter { input.isEmpty || $0.name.localizedCaseInsensitiveContains(input) || $0.id.contains(input) }

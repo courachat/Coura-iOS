@@ -5,6 +5,7 @@ struct CouraApp: App {
     @StateObject private var account = Account()
     @StateObject private var chats = ChatStore()
     @StateObject private var settings = AppSettings.shared
+    @StateObject private var groups = GroupStore()
 
     init() {
         // UI tests start from a phone with no account.
@@ -16,12 +17,14 @@ struct CouraApp: App {
             }
             try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("chats.json"))
+            try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("groups.json"))
         }
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(account).environmentObject(chats).environmentObject(settings)
+            ContentView().environmentObject(account).environmentObject(chats).environmentObject(settings).environmentObject(groups)
                 .overlay { ToastHost() }
                 .preferredColorScheme(settings.colorScheme)
         }

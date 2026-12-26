@@ -6,12 +6,13 @@ import SwiftUI
 struct MainView: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
     @EnvironmentObject var settings: AppSettings
     @Environment(\.colorScheme) private var scheme
     @State private var tab = "chats"
     @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String) }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -24,14 +25,14 @@ struct MainView: View {
                     case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) })
                     case "coura": FilesTab()
                     default:
-                        ConversationList(onOpen: { path.append(.chat($0)) })
+                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
                         FabButton { path.append(.newConversation) }
                             .padding(16)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count) { tab = $0 }
+                BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count + groups.groups.filter { $0.unread > 0 }.count) { tab = $0 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
             .overlay {
@@ -45,7 +46,10 @@ struct MainView: View {
                 // Deleting the conversation goes back to the list.
                 case .contactInfo(let id): ContactInfoView(peerId: id, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
-                case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] })
+                case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
+                case .group(let id): GroupChatView(groupId: id)
+                // The new group replaces its creation screen: back goes to the list.
+                case .newGroup: NewGroupView(onCreated: { gid in path = [.group(gid)] })
                 case .profile: MyProfileView()
                 case .settings: SettingsView(onOpen: { id in
                     if id == "profile" { path.append(.profile) }
@@ -81,6 +85,7 @@ struct MainView: View {
         switch id {
         case "profile": path.append(.profile)
         case "settings": path.append(.settings)
+        case "new_group": path.append(.newGroup)
         // Set by hand: leaves "System".
         case "theme": settings.themeMode = scheme == .dark ? .light : .dark
         case "airplane": settings.airplane.toggle()
@@ -138,11 +143,28 @@ struct IconButton: View {
 
 struct ConversationList: View {
     @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
     let onOpen: (String) -> Void
+    var onOpenGroup: (String) -> Void = { _ in }
+    @State private var filter = "all"
+
+    private enum Item: Identifiable {
+        case chat(ChatStore.Conversation), group(GroupStore.Group)
+        var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id } }
+        var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs } }
+    }
+
+    private func preview(_ g: GroupStore.Group) -> String {
+        guard let m = g.messages.last else { return "" }
+        if m.sent { return "You: " + m.text }
+        let c = chats.conversation(m.senderId)
+        return ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId) + ": " + m.text
+    }
 
     var body: some View {
-        let convs = chats.sorted
-        if convs.isEmpty {
+        let all: [Item] = (chats.conversations.map { Item.chat($0) } + groups.groups.map { Item.group($0) }).sorted { $0.ts > $1.ts }
+        let shown = filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all
+        if all.isEmpty {
             VStack(spacing: 0) {
                 Image("ic_chats").renderingMode(.template)
                     .resizable().frame(width: 52, height: 52)
@@ -154,18 +176,32 @@ struct ConversationList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                // Filter chips (only "All" until groups and channels come to iOS).
                 HStack(spacing: 8) {
-                    FilterChip(label: "All", count: convs.count, selected: true)
+                    FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
+                    if !groups.groups.isEmpty {
+                        FilterChip(label: "Groups", count: groups.groups.count, selected: filter == "groups")
+                            .onTapGesture { filter = "groups" }
+                            .accessibilityIdentifier("chip-groups")
+                    }
                     Spacer()
                 }
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(convs) { c in
-                            Button { onOpen(c.id) } label: { ConversationRow(conv: c) }
+                        ForEach(shown) { item in
+                            switch item {
+                            case .chat(let c):
+                                Button { onOpen(c.id) } label: { ConversationRow(conv: c) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("conv-\(c.id)")
+                            case .group(let g):
+                                Button { onOpenGroup(g.id) } label: {
+                                    ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
+                                                    isGroup: true, preview: preview(g), ts: g.lastTs)
+                                }
                                 .buttonStyle(.plain)
-                                .accessibilityIdentifier("conv-\(c.id)")
+                                .accessibilityIdentifier("group-\(g.name)")
+                            }
                         }
                     }
                 }
@@ -195,16 +231,19 @@ struct FilterChip: View {
 
 struct ConversationRow: View {
     let conv: ChatStore.Conversation
+    var isGroup = false
+    var preview: String? = nil
+    var ts: Int64? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
-            ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18)
+            ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup)
             VStack(alignment: .leading, spacing: 3) {
                 Text(conv.name)
                     .font(roboto(17, .bold))
                     .foregroundStyle(Palette.textWhite)
                     .lineLimit(1)
-                Text(conv.lastText)
+                Text(preview ?? conv.lastText)
                     .font(roboto(14))
                     .foregroundStyle(Palette.textWhite.opacity(0.65))
                     .lineLimit(1)
@@ -212,7 +251,7 @@ struct ConversationRow: View {
             .padding(.leading, 14)
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
-                Text(formatTimestamp(conv.lastTs))
+                Text(formatTimestamp(ts ?? conv.lastTs))
                     .font(roboto(12))
                     .foregroundStyle(conv.unread > 0 ? Palette.accentBlue : Palette.textMuted)
                 if conv.unread > 0 {

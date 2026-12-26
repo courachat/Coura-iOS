@@ -1,0 +1,86 @@
+import Foundation
+
+// Groups as the Android app runs them (GroupManager / CouraInitializer.dispatchGroupPayload): every
+// member has a libsignal sender key, handed to each other member over the one-to-one Signal session
+// ("group_skdm"); a group message is encrypted once with my sender key and sent to every member in
+// their own gift wrap ("group_message"). The group itself is announced to each member with
+// "group_created".
+enum GroupMessenger {
+    struct Identity { let id: String; let pubkeyHex: String; let privkey: Data; let store: FileKeyValueStore }
+
+    static func newGroupId() -> String { "GRP-" + UUID().uuidString.uppercased().replacingOccurrences(of: "-", with: "") }
+
+    private static func distribution(_ gid: String, me: Identity) throws -> Data {
+        try couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid)
+    }
+
+    // Announces the group and hands my sender key to every other member. Returns the members that
+    // could not be reached yet.
+    static func announce(groupId gid: String, name: String, adminId: String, members: [String], description: String,
+                         me: Identity, relays: RelayPool) async -> [String] {
+        guard let dist = try? distribution(gid, me: me) else { return members.filter { $0 != me.id } }
+        var failed: [String] = []
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for member in members where member != me.id {
+                group.addTask {
+                    let created: [String: Any] = [
+                        "type": "group_created", "from": me.id, "to": member, "groupId": gid, "groupName": name,
+                        "members": members, "adminId": adminId, "admins": [String](), "relays": [String](),
+                        "description": description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
+                    ]
+                    let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex,
+                                                                     privkey: me.privkey, relays: relays)) != nil
+                    let keyed = await sendKey(dist, groupId: gid, to: member, me: me, relays: relays)
+                    return (member, notified && keyed)
+                }
+            }
+            for await (member, ok) in group where !ok { failed.append(member) }
+        }
+        return failed
+    }
+
+    // My sender key distribution, over the one-to-one Signal session (GroupManager.sendSkdm).
+    @discardableResult
+    static func sendKey(_ dist: Data, groupId gid: String, to member: String, me: Identity, relays: RelayPool) async -> Bool {
+        let content = jsonString(["groupId": gid, "dist": dist.base64EncodedString()])
+        guard let encrypted = try? await Messenger.signalEncrypt(content, to: member, myId: me.id, store: me.store, relays: relays)
+        else { return false }
+        let payload: [String: Any] = ["type": "group_skdm", "from": me.id, "to": member, "encrypted": encrypted,
+                                      "ts": nowMs(), "id": UUID().uuidString.lowercased()]
+        return (try? await Messenger.sendPayload(payload, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey,
+                                                 relays: relays)) != nil
+    }
+
+    // A text to the group: encrypted once with my sender key, sent to each member. The first
+    // message of mine hands my key to everyone first. Returns true once one member got it.
+    static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
+                         me: Identity, relays: RelayPool) async -> Bool {
+        let inner = Data(jsonString(["text": text, "senderId": me.id]).utf8)
+        let wire: Data
+        if let w = try? couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner) {
+            wire = w
+        } else {
+            guard let dist = try? distribution(gid, me: me) else { return false }
+            for m in members where m != me.id { await sendKey(dist, groupId: gid, to: m, me: me, relays: relays) }
+            guard let w = try? couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner)
+            else { return false }
+            wire = w
+        }
+        let blob = wire.base64EncodedString()
+        var delivered = false
+        await withTaskGroup(of: Bool.self) { group in
+            for m in members where m != me.id {
+                group.addTask {
+                    let payload: [String: Any] = ["type": "group_message", "from": me.id, "to": m, "groupId": gid,
+                                                  "msg": blob, "senderId": me.id, "id": messageId, "ts": ts]
+                    return (try? await Messenger.sendPayload(payload, to: m, myPubkeyHex: me.pubkeyHex, privkey: me.privkey,
+                                                             relays: relays)) != nil
+                }
+            }
+            for await ok in group where ok { delivered = true }
+        }
+        return delivered
+    }
+
+    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+}

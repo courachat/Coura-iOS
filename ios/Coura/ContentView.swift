@@ -135,6 +135,7 @@ struct RestoreView: View {
 struct SessionRunner: ViewModifier {
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
     @StateObject private var inbox = Inbox()
     @State private var publishStatus = "Publishing…"
 
@@ -157,9 +158,19 @@ struct SessionRunner: ViewModifier {
                     publishStatus = "Publishing failed: \(e)"
                 }
                 while !Task.isCancelled {
+                    inbox.groupMembers = groups.memberSets
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
                     for m in inbox.messages {
                         chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from)
+                    }
+                    // Added to a group: taken from people I already talk with (the Android default,
+                    // "My contacts"); updates of a group I am in always apply.
+                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || chats.conversation(g.from) != nil {
+                        groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
+                    }
+                    for m in inbox.takeGroupMessages() where groups.group(m.groupId) != nil {
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered"),
+                                   group: m.groupId)
                     }
                     for mid in inbox.delivered {
                         for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {

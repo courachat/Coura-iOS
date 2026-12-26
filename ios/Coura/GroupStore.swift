@@ -1,0 +1,87 @@
+import Foundation
+
+// Groups and their messages, kept on the phone (Android GroupEntity / GroupMessageEntity). A JSON
+// file protected by iOS file encryption, like the chats, until the encrypted database replaces both.
+@MainActor
+final class GroupStore: ObservableObject {
+    struct Message: Codable, Identifiable, Equatable {
+        let id: String
+        let senderId: String
+        let text: String
+        let ts: Int64
+        let sent: Bool
+        var status: String     // sending, sent, error (mine); delivered (theirs)
+    }
+    struct Group: Codable, Identifiable, Equatable {
+        let id: String         // "GRP-" + 32 hex
+        var name: String
+        var adminId: String
+        var members: [String]
+        var description: String
+        var messages: [Message]
+        var unread: Int
+        var muted: Bool? = nil
+        var lastTs: Int64 { messages.last?.ts ?? 0 }
+    }
+
+    @Published private(set) var groups: [Group] = []
+    private let url: URL
+
+    init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        url = dir.appendingPathComponent("groups.json")
+        if let data = try? Data(contentsOf: url), let stored = try? JSONDecoder().decode([Group].self, from: data) {
+            groups = stored
+        }
+    }
+
+    func group(_ id: String) -> Group? { groups.first { $0.id == id } }
+
+    var memberSets: [String: Set<String>] { Dictionary(uniqueKeysWithValues: groups.map { ($0.id, Set($0.members)) }) }
+
+    func upsert(id: String, name: String, adminId: String, members: [String], description: String) {
+        if let i = groups.firstIndex(where: { $0.id == id }) {
+            groups[i].name = name
+            groups[i].adminId = adminId
+            groups[i].members = members
+            groups[i].description = description
+        } else {
+            groups.append(Group(id: id, name: name, adminId: adminId, members: members, description: description,
+                                messages: [], unread: 0))
+        }
+        save()
+    }
+
+    func add(_ message: Message, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              !groups[i].messages.contains(where: { $0.id == message.id }) else { return }
+        groups[i].messages.append(message)
+        groups[i].messages.sort { $0.ts < $1.ts }
+        if !message.sent { groups[i].unread += 1 }
+        save()
+    }
+
+    func setStatus(_ status: String, message: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == message }) else { return }
+        groups[i].messages[j].status = status
+        save()
+    }
+
+    func markRead(_ id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }), groups[i].unread > 0 else { return }
+        groups[i].unread = 0
+        save()
+    }
+
+    func eraseAll() {
+        groups = []
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(groups) else { return }
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}

@@ -196,11 +196,18 @@ struct DayLabel: View {
 // "Classic" bubble: 8 dp corners, the bottom one on the sender's side nearly square (2 dp).
 struct MessageBubble: View {
     let message: ChatStore.Message
+    // In a group: who wrote a received message, in their bright color (13 pt bold, as Android).
+    var senderName: String? = nil
+    var senderColor: Color = .clear
     @EnvironmentObject var settings: AppSettings
     var body: some View {
         HStack {
             if message.sent { Spacer(minLength: 60) }
             VStack(alignment: .trailing, spacing: 2) {
+                if let senderName, !message.sent {
+                    Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Text(message.text)
                     .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                     .foregroundStyle(message.sent ? .white : Palette.textWhite)
