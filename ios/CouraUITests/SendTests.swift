@@ -175,6 +175,17 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 600), "a reply from the Android account arrives")
         print("REPLY RECEIVED: \(reply.label)")
         shot("30-received.png")
+        // The group: a message from the Android account arrives there too.
+        app.buttons["back"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "group-IOS GROUP").firstMatch.tap()
+        let groupReply = app.descendants(matching: .any).matching(identifier: "groupBubbleReceived").firstMatch
+        XCTAssertTrue(groupReply.waitForExistence(timeout: 300), "a group message from the Android account arrives")
+        shot("31-group-received.png")
+        app.buttons["back"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "conv-" + SendTests.androidId).firstMatch.tap()
+        sleep(1)
         app.buttons["back"].tap()
         sleep(2)
         shot("40-list.png")

@@ -18,6 +18,8 @@ final class Inbox: ObservableObject {
     // New since the last take: groups I was added to, and group messages.
     private(set) var groupInvites: [GroupInvite] = []
     private(set) var groupMessages: [GroupMessage] = []
+    // Group messages of mine a member confirmed receiving: (groupId, messageId).
+    private(set) var groupDelivered: [(String, String)] = []
     // Wraps already opened: a Signal message can be decrypted only once.
     private var handled = Set<String>()
     // Group messages that arrived before their sender's key (Android parks them the same way):
@@ -30,6 +32,7 @@ final class Inbox: ObservableObject {
     private func allowed(_ gid: String, _ sender: String) -> Bool { groupMembers[gid].map { $0.contains(sender) } ?? true }
 
     func takeGroupInvites() -> [GroupInvite] { defer { groupInvites = [] }; return groupInvites }
+    func takeGroupDelivered() -> [(String, String)] { defer { groupDelivered = [] }; return groupDelivered }
     func takeGroupMessages() -> [GroupMessage] { defer { groupMessages = [] }; return groupMessages }
 
     // Reads the gift wraps addressed to this account and opens the new ones. Gift wraps carry a
@@ -99,6 +102,10 @@ final class Inbox: ObservableObject {
             return false
         }
         guard let inner = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { return true }
+        if inner["isDeliveryReceipt"] as? Bool == true, let mid = inner["messageId"] as? String {
+            groupDelivered.append((gid, mid))
+            return true
+        }
         // Receipts and member notices are not texts.
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }

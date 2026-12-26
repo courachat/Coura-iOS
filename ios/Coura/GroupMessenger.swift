@@ -55,7 +55,22 @@ enum GroupMessenger {
     // message of mine hands my key to everyone first. Returns true once one member got it.
     static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
                          me: Identity, relays: RelayPool) async -> Bool {
-        let inner = Data(jsonString(["text": text, "senderId": me.id]).utf8)
+        await sendInner(["text": text, "senderId": me.id], groupId: gid, members: members, messageId: messageId, ts: ts,
+                        me: me, relays: relays)
+    }
+
+    // Delivery receipt for a group message, to every member as soon as it arrives
+    // (CouraInitializer.sendGroupDeliveryReceipt): each one records it, the author shows the ticks.
+    static func sendDeliveryReceipt(for messageId: String, groupId gid: String, members: [String],
+                                    me: Identity, relays: RelayPool) async {
+        _ = await sendInner(["isDeliveryReceipt": true, "messageId": messageId, "senderId": me.id], groupId: gid,
+                            members: members, messageId: UUID().uuidString.lowercased(),
+                            ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: relays)
+    }
+
+    private static func sendInner(_ innerObject: [String: Any], groupId gid: String, members: [String], messageId: String,
+                                  ts: Int64, me: Identity, relays: RelayPool) async -> Bool {
+        let inner = Data(jsonString(innerObject).utf8)
         let wire: Data
         if let w = try? couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner) {
             wire = w

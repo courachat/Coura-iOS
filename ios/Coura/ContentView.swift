@@ -168,9 +168,16 @@ struct SessionRunner: ViewModifier {
                     for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || chats.conversation(g.from) != nil {
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
                     }
-                    for m in inbox.takeGroupMessages() where groups.group(m.groupId) != nil {
+                    let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+                    for m in inbox.takeGroupMessages() {
+                        guard let g = groups.group(m.groupId) else { continue }
                         groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered"),
                                    group: m.groupId)
+                        let members = g.members
+                        Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }
+                    }
+                    for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent }) == true {
+                        groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for mid in inbox.delivered {
                         for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {
