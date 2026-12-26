@@ -102,7 +102,7 @@ final class SendTests: XCTestCase {
         sleep(1)
         app.buttons["back"].tap()
         sleep(1)
-        for (row, name) in [("notifications", "58-notifications.png"), ("privacy", "59-privacy.png"), ("chats", "59b-chats.png")] {
+        for (row, name) in [("notifications", "58-notifications.png"), ("privacy", "59-privacy.png"), ("chats", "59b-chats.png"), ("network", "59c-network.png"), ("invite", "59d-invite.png"), ("help", "59e-help.png")] {
             app.descendants(matching: .any).matching(identifier: "settings-" + row).firstMatch.tap()
             sleep(1)
             shot(name)

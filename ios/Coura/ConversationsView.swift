@@ -11,7 +11,7 @@ struct MainView: View {
     @State private var tab = "chats"
     @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -52,6 +52,13 @@ struct MainView: View {
                     case "notifications": path.append(.notifications)
                     case "privacy": path.append(.privacy)
                     case "chats": path.append(.chatSettings)
+                    case "network": path.append(.network)
+                    case "invite": path.append(.invite)
+                    case "help": path.append(.help)
+                    // Android asks for the security code first; with none set, it says where to set one.
+                    case "recovery":
+                        Toast.shared.show("⚠ First set a code in Privacy → App lock")
+                        path.append(.privacy)
                     default: break
                     }
                 })
@@ -59,6 +66,9 @@ struct MainView: View {
                 case .notifications: NotificationsView()
                 case .privacy: PrivacyView()
                 case .chatSettings: ChatSettingsView()
+                case .network: NetworkView()
+                case .invite: InviteFriendView()
+                case .help: HelpView()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
