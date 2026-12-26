@@ -37,9 +37,9 @@ struct AppearanceView: View {
                 VStack(spacing: 0) {
                     // Every language is AI-translated; "Write to the team" opens the official channel.
                     (Text("Some translations in the app are AI-generated and may be inaccurate. If you spot one, let us know: ")
-                     + Text("Write to the team").foregroundColor(Palette.accentBlue).font(roboto(13, .semibold).italic())
+                     + Text("Write to the team").foregroundColor(Palette.accentBlue).font(robotoItalic(13, .semibold))
                      + Text("."))
-                        .font(roboto(13).italic()).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                        .font(robotoItalic(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 2)
 
