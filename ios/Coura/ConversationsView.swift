@@ -11,7 +11,7 @@ struct MainView: View {
     @State private var tab = "chats"
     @State private var showMenu = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -47,9 +47,18 @@ struct MainView: View {
                 case .profile: MyProfileView()
                 case .settings: SettingsView(onOpen: { id in
                     if id == "profile" { path.append(.profile) }
-                    if id == "appearance" { path.append(.appearance) }
+                    switch id {
+                    case "appearance": path.append(.appearance)
+                    case "notifications": path.append(.notifications)
+                    case "privacy": path.append(.privacy)
+                    case "chats": path.append(.chatSettings)
+                    default: break
+                    }
                 })
                 case .appearance: AppearanceView()
+                case .notifications: NotificationsView()
+                case .privacy: PrivacyView()
+                case .chatSettings: ChatSettingsView()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)

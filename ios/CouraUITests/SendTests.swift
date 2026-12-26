@@ -102,6 +102,16 @@ final class SendTests: XCTestCase {
         sleep(1)
         app.buttons["back"].tap()
         sleep(1)
+        for (row, name) in [("notifications", "58-notifications.png"), ("privacy", "59-privacy.png"), ("chats", "59b-chats.png")] {
+            app.descendants(matching: .any).matching(identifier: "settings-" + row).firstMatch.tap()
+            sleep(1)
+            shot(name)
+            app.swipeUp()
+            sleep(1)
+            shot(name.replacingOccurrences(of: ".png", with: "-end.png"))
+            app.buttons["back"].tap()
+            sleep(1)
+        }
         app.buttons["back"].tap()
         sleep(1)
         app.buttons["menu"].tap()
