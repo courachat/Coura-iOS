@@ -91,7 +91,7 @@ private struct ActionRow: View {
             HStack(spacing: 18) {
                 Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
                     .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
-                Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
+                Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
@@ -150,7 +150,7 @@ struct ClearContentDialog: View {
                 }
                 .accessibilityIdentifier("clearForMe")
                 Button(action: onClose) {
-                    Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 40)
+                    Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(height: 40)
                 }
             }
             .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 12)

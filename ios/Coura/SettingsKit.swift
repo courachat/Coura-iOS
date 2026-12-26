@@ -65,8 +65,8 @@ struct ToggleRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
-                Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3)
+                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             CouraSwitch(isOn: $isOn)
@@ -89,16 +89,16 @@ struct NavRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
+                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
-                    if let value { Text(value).font(roboto(15)).foregroundStyle(Palette.settingsSubText) }
+                    if let value { Text(value).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true) }
                     if let note {
-                        Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3)
+                        Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
                             .multilineTextAlignment(.leading)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let trailing { Text(trailing).font(roboto(15)).foregroundStyle(Palette.settingsSubText).padding(.trailing, -12) }
+                if let trailing { Text(trailing).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).padding(.trailing, -12) }
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.textMuted).frame(width: 22, height: 22)
             }
@@ -118,8 +118,8 @@ struct ChoiceRow: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
-                    Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3)
+                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                    Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(value).font(roboto(14)).foregroundStyle(Palette.accentBlue).padding(.leading, 12)

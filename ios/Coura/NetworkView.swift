@@ -52,8 +52,8 @@ private struct IconToggleRow: View {
             Image(icon).renderingMode(.template).resizable().frame(width: iconSize, height: iconSize)
                 .foregroundStyle(Palette.textMuted)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
-                Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3)
+                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(note).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, gap).padding(.trailing, 12)
@@ -74,8 +74,8 @@ private struct CategoryRow: View {
             Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
                 .foregroundStyle(Palette.textMuted)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
-                Text(summary).font(roboto(15)).foregroundStyle(Palette.settingsSubText)
+                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(summary).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 20)
