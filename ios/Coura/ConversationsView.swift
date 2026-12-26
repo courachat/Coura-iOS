@@ -13,7 +13,7 @@ struct MainView: View {
     @State private var showMenu = false
     @State private var showAddContact = false
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup, groupInfo(String) }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -24,7 +24,7 @@ struct MainView: View {
                     switch tab {
                     case "calls": CallsTab()
                     case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) }, onAdd: { showAddContact = true })
-                    case "coura": FilesTab()
+                    case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
                     default:
                         ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
@@ -51,6 +51,8 @@ struct MainView: View {
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
                 case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) })
                 // Leaving the group goes back to the list.
+                case .encryptFile: EncryptFileView()
+                case .decryptFile: DecryptFileView()
                 case .groupInfo(let id): GroupInfoView(groupId: id, onLeft: { path = [] })
                 // The new group replaces its creation screen: back goes to the list.
                 case .newGroup: NewGroupView(onCreated: { gid in path = [.group(gid)] })

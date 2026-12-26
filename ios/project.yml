@@ -56,12 +56,32 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         CODE_SIGNING_REQUIRED: NO
+  # Logic tests inside the app (the .coura format and the like), no screens.
+  CouraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: CouraTests
+    dependencies:
+      - target: Coura
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.courachat.coura.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Coura.app/Coura
+        BUNDLE_LOADER: $(TEST_HOST)
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: NO
 schemes:
   Coura:
     build:
       targets:
         Coura: all
         CouraUITests: [test]
+        CouraTests: [test]
     test:
       targets:
+        - CouraTests
         - CouraUITests

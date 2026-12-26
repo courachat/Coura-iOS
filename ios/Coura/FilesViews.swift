@@ -1,0 +1,388 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import QuickLook
+
+// The Files tab's pages, as Android's FilesScreen: "Encrypt a file" (a file, a key, a .coura to save
+// or share) and "Decrypt a .coura" (the file opens in COURA). Everything happens on the phone; the
+// files made here wait in a private temporary folder and go when the page closes.
+
+private struct PickedFile { let url: URL; let name: String; let size: Int; let mime: String }
+
+private func describe(_ url: URL) -> PickedFile {
+    let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+    return PickedFile(url: url, name: url.lastPathComponent, size: values?.fileSize ?? -1,
+                      mime: values?.contentType?.preferredMIMEType ?? "application/octet-stream")
+}
+
+// A private working folder for this page, emptied when it closes.
+private func workDir() -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("coura-files-" + UUID().uuidString)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+// Copies a picked file (security-scoped) into the working folder, so it can be read at leisure.
+private func importPicked(_ url: URL, into dir: URL) -> PickedFile? {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    let copy = dir.appendingPathComponent(url.lastPathComponent)
+    try? FileManager.default.removeItem(at: copy)
+    guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return nil }
+    var p = describe(copy)
+    p = PickedFile(url: copy, name: url.lastPathComponent, size: p.size, mime: p.mime)
+    return p
+}
+
+private func sizeText(_ size: Int) -> String {
+    size < 0 ? "" : ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+}
+
+struct FilesPageHeader: View {
+    let title: String
+    let onBack: () -> Void
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: onBack) {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text(title).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                Spacer()
+            }
+            .padding(.horizontal, 4).padding(.vertical, 8)
+            .background(Palette.bgDark2)
+            Rectangle().fill(Palette.border).frame(height: 1)
+        }
+    }
+}
+
+private struct FilesSectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 22).padding(.bottom, 8)
+    }
+}
+
+private struct PickButton: View {
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: "folder.fill").font(.system(size: 28)).foregroundStyle(Palette.appAccent)
+                Text(label).font(roboto(15, .semibold)).foregroundStyle(Palette.appAccent)
+            }
+            .frame(maxWidth: .infinity).frame(height: 120)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.appAccent.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.appAccent.opacity(0.5), lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("pickFile")
+    }
+}
+
+private struct FileCard: View {
+    let file: PickedFile
+    let onChange: (() -> Void)?
+    var body: some View {
+        let ext = (file.name as NSString).pathExtension.uppercased()
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2)
+                if ext == "COURA" {
+                    Image("ic_file_lock").renderingMode(.template).resizable().frame(width: 26, height: 26).foregroundStyle(Palette.appAccent)
+                } else if !ext.isEmpty && ext.count <= 5 {
+                    Text(ext).font(roboto(ext.count <= 3 ? 13 : ext.count == 4 ? 12 : 10, .bold)).foregroundStyle(Palette.appAccent)
+                } else {
+                    Image(systemName: "doc.text").font(.system(size: 22)).foregroundStyle(Palette.appAccent)
+                }
+            }
+            .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(file.name).font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(2)
+                Text(sizeText(file.size)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+            }
+            Spacer()
+            if let onChange {
+                Button(action: onChange) { Text("Change").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent) }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.surfaceBg))
+    }
+}
+
+// The key bar: the field with its eye, a new strong key, copy (Android KeyBar).
+private struct KeyBar: View {
+    @Binding var key: String
+    let enabled: Bool
+    @State private var show = false
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack(alignment: .trailing) {
+                Group {
+                    if show {
+                        TextField("", text: $key, prompt: Text("Encryption key").foregroundColor(Palette.textMuted))
+                    } else {
+                        SecureField("", text: $key, prompt: Text("Encryption key").foregroundColor(Palette.textMuted))
+                    }
+                }
+                .font(roboto(14)).foregroundStyle(Palette.textWhite)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .disabled(!enabled)
+                .padding(.trailing, key.isEmpty ? 0 : 30)
+                .accessibilityIdentifier("keyField")
+                if !key.isEmpty {
+                    Button { show.toggle() } label: {
+                        Image(systemName: show ? "eye.slash.fill" : "eye.fill").font(.system(size: 13)).foregroundStyle(Palette.textMuted)
+                            .frame(width: 26, height: 26)
+                    }
+                }
+            }
+            .padding(.horizontal, 10).frame(maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg))
+            Button {
+                key = CouraContainer.strongKey()
+                show = true
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 15)).foregroundStyle(Palette.textWhite)
+                    .frame(width: 34, height: 34).background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg2))
+            }
+            .disabled(!enabled)
+            .accessibilityIdentifier("newKey")
+            Button {
+                guard !key.isEmpty else { return }
+                // A secret: off the clipboard after a minute, and never synced to other devices.
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
+                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+                Toast.shared.show("Key copied")
+            } label: {
+                Image(systemName: "doc.on.doc").font(.system(size: 14)).foregroundStyle(Palette.textWhite)
+                    .frame(width: 34, height: 34).background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg2))
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8).frame(height: 52)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+    }
+}
+
+// What the key is worth, no rule imposed: weak, strong, very strong (Android StrengthMeter).
+private struct StrengthMeter: View {
+    let key: String
+    var body: some View {
+        let classes = [key.contains { $0.isLowercase }, key.contains { $0.isUppercase }, key.contains { $0.isNumber },
+                       key.contains { !$0.isLetter && !$0.isNumber }].filter { $0 }.count
+        let s = key.count >= 16 && classes >= 3 ? 2 : key.count >= 10 && classes >= 2 ? 1 : 0
+        let (label, color): (String, Color) = s == 2 ? ("Very strong", Color(hex: 0x16A34A))
+            : s == 1 ? ("Strong", Color(hex: 0x84CC16)) : ("Weak", Palette.danger)
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 2).fill(i <= s ? color : Palette.textMuted.opacity(0.25)).frame(height: 4)
+            }
+            Text(label).font(roboto(12, .semibold)).foregroundStyle(color).padding(.leading, 6)
+        }
+        .padding(.top, 8)
+    }
+}
+
+private struct PrimaryButton: View {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(roboto(16, .bold)).foregroundStyle(enabled ? .white : Palette.textMuted.opacity(0.6))
+                .frame(maxWidth: .infinity).frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 12).fill(enabled ? Palette.appAccent : Color(hex: 0xE2E2E2)))
+        }
+        .disabled(!enabled)
+    }
+}
+
+struct EncryptFileView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var dir = workDir()
+    @State private var file: PickedFile?
+    @State private var key = ""
+    @State private var picking = false
+    @State private var progress: Double?
+    @State private var result: URL?
+    @State private var error = ""
+    @State private var exporting = false
+
+    private var outName: String {
+        let base = file.map { ($0.name as NSString).deletingPathExtension } ?? ""
+        return (base.isEmpty ? "coura" : base) + ".coura"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            FilesPageHeader(title: "Encrypt a file") { if result != nil { reset() } else { dismiss() } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let done = result { doneView(done) } else { form }
+                }
+                .padding(20)
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in
+            if case .success(let url) = r, let p = importPicked(url, into: dir) { file = p; error = "" }
+        }
+        .fileExporter(isPresented: $exporting, document: result.map { FileDoc(url: $0) }, contentType: .data,
+                      defaultFilename: outName) { r in
+            if case .success = r { Toast.shared.show(".coura file saved.") }
+        }
+        .onDisappear { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    @ViewBuilder private var form: some View {
+        FilesSectionTitle(text: "File")
+        if let f = file { FileCard(file: f, onChange: progress == nil ? { picking = true } : nil) }
+        else { PickButton(label: "Choose a file") { picking = true } }
+        FilesSectionTitle(text: "Key")
+        KeyBar(key: $key, enabled: progress == nil)
+        if !key.isEmpty { StrengthMeter(key: key) }
+        if !error.isEmpty { Text(error).font(roboto(13)).foregroundStyle(Palette.danger).padding(.top, 10) }
+        Spacer().frame(height: 24)
+        if let p = progress {
+            Text("Encrypting…").font(roboto(14)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
+            ProgressView(value: max(0, p)).tint(Palette.appAccent)
+        } else {
+            PrimaryButton(title: "Encrypt", enabled: file != nil && !key.isEmpty, action: encrypt)
+                .accessibilityIdentifier("encrypt")
+        }
+    }
+
+    @ViewBuilder private func doneView(_ done: URL) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(Color(hex: 0x16A34A))
+            Text("File encrypted").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 6)
+            Text(outName).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        HStack(spacing: 12) {
+            Button { exporting = true } label: {
+                Text("Save").font(roboto(15, .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 50)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+            }
+            ShareLink(item: done) {
+                Text("Share").font(roboto(15, .semibold)).foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.appAccent, lineWidth: 1))
+            }
+        }
+        .padding(.top, 20)
+        FilesSectionTitle(text: "Your key")
+        KeyBar(key: $key, enabled: false)
+        Text("Keep your key safe: without it, nobody can open this file, not even you.")
+            .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.top, 10)
+        Button { reset() } label: {
+            Text("Encrypt another file").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent)
+        }
+        .frame(maxWidth: .infinity).padding(.top, 20)
+    }
+
+    private func encrypt() {
+        guard let f = file else { return }
+        error = ""
+        progress = -1
+        let k = key, out = dir.appendingPathComponent(UUID().uuidString + ".coura")
+        Task.detached {
+            let ok = (try? CouraContainer.encrypt(password: k, input: f.url, name: f.name, mime: f.mime, output: out) { p in
+                Task { @MainActor in progress = p }
+            }) != nil
+            await MainActor.run {
+                progress = nil
+                if ok { result = out } else { error = "Encryption error." }
+            }
+        }
+    }
+
+    private func reset() {
+        if let r = result { try? FileManager.default.removeItem(at: r) }
+        result = nil; file = nil; key = ""
+    }
+}
+
+struct DecryptFileView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var dir = workDir()
+    @State private var file: PickedFile?
+    @State private var key = ""
+    @State private var picking = false
+    @State private var busy = false
+    @State private var error = ""
+    @State private var preview: URL?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            FilesPageHeader(title: "Decrypt a .coura") { dismiss() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    FilesSectionTitle(text: ".coura file")
+                    if let f = file { FileCard(file: f, onChange: busy ? nil : { picking = true }) }
+                    else { PickButton(label: "Choose a .coura file") { picking = true } }
+                    FilesSectionTitle(text: "Key")
+                    HStack {
+                        SecureField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted))
+                            .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button {
+                            if let s = UIPasteboard.general.string { key = s }
+                        } label: { Text("Paste").font(roboto(15, .medium)).foregroundStyle(Palette.appAccent) }
+                    }
+                    .padding(.horizontal, 18).frame(height: 60)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Palette.surfaceBg))
+                    if !error.isEmpty { Text(error).font(roboto(13)).foregroundStyle(Palette.danger).padding(.top, 10) }
+                    Spacer().frame(height: 24)
+                    if busy {
+                        Text("Decrypting…").font(roboto(14)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
+                        ProgressView().tint(Palette.appAccent)
+                    } else {
+                        PrimaryButton(title: "Decrypt", enabled: file != nil && !key.isEmpty, action: decrypt)
+                    }
+                    Text("The file opens in COURA. You can then save it as it originally was.")
+                        .font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.top, 16)
+                }
+                .padding(20)
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in
+            guard case .success(let url) = r else { return }
+            if url.pathExtension.lowercased() != "coura" { Toast.shared.show("Select a .coura file"); return }
+            if let p = importPicked(url, into: dir) { file = p; error = "" }
+        }
+        // The system viewer: images, videos, PDFs, documents; its share button saves the original.
+        .quickLookPreview($preview)
+        .onDisappear { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    private func decrypt() {
+        guard let f = file else { return }
+        busy = true
+        error = ""
+        let k = key, out = dir
+        Task.detached {
+            let r = try? CouraContainer.decrypt(password: k, input: f.url, outputDir: out)
+            await MainActor.run {
+                busy = false
+                if let r { preview = r.url } else { error = "Wrong key or corrupted file." }
+            }
+        }
+    }
+}
+
+// The .coura handed to the system "save to Files" sheet.
+struct FileDoc: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+    let url: URL
+    init(url: URL) { self.url = url }
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url) }
+}

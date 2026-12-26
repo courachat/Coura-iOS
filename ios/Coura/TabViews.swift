@@ -72,6 +72,7 @@ struct ContactsTab: View {
 }
 
 struct FilesTab: View {
+    var onOpen: (String) -> Void = { _ in }
     @Environment(\.colorScheme) private var scheme
     private let decryptGreen = Color(hex: 0x16A34A)
 
@@ -92,7 +93,7 @@ struct FilesTab: View {
                 Text("COURA keeps no trace of your files.")
                     .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 4)
                 HomeCard {
-                    HomeRow(title: "Decrypt a .coura", desc: "A file or a folder, recognized automatically.") {
+                    HomeRow(title: "Decrypt a .coura", desc: "A file or a folder, recognized automatically.", action: { onOpen("decrypt") }) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14).fill(decryptGreen.opacity(0.12))
                             Image(systemName: "lock.open").font(.system(size: 22)).foregroundStyle(decryptGreen)
@@ -101,7 +102,7 @@ struct FilesTab: View {
                 }
                 .padding(.top, 24)
                 HomeCard {
-                    HomeRow(title: "Encrypt a file", desc: "Protect a photo, video or document with a key. Without it, nobody can open it.") {
+                    HomeRow(title: "Encrypt a file", desc: "Protect a photo, video or document with a key. Without it, nobody can open it.", action: { onOpen("encrypt") }) {
                         LockedIcon(systemName: "doc.text")
                     }
                     Rectangle().fill(scheme == .dark ? Palette.border : Color(hex: 0xEDEFF2)).frame(height: 0.8)
@@ -130,6 +131,7 @@ struct FilesTab: View {
     private struct HomeRow<Icon: View>: View {
         let title: String
         let desc: String
+        var action: () -> Void = {}
         @ViewBuilder let icon: Icon
         var body: some View {
             HStack(spacing: 14) {
@@ -141,6 +143,8 @@ struct FilesTab: View {
                 Spacer(minLength: 0)
             }
             .padding(16)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
         }
     }
 
