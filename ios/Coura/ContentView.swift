@@ -147,6 +147,7 @@ struct HomeView: View {
                 .font(.footnote).foregroundStyle(.secondary)
                 .accessibilityIdentifier("publishStatus")
             SendTestView()
+            InboxTestView()
             Spacer()
         }
         .padding()
@@ -203,5 +204,34 @@ struct SendTestView: View {
                 .accessibilityIdentifier("sendStatus")
         }
         .padding(.top, 20)
+    }
+}
+
+// Temporary: messages received, checked every 5 s while home is open.
+struct InboxTestView: View {
+    @EnvironmentObject var account: Account
+    @StateObject private var inbox = Inbox()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Received: \(inbox.messages.count)")
+                .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("inboxCount")
+            ForEach(inbox.messages) { m in
+                Text("\(m.from): \(m.text)")
+                    .font(.callout)
+                    .accessibilityIdentifier("inboxMessage")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 12)
+        .task {
+            while !Task.isCancelled {
+                if let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() {
+                    await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 }

@@ -5,6 +5,11 @@ name: iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      wait_reply:
+        description: "Wait up to 10 minutes for a reply from the Android test account"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["ios/**", "core/**", "scripts/**", ".github/workflows/ios.yml"]
@@ -12,7 +17,7 @@ on:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +54,7 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -m1 -E "iPhone [0-9]+ " | grep -oE "[0-9A-F-]{36}")
           echo "Simulator: $UDID"
           TEST_RUNNER_SCREENSHOTS_DIR="$GITHUB_WORKSPACE/out" \
+          TEST_RUNNER_WAIT_REPLY="${{ inputs.wait_reply && '1' || '' }}" \
           xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
             -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             -destination "id=$UDID" test > build.log 2>&1 \
