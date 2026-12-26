@@ -132,6 +132,8 @@ struct RestoreView: View {
 
 struct HomeView: View {
     @EnvironmentObject var account: Account
+    // Publishing the directory entry and Signal keys (Publisher.swift), done on opening.
+    @State private var publishStatus = "Publishing…"
 
     var body: some View {
         VStack(spacing: 16) {
@@ -141,8 +143,21 @@ struct HomeView: View {
             Text(account.couraId ?? "")
                 .font(.system(size: 28, weight: .semibold, design: .monospaced))
                 .accessibilityIdentifier("homeId")
+            Text(publishStatus)
+                .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("publishStatus")
             Spacer()
         }
         .padding()
+        .task {
+            guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+            do {
+                let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
+                                                            store: account.store, relays: RelayPool())
+                publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
+            } catch let e {
+                publishStatus = "Publishing failed: \(e)"
+            }
+        }
     }
 }

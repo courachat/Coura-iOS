@@ -7,6 +7,8 @@ import Foundation
 final class Account: ObservableObject {
     @Published private(set) var couraId: String? = nil
     @Published private(set) var pubkeyHex: String? = nil
+    // Signal keys and sessions kept by coura-core (KeyStore.swift).
+    let store = FileKeyValueStore()
 
     private enum Key {
         static let privkey = "coura.privkey"
@@ -26,6 +28,8 @@ final class Account: ObservableObject {
 
     var hasAccount: Bool { couraId != nil }
     var recoveryCode: String? { Keychain.string(Key.recoveryCode) }
+    // Read from the Keychain only when needed (signing, encrypting), never kept in a property.
+    func privateKey() -> Data? { Keychain.get(Key.privkey) }
 
     static func newRecoveryCode() -> String {
         var bytes = [UInt8](repeating: 0, count: 48)
@@ -69,6 +73,7 @@ final class Account: ObservableObject {
     // Everything of this account leaves the phone.
     func erase() {
         for key in [Key.privkey, Key.pubkey, Key.couraId, Key.recoveryCode] { Keychain.delete(key) }
+        store.eraseAll()
         couraId = nil
         pubkeyHex = nil
     }

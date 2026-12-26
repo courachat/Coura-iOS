@@ -8,6 +8,7 @@ struct CouraApp: App {
         // UI tests start from a phone with no account.
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
+            FileKeyValueStore().eraseAll()
         }
     }
 
