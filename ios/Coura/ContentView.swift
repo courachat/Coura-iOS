@@ -146,6 +146,7 @@ struct HomeView: View {
             Text(publishStatus)
                 .font(.footnote).foregroundStyle(.secondary)
                 .accessibilityIdentifier("publishStatus")
+            SendTestView()
             Spacer()
         }
         .padding()
@@ -159,5 +160,48 @@ struct HomeView: View {
                 publishStatus = "Publishing failed: \(e)"
             }
         }
+    }
+}
+
+// Temporary: sends a text to an ID, to check iPhone → Android before the real conversation screens.
+struct SendTestView: View {
+    @EnvironmentObject var account: Account
+    @State private var to = ""
+    @State private var text = "Hello from COURA iOS"
+    @State private var status = ""
+    @State private var sending = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            TextField("Recipient ID", text: $to)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("sendTo")
+            TextField("Message", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("sendText")
+            Button(sending ? "Sending…" : "Send") {
+                guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+                sending = true
+                status = ""
+                Task {
+                    do {
+                        let n = try await Messenger.sendText(text, to: to.trimmingCharacters(in: .whitespaces).uppercased(),
+                                                             myId: id, myPubkeyHex: pub, privkey: sk,
+                                                             store: account.store, relays: RelayPool())
+                        status = "Sent on \(n) relays"
+                    } catch let e {
+                        status = "Failed: \(e)"
+                    }
+                    sending = false
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(sending || to.isEmpty || text.isEmpty)
+            .accessibilityIdentifier("sendButton")
+            Text(status).font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("sendStatus")
+        }
+        .padding(.top, 20)
     }
 }

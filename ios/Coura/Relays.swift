@@ -51,6 +51,49 @@ final class RelayPool {
     }
 }
 
+extension RelayPool {
+    // One-off query on every relay (REQ … until EOSE or `timeout`), events merged by id.
+    func query(_ filter: [String: Any], timeout: TimeInterval = 8) async -> [[String: Any]] {
+        let subId = "q" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(20)
+        guard let req = try? JSONSerialization.data(withJSONObject: ["REQ", String(subId), filter]),
+              let text = String(data: req, encoding: .utf8) else { return [] }
+        let lists = await withTaskGroup(of: [[String: Any]].self) { group in
+            for relay in RelayPool.defaultRelays {
+                group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
+            }
+            var all: [[String: Any]] = []
+            for await list in group { all.append(contentsOf: list) }
+            return all
+        }
+        var seen = Set<String>()
+        return lists.filter { e in
+            guard let id = e["id"] as? String else { return false }
+            return seen.insert(id).inserted
+        }
+    }
+
+    private func queryOne(relay: String, text: String, subId: String, timeout: TimeInterval) async -> [[String: Any]] {
+        guard let url = URL(string: relay) else { return [] }
+        let task = URLSession.shared.webSocketTask(with: url)
+        task.resume()
+        defer { task.cancel(with: .goingAway, reason: nil) }
+        var events: [[String: Any]] = []
+        do {
+            try await task.send(.string(text))
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                let reply = try await withTimeout(deadline.timeIntervalSinceNow) { try await task.receive() }
+                guard case .string(let s) = reply,
+                      let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
+                      arr.count >= 2, arr[1] as? String == subId else { continue }
+                if arr[0] as? String == "EOSE" { break }
+                if arr[0] as? String == "EVENT", arr.count >= 3, let e = arr[2] as? [String: Any] { events.append(e) }
+            }
+        } catch { }
+        return events
+    }
+}
+
 // Runs an operation, giving up after `seconds`.
 func withTimeout<T>(_ seconds: TimeInterval, _ op: @escaping () async throws -> T) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
