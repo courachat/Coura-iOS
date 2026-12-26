@@ -108,29 +108,30 @@ struct ChatHeader: View {
     }
 }
 
-// COURA's default background: the tiled pattern in dark mode, a grid of very light dots in light
-// mode (as ChatScreen does for the default wallpaper).
+// COURA's default wallpaper ("coura", as Android's channelBackground): blue, covered with line
+// drawings of mixed sizes. The 480 pt tile (coura_motifs) is the exact pattern Android lays out
+// (same seed and placement, see layoutChannelMotifs), repeated edge to edge.
 struct ChatBackground: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        if scheme == .dark {
-            Rectangle().fill(ImagePaint(image: Image("chat_tile"), scale: 1)).ignoresSafeArea()
-        } else {
-            Canvas { ctx, size in
-                let spacing: CGFloat = 28, r: CGFloat = 1.3
-                var y = spacing / 2
-                while y < size.height {
-                    var x = spacing / 2
-                    while x < size.width {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)),
-                                 with: .color(Color(hex: 0xC5CAD0, alpha: 0.35)))
-                        x += spacing
-                    }
-                    y += spacing
+        let dark = scheme == .dark
+        let ink = dark ? Color(hex: 0x5B8FD6, alpha: 0.05) : Color(hex: 0x8DBDEB, alpha: 0.13)
+        Canvas { ctx, size in
+            var tile = ctx.resolve(Image("coura_motifs").renderingMode(.template))
+            tile.shading = .color(ink)
+            let side: CGFloat = 480
+            var y: CGFloat = 0
+            while y < size.height {
+                var x: CGFloat = 0
+                while x < size.width {
+                    ctx.draw(tile, in: CGRect(x: x, y: y, width: side, height: side))
+                    x += side
                 }
+                y += side
             }
-            .background(Palette.chatFeedBg)
         }
+        .background(dark ? Color(hex: 0x0E1A2B) : Color(hex: 0xE5F1FC))
+        .clipped()
     }
 }
 
@@ -211,24 +212,36 @@ struct InputBar: View {
     let onSend: () -> Void
     @Environment(\.colorScheme) private var scheme
     var body: some View {
+        let dark = scheme == .dark
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .bottom, spacing: 6) {
+            // "Add" (attachments) at the start of the field, the camera at the end while it is empty.
             HStack(spacing: 4) {
-                Image(systemName: "plus").font(.system(size: 22, weight: .regular))
+                Image("ic_add_attach").renderingMode(.template).resizable().frame(width: 24, height: 24)
                     .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
-                TextField("Message…", text: $text, axis: .vertical)
-                    .font(roboto(16)).lineLimit(1...5)
+                TextField("", text: $text, prompt: Text("Message…").font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),
+                          axis: .vertical)
+                    .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                     .accessibilityIdentifier("messageField")
-                Image(systemName: "camera").font(.system(size: 20))
-                    .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
+                if empty {
+                    Image(systemName: "camera").font(.system(size: 22))
+                        .foregroundStyle(Palette.textMuted.opacity(0.6)).frame(width: 36, height: 36)
+                }
             }
-            .padding(.leading, 4).padding(.trailing, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 26).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.bgDark)
-                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.08), radius: 3, y: 1))
+            .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 20).fill(dark ? Palette.surfaceBg2 : Palette.bgDark))
+            // Mic (long press) or send: blue in the light theme; in the dark theme the mic is light grey.
             Button(action: onSend) {
-                Image(systemName: text.isEmpty ? "mic.fill" : "paperplane.fill")
-                    .font(roboto(20)).foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(Circle().fill(Palette.appAccent))
+                Group {
+                    if empty {
+                        Image("ic_mic").renderingMode(.template).resizable().frame(width: 20, height: 20)
+                            .foregroundStyle(dark ? Color(hex: 0x0d1117) : .white)
+                    } else {
+                        SendGlyph().fill(.white).frame(width: 20, height: 20)
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(dark && empty ? Color(hex: 0xE8EAF0) : Palette.appAccent))
             }
             .accessibilityIdentifier("sendMessage")
         }
@@ -236,3 +249,19 @@ struct InputBar: View {
     }
 }
 
+
+// Material's "Send" arrow (Icons.AutoMirrored.Filled.Send) in its 24 grid.
+struct SendGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24
+        var p = Path()
+        p.move(to: CGPoint(x: 2.01 * s, y: 21 * s))
+        p.addLine(to: CGPoint(x: 23 * s, y: 12 * s))
+        p.addLine(to: CGPoint(x: 2.01 * s, y: 3 * s))
+        p.addLine(to: CGPoint(x: 2 * s, y: 10 * s))
+        p.addLine(to: CGPoint(x: 17 * s, y: 12 * s))
+        p.addLine(to: CGPoint(x: 2 * s, y: 14 * s))
+        p.closeSubpath()
+        return p.offsetBy(dx: rect.minX, dy: rect.minY)
+    }
+}

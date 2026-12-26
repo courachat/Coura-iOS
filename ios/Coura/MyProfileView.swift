@@ -21,7 +21,7 @@ struct MyProfileView: View {
                 Text("My profile").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                     .padding(.leading, 4)
                 Spacer()
-                Image("ic_scan_qr").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                Image(systemName: "qrcode.viewfinder").font(.system(size: 22))
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
             }
             .padding(.horizontal, 4).padding(.vertical, 8)
@@ -197,7 +197,7 @@ private struct QrBox: View {
             }
             .frame(width: 200, height: 200)
             HStack(spacing: 6) {
-                Image("ic_scan_qr").renderingMode(.template).resizable().frame(width: 16, height: 16)
+                Image(systemName: "qrcode.viewfinder").font(.system(size: 15))
                 Text("Scan").font(roboto(13, .medium))
             }
             .foregroundStyle(Color(hex: 0x6B7280))
