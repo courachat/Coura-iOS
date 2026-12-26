@@ -41,7 +41,11 @@ final class SendTests: XCTestCase {
         let opened = message.waitForExistence(timeout: 40)
         if !opened { shot("18-link-failed.png") }
         XCTAssertTrue(opened, "the ID is checked on the relays, then the chat opens")
-        message.tap()
+        // The screen may still be settling right after it opens: tap again until the keyboard is up.
+        for _ in 0..<3 {
+            message.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break }
+        }
         message.typeText("Hello from COURA iOS (\(Date().formatted(date: .omitted, time: .standard)))")
         app.buttons["sendMessage"].tap()
 
