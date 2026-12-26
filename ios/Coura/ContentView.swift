@@ -29,7 +29,11 @@ struct ContentView: View {
         }
         .padding()
         .onAppear {
-            identity = couraGenerateRandomIdentity()
+            do {
+                identity = try couraGenerateRandomIdentity()
+            } catch let e {
+                error = "\(e)"
+            }
         }
     }
 }
