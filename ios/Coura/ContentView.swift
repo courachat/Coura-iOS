@@ -7,15 +7,15 @@ struct ContentView: View {
     // A new account is shown its code once before reaching home.
     @State private var showingNewCode = false
 
+    // Each state has its own navigation: once the account exists (created or recovered), the
+    // welcome stack with its recovery screen is replaced as a whole, not left on top.
     var body: some View {
-        NavigationStack {
-            if account.hasAccount && !showingNewCode {
-                HomeView()
-            } else if account.hasAccount {
-                NewAccountView { showingNewCode = false }
-            } else {
-                WelcomeView(onCreated: { showingNewCode = true })
-            }
+        if account.hasAccount && !showingNewCode {
+            NavigationStack { HomeView() }
+        } else if account.hasAccount {
+            NavigationStack { NewAccountView { showingNewCode = false } }
+        } else {
+            NavigationStack { WelcomeView(onCreated: { showingNewCode = true }) }
         }
     }
 }
