@@ -1,0 +1,66 @@
+# Builds the iOS app on a Mac runner, runs it in the simulator and keeps a screenshot, so the app
+# can be developed without a Mac at hand. Started by hand (Actions tab, "Run workflow") or by a push
+# to main touching the app or the core: macOS minutes are counted on a private repository.
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["ios/**", "core/**", "scripts/**", ".github/workflows/ios.yml"]
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust and tools
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          brew install protobuf xcodegen
+          echo "PROTOC=$(brew --prefix)/bin/protoc" >> "$GITHUB_ENV"
+
+      - name: Cache the Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: core-${{ runner.os }}-${{ hashFiles('core/Cargo.lock') }}
+
+      - name: Build coura-core and its Swift binding
+        run: bash scripts/build-core.sh
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build the app for the simulator
+        working-directory: ios
+        run: |
+          xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
+            -configuration Debug -derivedDataPath build \
+            -destination 'generic/platform=iOS Simulator' build | tail -n 40
+
+      - name: Run it and take a screenshot
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 -E "iPhone [0-9]+ " | grep -oE "[0-9A-F-]{36}")
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" ios/build/Build/Products/Debug-iphonesimulator/Coura.app
+          xcrun simctl launch "$UDID" org.courachat.coura
+          sleep 15
+          mkdir -p out
+          xcrun simctl io "$UDID" screenshot out/screen.png
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: out/
+          if-no-files-found: ignore

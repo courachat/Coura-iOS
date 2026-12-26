@@ -1,0 +1,813 @@
+// UDL interface: the public surface exposed to Kotlin and Swift.
+//
+// This file defines ONE contract, used to generate:
+//   - the Rust scaffolding code (through build.rs)
+//   - coura.kt, copied to app/src/main/java/uniffi/coura/ in the Android app
+//   - coura.swift, for an iOS project
+//
+// Any change here affects all three at once.
+//
+// Naming convention:
+//   - top-level namespace functions: `coura_` prefix (avoids collisions in Kotlin, where they live
+//     at the package top level)
+//   - shared types (dictionary, interface, enum): plain name
+
+namespace coura {
+    // Native core version number: the app can check at startup that it uses the library it expects.
+    string core_version();
+
+    // Password encryption (key mode, protected files)
+    [Throws=CouraError]
+    bytes coura_argon2id_hash(string password, bytes salt);
+
+    [Throws=CouraError]
+    bytes coura_password_encrypt(string password, bytes plaintext);
+
+    [Throws=CouraError]
+    bytes coura_password_decrypt(string password, bytes blob);
+
+    // Streaming (CPA2), see crypto::password_crypto. The Argon2id derivation runs only once, at
+    // construction; then seal_chunk/open_chunk are called chunk by chunk, like
+    // FileEncryptorFfi/FileDecryptorFfi.
+    [Throws=CouraError]
+    PasswordFileEncryptorInit coura_password_file_encryptor_new(string password, u32 chunk_size);
+
+    [Throws=CouraError]
+    PasswordFileDecryptorFfi coura_password_file_decryptor_new(string password, bytes header);
+
+    // Identity / keys
+    [Throws=CouraError]
+    DerivedIdentity coura_generate_random_identity();
+
+    [Throws=CouraError]
+    DerivedIdentity coura_derive_identity_from_recovery_code(string code);
+
+    string coura_generate_recovery_code();
+
+    [Throws=CouraError]
+    string coura_generate_coura_id(bytes pubkey_x_only);
+
+    // NIP-01 Schnorr signatures
+    [Throws=CouraError]
+    bytes coura_sign_schnorr(bytes event_hash, bytes privkey);
+
+    boolean coura_verify_schnorr(bytes event_hash, bytes signature, bytes pubkey);
+
+    // NIP-01 events
+    [Throws=CouraError]
+    Event coura_sign_event(
+        string pubkey_hex,
+        u64 created_at,
+        u32 kind,
+        sequence<sequence<string>> tags,
+        string content,
+        bytes privkey
+    );
+
+    [Throws=CouraError]
+    boolean coura_verify_event(Event event);
+
+    string coura_event_to_json(Event event);
+
+    [Throws=CouraError]
+    Event coura_event_from_json(string json);
+
+    bytes coura_compute_event_id(
+        string pubkey_hex,
+        u64 created_at,
+        u32 kind,
+        sequence<sequence<string>> tags,
+        string content
+    );
+
+    // NIP-17 private DMs (main entry point for the app)
+    [Throws=CouraError]
+    sequence<WrappedForRecipient> coura_send_direct_message(
+        string content,
+        bytes author_privkey,
+        string author_pubkey_hex,
+        sequence<string> recipients_pubkey_hex,
+        u64 now_secs,
+        SendOptions opts
+    );
+
+    [Throws=CouraError]
+    DecryptedMessage coura_receive_direct_message(Event gift_wrap, bytes recipient_privkey);
+
+    // Low-level NIP-59 Gift Wrap (for kinds other than 14)
+    [Throws=CouraError]
+    Event coura_wrap_rumor(
+        Rumor rumor,
+        bytes author_privkey,
+        string recipient_pubkey_hex,
+        u64 now_secs,
+        boolean ephemeral
+    );
+
+    [Throws=CouraError]
+    Rumor coura_unwrap_gift(Event gift_wrap, bytes recipient_privkey);
+
+    // NIP-44 v2 (free functions, handier than the Nip44 interface for simple uses)
+    [Throws=CouraError]
+    string coura_nip44_encrypt(
+        string plaintext,
+        string sender_privkey_hex,
+        string recipient_pubkey_hex
+    );
+    // Post-quantum gift-wrap envelope (CRYPTO_SPEC §5.5). kem_pk empty: plain NIP-44.
+    [Throws=CouraError]
+    bytes coura_envelope_kem_public(bytes account_sk);
+
+    [Throws=CouraError]
+    string coura_envelope_encrypt(string plaintext, bytes sender_sk, string recipient_pubkey_hex, bytes kem_pk);
+
+    [Throws=CouraError]
+    string coura_envelope_decrypt(string content, bytes recipient_sk, string sender_pubkey_hex);
+
+
+    [Throws=CouraError]
+    string coura_nip44_decrypt(
+        string ciphertext_b64,
+        string recipient_privkey_hex,
+        string sender_pubkey_hex
+    );
+
+    // Relays: NIP-65, NIP-17 kind=10050, signed bootstrap
+    boolean coura_is_valid_relay_url(string url);
+
+    [Throws=CouraError]
+    UnsignedEvent coura_build_nip65_relay_list(
+        sequence<RelayInfo> relays,
+        string author_pubkey_hex,
+        u64 now_secs
+    );
+
+    [Throws=CouraError]
+    sequence<RelayInfo> coura_parse_nip65_relay_list(Event event);
+
+    [Throws=CouraError]
+    UnsignedEvent coura_build_nip17_dm_relays(
+        sequence<string> urls,
+        string author_pubkey_hex,
+        u64 now_secs
+    );
+
+    [Throws=CouraError]
+    sequence<string> coura_parse_nip17_dm_relays(Event event);
+
+    [Throws=CouraError]
+    sequence<RelayInfo> coura_verify_bootstrap_from_trusted(
+        Event bootstrap_event,
+        string trusted_pubkey_hex
+    );
+
+    // Files: streaming encryption + Blossom + SSRF
+
+    // Streaming encryption: factories
+    [Throws=CouraError]
+    FileEncryptorInit coura_file_encryptor_new(bytes key, u32 chunk_size);
+
+    [Throws=CouraError]
+    FileEncryptorInitWithKey coura_file_encryptor_new_with_random_key(u32 chunk_size);
+
+    [Throws=CouraError]
+    FileDecryptorFfi coura_file_decryptor_new(bytes key, FileHeaderFfi header);
+
+    // Parses a 16-byte header read at the start of an encrypted file.
+    [Throws=CouraError]
+    FileHeaderFfi coura_file_header_from_bytes(bytes bytes);
+
+    // BlobHasher factories
+    BlobHasherFfi coura_blob_hasher_new();
+
+    // One-shot helper for small blobs
+    string coura_blob_hash_hex(bytes bytes);
+
+    // Blossom (BUD-11): authorization
+    [Throws=CouraError]
+    string coura_blossom_build_authorization(
+        BlossomAction action,
+        FileAuthorizationParams params,
+        string author_pubkey_hex,
+        bytes author_privkey,
+        u64 created_at_secs,
+        u64 expiration_secs
+    );
+
+    // Inspection helper (tests and debugging)
+    [Throws=CouraError]
+    string coura_blossom_decode_authorization(string value);
+
+    // SSRF: URL and IP validation
+    [Throws=UrlSafetyError]
+    SafeBlossomUrl coura_check_blossom_url_safe(string url);
+
+    boolean coura_is_ip_allowed_for_public_use(string ip_string);
+
+    // Link invitations (connection outside the directory)
+    // Flow: generate (inviter) → parse + seal (scanner) → open + reply_seal (inviter) → reply_open
+    // (scanner). Payloads are between 1 and 65535 bytes.
+    InviteInitFfi coura_invite_generate();
+
+    [Throws=CouraError]
+    InviteParsedFfi coura_invite_parse(string link_or_token);
+
+    [Throws=CouraError]
+    InviteSealedFfi coura_invite_seal(string eph_pub_hex, bytes payload);
+
+    [Throws=CouraError]
+    InviteOpenedFfi coura_invite_open(bytes eph_priv, string sealed);
+
+    [Throws=CouraError]
+    string coura_invite_reply_seal(bytes reply_secret, bytes payload);
+
+    [Throws=CouraError]
+    bytes coura_invite_reply_open(bytes reply_secret, string sealed);
+
+    // Publication tag of a link conversation at the given time.
+    [Throws=CouraError]
+    string coura_invite_conv_tag(bytes channel_secret, u64 now_secs);
+
+    // Tags to watch over a window (next period included, at most 16, newest first).
+    [Throws=CouraError]
+    sequence<string> coura_invite_conv_tags(bytes channel_secret, u64 now_secs, u64 lookback_secs);
+
+    // Broadcast channels (docs/CHANNELS.md). Pure crypto and encoding: publishing, fetching and
+    // state are the app's job.
+    ChannelKeyPairFfi coura_channel_random_keypair();
+
+    bytes coura_channel_random_content_key();
+
+    [Throws=CouraError]
+    ChannelContentKeysFfi coura_channel_content_keys(bytes content_key);
+
+    u64 coura_channel_epoch(u64 time_secs);
+
+    [Throws=CouraError]
+    string coura_channel_tag(bytes tag_key, u64 epoch);
+
+    [Throws=CouraError]
+    string coura_channel_comment_tag(bytes tag_key, string post_id_hex);
+
+    // The reader's pseudonym in a channel: same account + same channel = same pseudonym.
+    [Throws=CouraError]
+    ChannelKeyPairFfi coura_channel_member_keypair(bytes account_sk, string channel_pk_hex);
+
+    [Throws=CouraError]
+    bytes coura_channel_member_conv(bytes own_sk, string other_pk_hex);
+
+    [Throws=CouraError]
+    string coura_channel_member_tag(bytes member_conv, u64 epoch);
+
+    [Throws=CouraError]
+    string coura_channel_join_tag(string invite_pk_hex);
+
+    [Throws=CouraError]
+    bytes coura_channel_link_key(string invite_pk_hex);
+
+    [Throws=CouraError]
+    bytes coura_channel_backup_key(bytes account_sk);
+
+    [Throws=CouraError]
+    string coura_channel_backup_d(bytes account_sk, u32 part);
+
+    [Throws=CouraError]
+    string coura_channel_fingerprint(string channel_pk_hex);
+
+    [Throws=CouraError]
+    string coura_channel_link_encode(ChannelLinkFfi link);
+
+    [Throws=CouraError]
+    ChannelLinkFfi coura_channel_link_parse(string link_or_token);
+
+    // Signs the item with signing_sk (channel or member key), encrypts it with conv_key and wraps
+    // it in a publishable outer event under tag.
+    [Throws=CouraError]
+    ChannelWrappedFfi coura_channel_wrap(bytes signing_sk, string content, u64 created_at,
+        u64 published_at, bytes conv_key, string tag, u64? expiration, bytes? kem_ct, bytes? staff_tag_key, u8 pow_bits);
+
+    // Checks and decrypts an outer event; the caller checks who signed the returned inner event.
+    [Throws=CouraError]
+    Event coura_channel_unwrap(Event outer, bytes conv_key);
+
+    [Throws=CouraError]
+    bytes coura_channel_outer_secret(bytes signing_sk, string inner_id_hex);
+
+    [Throws=CouraError]
+    string coura_channel_public_key(bytes secret);
+
+    // Encrypted backup part (kind 30078, at most 32 KB of plaintext), signed with the account key.
+    [Throws=CouraError]
+    Event coura_channel_backup_event(bytes account_sk, u32 part, string plaintext, u64 created_at);
+
+    [Throws=CouraError]
+    string coura_channel_backup_open(bytes account_sk, u32 part, Event event);
+
+    // NIP-09 deletion of an item's outer event, signed with that event's own derived key.
+    [Throws=CouraError]
+    Event coura_channel_deletion(bytes signing_sk, string inner_id_hex, string outer_id_hex, u64 created_at);
+
+    [Throws=CouraError]
+    string coura_channel_seal_join(string invite_pk_hex, bytes member_sk, u64 ts);
+
+    [Throws=CouraError]
+    string coura_channel_seal_leave(string channel_pk_hex, bytes member_sk, u64 ts);
+
+    [Throws=CouraError]
+    ChannelJoinFfi coura_channel_open_join(bytes invite_sk, string sealed);
+
+    // Post-quantum creator–member key (CHANNELS.md §2.4): hybrid secp256k1 + Kyber-1024.
+    [Throws=CouraError]
+    ChannelMemberPqFfi coura_channel_member_encapsulate(bytes channel_sk, string member_pk_hex, bytes kem_pk);
+
+    [Throws=CouraError]
+    bytes coura_channel_member_decapsulate(bytes member_sk, string channel_pk_hex, bytes kem_ct);
+
+    [Throws=CouraError]
+    bytes coura_channel_outer_kem_ct(Event outer);
+
+    // Membership attestation (CHANNELS.md §7.4).
+    [Throws=CouraError]
+    bytes coura_channel_attest(bytes channel_sk, string member_pk_hex, u32 generation, u64 joined_day);
+
+    boolean coura_channel_attest_verify(string channel_pk_hex, string member_pk_hex, u32 generation, u64 joined_day, bytes sig);
+
+    // Staff outer keys (CHANNELS.md §4.2b).
+    [Throws=CouraError]
+    string coura_channel_staff_outer_pubkey(string staff_pk_hex, bytes tag_key, u64 epoch);
+
+    [Throws=CouraError]
+    Event coura_channel_staff_deletion(bytes signing_sk, bytes tag_key, u64 epoch, string outer_id_hex, u64 created_at);
+    // ── Signal sessions through Signal's official library (libsignal) ─────────────────
+    // `ns`: key namespace. The account uses one; each link conversation has its own, with its
+    // own identity. Peers and senders are COURA ids (alias or link id); `local` is my own.
+
+    // Creates the identity, signed prekey and Kyber prekey if missing (never replaces one).
+    [Throws=SessionError]
+    void coura_ls_init_keys(KeyValueStore store, string ns, u64 now_ms);
+
+    // The bundle to publish (identity, signed EC prekey, signed Kyber-1024 prekey).
+    [Throws=SessionError]
+    LsBundle coura_ls_bundle(KeyValueStore store, string ns);
+
+    // Checks both prekey signatures of a bundle read from a relay.
+    [Throws=SessionError]
+    void coura_ls_verify_bundle(LsBundle bundle);
+
+    [Throws=SessionError]
+    bytes coura_ls_identity_public(KeyValueStore store, string ns);
+
+    [Throws=SessionError]
+    boolean coura_ls_has_session(KeyValueStore store, string ns, string peer);
+
+    // Encrypts for `peer`; without a usable session, sets one up from `bundle` (NoSession if none).
+    [Throws=SessionError]
+    LsCiphertext coura_ls_encrypt(KeyValueStore store, string ns, string local, string peer, LsBundle? bundle, bytes plaintext, u64 now_ms);
+
+    [Throws=SessionError]
+    bytes coura_ls_decrypt(KeyValueStore store, string ns, string local, string peer, boolean prekey, bytes body);
+
+    // The current session's identifier (initiator's base key), or null: compared around a setup
+    // message's decryption to tell a new session from a repeated header.
+    [Throws=SessionError]
+    bytes? coura_ls_session_id(KeyValueStore store, string ns, string peer);
+
+    // Retires the current session (kept for late messages); the next encrypt sets up a new one.
+    [Throws=SessionError]
+    void coura_ls_reset_session(KeyValueStore store, string ns, string peer);
+
+    [Throws=SessionError]
+    void coura_ls_forget_peer(KeyValueStore store, string ns, string peer);
+
+    [Throws=SessionError]
+    bytes? coura_ls_peer_identity(KeyValueStore store, string ns, string peer);
+
+    // Signal safety number (60 digits), identical on both phones.
+    [Throws=SessionError]
+    string coura_ls_safety_number(string local_id, bytes local_key, string remote_id, bytes remote_key);
+
+    // Groups (sender keys). Distribution messages travel over the 1-to-1 sessions.
+    [Throws=SessionError]
+    bytes coura_ls_group_distribution(KeyValueStore store, string ns, string me, string group_id);
+
+    [Throws=SessionError]
+    bytes coura_ls_group_rotate(KeyValueStore store, string ns, string me, string group_id);
+
+    // Installs a member's sender key for this group (tied to the group: see group_decrypt).
+    [Throws=SessionError]
+    void coura_ls_group_process_distribution(KeyValueStore store, string ns, string group_id, string sender, bytes skdm);
+
+    [Throws=SessionError]
+    boolean coura_ls_group_has_sender(KeyValueStore store, string ns, string group_id, string sender);
+
+    [Throws=SessionError]
+    bytes coura_ls_group_encrypt(KeyValueStore store, string ns, string me, string group_id, bytes plaintext);
+
+    [Throws=SessionError]
+    bytes coura_ls_group_decrypt(KeyValueStore store, string ns, string group_id, string sender, bytes body);
+
+    [Throws=SessionError]
+    void coura_ls_group_forget(KeyValueStore store, string ns, string me, string group_id, sequence<string> members);
+
+    [Throws=SessionError]
+    void coura_ls_group_forget_senders(KeyValueStore store, string ns, string group_id, sequence<string> senders);
+};
+
+// Typed errors
+// Each variant becomes an exception subclass in Kotlin (CouraException.InvalidKey,
+// CouraException.DecryptionFailed, ...) and a Swift enum case. Much cleaner than a generic String
+// throw.
+[Error]
+enum CouraError {
+    "InvalidKey",
+    "InvalidCiphertext",
+    "DecryptionFailed",
+    "SignatureFailed",
+    "InvalidFormat",
+    "Internal",
+};
+
+// Identity derived from a key (random or from a code)
+dictionary DerivedIdentity {
+    // 32-byte secp256k1 private key. Must be stored securely by the app (Android Keystore / iOS
+    // Keychain). The core does not access storage.
+    bytes privkey;
+
+    // 64 lowercase hex characters (32 bytes x-only).
+    string pubkey_hex;
+
+    // "XXX-XXX-XXX", derived deterministically from the pubkey through SHA-256 + BASE32 (see
+    // generate_coura_id).
+    string coura_id;
+};
+
+// NIP-01 Nostr event
+// An event as exchanged on the protocol. Fields in alphabetical order, the convention of most Nostr
+// clients.
+dictionary Event {
+    string id;
+    string pubkey;
+    u64 created_at;
+    u32 kind;
+    sequence<sequence<string>> tags;
+    string content;
+    string sig;
+};
+
+// Unsigned event (rumor)
+// Used to build an event before signing it, or in the NIP-59 context, where the rumor is an event
+// without a sig.
+dictionary UnsignedEvent {
+    string pubkey;
+    u64 created_at;
+    u32 kind;
+    sequence<sequence<string>> tags;
+    string content;
+};
+
+// NIP-59 rumor
+// Like UnsignedEvent, but with a computed id (used by clients for dedup, even though it is
+// unsigned).
+dictionary Rumor {
+    string id;
+    string pubkey;
+    u64 created_at;
+    u32 kind;
+    sequence<sequence<string>> tags;
+    string content;
+};
+
+// DM send options
+dictionary SendOptions {
+    // Optional conversation subject (NIP-17, "Chat Rooms").
+    string? subject;
+
+    // Id of the message being replied to (32 bytes hex = 64 characters).
+    string? reply_to_event_id;
+
+    // If true, produces a kind=21059 gift wrap (real time, not stored by relays). Otherwise
+    // kind=1059 (standard, persistent).
+    boolean ephemeral;
+
+    // If true, also wraps for the author, to find your own messages from another device of the same
+    // account.
+    boolean include_self;
+};
+
+// A gift wrap ready to publish on a relay
+// The caller gets a vector of these items, one per recipient, and routes each one to the
+// recipient's preferred relays (kind=10050).
+dictionary WrappedForRecipient {
+    string recipient_pubkey_hex;
+    Event wrapped_event;
+};
+
+// NIP-65 relay marker
+// A NIP-65 relay can be marked for reading, writing or both. Missing in the tag = ReadWrite by
+// default (spec convention).
+enum RelayMarker {
+    "Read",
+    "Write",
+    "ReadWrite",
+};
+
+// A relay in a NIP-65 list
+dictionary RelayInfo {
+    string url; // wss:// or ws://
+    RelayMarker marker;
+};
+
+// Plaintext message recovered from a gift wrap
+// What the UI shows after reception. All the crypto is done.
+dictionary DecryptedMessage {
+    string id;
+
+    // The author's real key, cryptographically checked (NIP-59 anti-impersonation applied by
+    // receive_direct_message).
+    string author_pubkey_hex;
+
+    // The ACTUAL Unix timestamp of the message (not the jittered wrap one).
+    u64 created_at;
+
+    // Original kind (14 for a NIP-17 text chat, but may be something else).
+    u32 kind;
+
+    // Plaintext.
+    string content;
+
+    // Every recipient of the rumor (p tags): defines the "room" in the NIP-17 sense. In 1-to-1,
+    // holds only the recipient's pubkey.
+    sequence<string> recipients_pubkey_hex;
+
+    string? subject;
+    string? reply_to_event_id;
+};
+
+// Nip44 interface (kept for compatibility)
+// The coura_nip44_encrypt / coura_nip44_decrypt namespace functions do the same more conveniently.
+// This interface stays so existing integrations do not break.
+interface Nip44 {
+    constructor();
+
+    [Throws=CouraError]
+    string encrypt(string plaintext, string sender_privkey_hex, string recipient_pubkey_hex);
+
+    [Throws=CouraError]
+    string decrypt(string ciphertext_b64, string recipient_privkey_hex, string sender_pubkey_hex);
+};
+
+// Storage errors (separate from CouraError: infrastructure issues such as disk, database,
+// permissions, not crypto/protocol)
+[Error]
+enum StorageError {
+    "Unavailable",
+    "KeyTooLong",
+    "ValueTooLarge",
+    "Other",
+};
+
+// KeyValueStore trait: implemented by the PLATFORM, called by the CORE
+// The Kotlin/Swift class implementing this contract is injected into the core at initialization. It
+// is the only access point to persisted data.
+//
+// Contract:
+//   - get(missing_key) → null (never an error: absence is not a failure)
+//   - set replaces the existing value on collision
+//   - delete is idempotent (no error if the key did not exist)
+//   - list_keys returns the keys starting with the given prefix, in no specific order. Cap at a few
+//     thousand on the implementation side to avoid OOM.
+callback interface KeyValueStore {
+    [Throws=StorageError]
+    bytes? get(string key);
+
+    [Throws=StorageError]
+    void set(string key, bytes value);
+
+    [Throws=StorageError]
+    void delete(string key);
+
+    [Throws=StorageError]
+    sequence<string> list_keys(string prefix);
+};
+
+// Link invitations
+
+// Invitation created by the inviter. eph_priv is secret: keep it encrypted while the invitation is
+// pending, erase it afterwards.
+dictionary InviteInitFfi {
+    bytes eph_priv;
+    string eph_pub_hex;
+    string token;
+    // coura://invite/<token>, to put in the QR or share.
+    string link;
+    // Rendezvous tag to watch to receive packets.
+    string channel_tag;
+};
+
+dictionary InviteParsedFfi {
+    string eph_pub_hex;
+    string channel_tag;
+};
+
+// Packet sealed by the scanner. reply_secret (secret) decrypts the inviter's response, published
+// under reply_tag.
+dictionary InviteSealedFfi {
+    string sealed;
+    bytes reply_secret;
+    string reply_tag;
+};
+
+dictionary InviteOpenedFfi {
+    bytes payload;
+    bytes reply_secret;
+    string reply_tag;
+};
+
+// Broadcast channels
+
+// secret is secret: store it encrypted.
+dictionary ChannelKeyPairFfi {
+    bytes secret;
+    string public_hex;
+};
+
+dictionary ChannelContentKeysFfi {
+    bytes enc_key;
+    bytes tag_key;
+};
+
+// https://link.courachat.org/channel#<token>; expires_at = 0 for no expiry.
+dictionary ChannelLinkFfi {
+    string channel_pk_hex;
+    string invite_pk_hex;
+    u64 expires_at;
+    string name;
+    bytes wake_id;
+    sequence<string> relays;
+};
+
+dictionary ChannelWrappedFfi {
+    Event inner;
+    Event outer;
+};
+
+// kem_pk is empty for a leave packet.
+dictionary ChannelJoinFfi {
+    string member_pk_hex;
+    bytes kem_pk;
+    u64 ts;
+    string eph_pub_hex;
+};
+
+// conv is secret: store it encrypted.
+dictionary ChannelMemberPqFfi {
+    bytes conv;
+    bytes kem_ct;
+};
+
+// Files: dictionaries, enums, interfaces
+
+// Encrypted file header (16 serialized bytes).
+dictionary FileHeaderFfi {
+    bytes nonce_prefix; // 8 bytes
+    u32 chunk_size;
+    bytes serialized; // 16 bytes ready to write at the start of the stream
+};
+
+// Result of a FileEncryptor factory with a given key.
+dictionary FileEncryptorInit {
+    FileEncryptorFfi encryptor;
+    FileHeaderFfi header;
+};
+
+// Result of a FileEncryptor factory with a random key. file_key: 32 bytes to encrypt right away for
+// transmission, then forget. After that the key only exists inside the encryptor.
+dictionary FileEncryptorInitWithKey {
+    FileEncryptorFfi encryptor;
+    FileHeaderFfi header;
+    bytes file_key;
+};
+
+// FileEncryptor: stateful interface. The app calls seal_chunk in a loop up to the last chunk
+// (is_last=true) and writes each result to disk or to the HTTP body. Drop zeroizes the key.
+interface FileEncryptorFfi {
+    [Throws=CouraError]
+    bytes seal_chunk(bytes plaintext, boolean is_last);
+
+    boolean is_finished();
+};
+
+// FileDecryptor: the matching side. After is_last=true, any extra chunk is rejected (anti-injection
+// after the end).
+interface FileDecryptorFfi {
+    [Throws=CouraError]
+    bytes open_chunk(bytes ciphertext_with_tag, boolean is_last);
+
+    boolean is_finished();
+};
+
+// Password files (CPA2): dictionaries, interfaces
+// Streaming password encryption, see crypto::password_crypto. Same principle as
+// FileEncryptorFfi/FileDecryptorFfi above, but the key is derived from a password (Argon2id, only
+// once at construction) instead of being given/generated directly.
+
+// Result of a PasswordFileEncryptor factory: the header (36 bytes, magic+salt+FileHeader) ready to
+// write as is at the start of the file; the salt and the derived key exist nowhere else on the app
+// side.
+dictionary PasswordFileEncryptorInit {
+    PasswordFileEncryptorFfi encryptor;
+    bytes header;
+};
+
+interface PasswordFileEncryptorFfi {
+    [Throws=CouraError]
+    bytes seal_chunk(bytes plaintext, boolean is_last);
+
+    boolean is_finished();
+};
+
+// A wrong password does NOT make construction fail (Argon2id always succeeds): the failure only shows
+// on the first open_chunk (invalid Poly1305 tag).
+interface PasswordFileDecryptorFfi {
+    [Throws=CouraError]
+    bytes open_chunk(bytes ciphertext_with_tag, boolean is_last);
+
+    boolean is_finished();
+};
+
+// BlobHasher: streaming SHA-256. After finalize_*, the instance is consumed and any later call
+// returns an error.
+interface BlobHasherFfi {
+    [Throws=CouraError]
+    void update(bytes chunk);
+
+    [Throws=CouraError]
+    string finalize_hex();
+
+    [Throws=CouraError]
+    bytes finalize_bytes();
+};
+
+// Blossom (BUD-11): allowed actions.
+enum BlossomAction {
+    "Upload",
+    "Get",
+    "Delete",
+    "List",
+    "Media",
+};
+
+// Blossom (BUD-11): authorization parameters.
+dictionary FileAuthorizationParams {
+    // Human-readable description (e.g. "Upload Blob"), may be empty.
+    string content;
+    // Lowercase hex SHA-256 of the blobs involved. Required for Upload/Delete.
+    sequence<string> blob_hashes_hex;
+    // Domains to scope the auth to. Empty = every server.
+    sequence<string> server_domains;
+};
+
+// SSRF: typed Blossom URL validation errors.
+[Error]
+enum UrlSafetyError {
+    "Malformed",
+    "UnsupportedScheme",
+    "InvalidHost",
+    "InvalidPort",
+    "IpNotPublic",
+};
+
+// SSRF: validated URL: scheme, normalized host, resolved port, and whether the host was already an
+// IP (validated) or a domain to resolve.
+dictionary SafeBlossomUrl {
+    string scheme;
+    string host;
+    u16 port;
+    boolean is_ip_literal;
+};
+
+// libsignal sessions: errors the app tells apart, and the published bundle.
+[Error]
+enum SessionError {
+    "Duplicate",
+    "NoSession",
+    "StaleSetup",
+    "NoSenderKey",
+    "Failed",
+    "Internal",
+};
+
+dictionary LsBundle {
+    bytes identity_key;
+    u32 signed_prekey_id;
+    bytes signed_prekey_pub;
+    bytes signed_prekey_sig;
+    u32 kyber_prekey_id;
+    bytes kyber_prekey_pub;
+    bytes kyber_prekey_sig;
+};
+
+dictionary LsCiphertext {
+    boolean prekey;
+    bytes body;
+};

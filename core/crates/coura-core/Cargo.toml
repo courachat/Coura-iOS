@@ -1,0 +1,134 @@
+[package]
+name = "coura-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.93"
+description = "Portable core of COURA: crypto, Nostr protocol, Signal sessions, file encryption"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/courachat/-CouraAndroid"
+
+# ── Output formats ──────────────────────────────────────────────────────
+# cdylib    : dynamic C library (.so on Android, .dylib for the iOS
+#             simulator, .dll on Windows). UniFFI needs it to generate the
+#             Kotlin/Swift bindings.
+# staticlib : static C library (.a). Required on iOS devices (Apple does not
+#             allow .dylib in the App Store) and for an XCFramework.
+# rlib      : native Rust format, so other Rust crates of the workspace can
+#             use this core without going through the C layer.
+[lib]
+name = "coura_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# ── UniFFI: generates the Kotlin + Swift bindings ──────────────────────
+# One annotated Rust codebase produces native packages for each platform,
+# with no handwritten binding code.
+uniffi = { version = "0.28", features = ["build", "cli"] }
+
+# ── Crypto ─────────────────────────────────────────────────────────────
+# secp256k1: the libsecp256k1 implementation (used by Bitcoin Core, audited
+# for years). "recovery" for checking NIP-01 Schnorr signatures.
+secp256k1 = { version = "0.29", features = ["recovery", "rand", "global-context"] }
+
+# chacha20: official RustCrypto implementation, constant-time (NIP-44).
+chacha20 = "0.9"
+
+# sha2 + hmac + hkdf: HMAC-SHA256 and HKDF primitives used by NIP-44 v2.
+# RustCrypto, constant-time.
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+
+# argon2: Argon2id for every derived secret (.coura files, keyed messages, chat lock code, identity
+# from the recovery code).
+# Memory-hard: each guess costs an attacker tens of MB, which takes away the edge of GPUs.
+argon2 = "0.5"
+
+# zeroize: wipes sensitive keys from memory on drop, guaranteed by the
+# compiler. Manual `privKey.fill(0)` calls on the JVM are fragile: the GC
+# may have copied the bytes elsewhere before.
+zeroize = { version = "1.7", features = ["derive"] }
+
+# subtle: constant-time comparisons (MACs, hashes). A regular comparison
+# stops at the first difference and leaks timing.
+subtle = "2.5"
+
+# rand: cryptographically secure randomness. Wraps secp256k1's rand for a
+# single entry point.
+rand = "0.8"
+
+# ── Encoding / serialization ───────────────────────────────────────────
+# base64: NIP-44 payloads are base64-encoded.
+base64 = "0.22"
+
+# hex: serialization of public keys, event IDs, Nostr signatures.
+hex = "0.4"
+
+# serde + serde_json: strict JSON serialization of Nostr events (the field
+# order matters for computing the ID).
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_bytes = "0.11"
+
+# ── Error handling ─────────────────────────────────────────────────────
+# thiserror: derive macro for clean typed error enums. UniFFI turns these
+# enums into Kotlin exceptions / Swift errors with the same typed variants.
+thiserror = "1.0"
+
+# ── Async / concurrency ────────────────────────────────────────────────
+# No async: the crypto is synchronous (no I/O) and networking does not live
+# here (see the transport/ traits). If it is ever needed, tokio with minimal
+# features, but async weighs down the bindings and complicates WASM.
+
+# ── Portable logging ───────────────────────────────────────────────────
+# log: standard facade; each platform plugs in its own backend
+# (android_logger on Android, os_log on iOS, console.log in WASM).
+# The core does not depend on any backend.
+log = "0.4"
+
+# bincode: compact binary serialization for stored data. Lighter than JSON, less ambiguous than a custom format, and a
+# strict deserializer that rejects malformed data.
+bincode = "1.3"
+
+# ChaCha20-Poly1305: AEAD for encrypted files and password-protected (.coura) files.
+chacha20poly1305 = "0.10"
+
+# ── Signal Protocol: Signal's official library ─────────────────────────
+# libsignal-protocol: sessions (PQXDH + Triple Ratchet with SPQR, post-quantum) and group sender
+# keys, from Signal's own repository, pinned to a release tag. AGPL-3.0-only, compatible with this
+# crate's AGPL-3.0-or-later. Building it needs protoc (PROTOC env var, see scripts/build-android.sh).
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+# libsignal's store traits are async (no I/O behind ours): driven with a local executor.
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+async-trait = "0.1"
+uuid = { version = "1.5", features = ["v4"] }
+# libsignal takes rand 0.9 generators; the rest of the crate stays on rand 0.8.
+rand09 = { package = "rand", version = "0.9.4" }
+# Seeded generator for the channels' derived Kyber keys (same rand 0.9 traits as libsignal).
+rand_chacha09 = { package = "rand_chacha", version = "0.9" }
+
+[build-dependencies]
+uniffi = { version = "0.28", features = ["build"] }
+
+[dev-dependencies]
+# Tests only, never compiled into the shipped binary.
+hex-literal = "0.4"  # `hex!("dead beef")` for concise test vectors
+serde_json = "1.0"
+sha2 = "0.10"        # hashing long messages in the official vectors
+
+# ── Feature flags ──────────────────────────────────────────────────────
+# Everything is compiled by default. Features let a binding leave out what
+# it does not need (e.g. WASM without the Signal Protocol, for a lighter
+# binary in a read-only web version).
+[features]
+default = ["crypto", "nostr", "signal", "files"]
+crypto = []
+nostr = ["crypto"]
+signal = ["crypto"]
+files = ["crypto"]
+
+# Reserved for integration tests: exposes the crypto module's internal
+# functions so the official vectors (paulmillr/nip44) can test each building
+# block on its own. Never enabled in the app's release build (the _ prefix
+# marks this internal use).
+_test_internals = []

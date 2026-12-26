@@ -1,0 +1,7 @@
+core/target/
+ios/Generated/
+ios/Libs/
+ios/build/
+ios/Coura.xcodeproj/
+out/
+.DS_Store

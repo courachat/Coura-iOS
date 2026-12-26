@@ -1,0 +1,37 @@
+# COURA workspace: portable Rust core
+#
+# A single crate for now (coura-core). The workspace layout leaves room for
+# separate crates later (e.g. a CLI for test tooling) without breaking anything.
+#
+# resolver = "2": avoids feature conflicts between dependencies when targeting
+# several platforms (Android arm64 + iOS + WASM) in the same workspace.
+
+[workspace]
+members = ["crates/coura-core"]
+resolver = "2"
+
+# Release profile optimized for size AND speed: this native library ships in
+# the Android APK and the iOS IPA.
+# lto = "fat": link-time optimization, ~15% smaller binary and a few percent
+# faster, at the cost of a longer final build (release only, not daily dev).
+# codegen-units = 1: likewise, a single codegen unit lets the compiler do
+# global optimizations it could not do otherwise.
+# strip = "symbols": removes debug symbols from the final binary, ~40% smaller.
+# panic = "abort": an uncaught panic terminates right away instead of unwinding
+# the stack. No loss here (there is no Rust → Kotlin unwinding anyway, UniFFI
+# converts Results), and the binary gets smaller.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+opt-level = 3
+
+# Dev profile: our code compiles fast, but dependencies are still optimized
+# (crypto above all: otherwise a test running 200000 PBKDF2 iterations takes
+# 10 s in debug).
+[profile.dev]
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 3
