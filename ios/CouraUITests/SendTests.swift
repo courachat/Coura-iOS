@@ -142,6 +142,8 @@ final class SendTests: XCTestCase {
         app.buttons["back"].tap()
         sleep(1)
         // A group with the Android account, created from the main menu, and a first message in it.
+        // Only in the runs that wait for a reply: each run would otherwise add a group on the Android side.
+        if ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" {
         app.buttons["back"].tap()
         sleep(1)
         app.buttons["menu"].tap()
@@ -169,6 +171,7 @@ final class SendTests: XCTestCase {
         shot("72-list-with-group.png")
         app.descendants(matching: .any).matching(identifier: "conv-" + SendTests.androidId).firstMatch.tap()
         sleep(1)
+        }
 
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
         let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch
