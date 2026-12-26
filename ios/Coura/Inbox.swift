@@ -9,6 +9,8 @@ final class Inbox: ObservableObject {
     struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64 }
 
     @Published private(set) var messages: [Message] = []
+    // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
+    @Published private(set) var delivered = Set<String>()
     // Wraps already opened: a Signal message can be decrypted only once.
     private var handled = Set<String>()
 
@@ -20,10 +22,15 @@ final class Inbox: ObservableObject {
         for e in events {
             guard let id = e["id"] as? String, !handled.contains(id) else { continue }
             handled.insert(id)
-            if let m = Inbox.open(e, myId: myId, privkey: privkey, store: store) {
-                messages.append(m)
-                messages.sort { $0.ts < $1.ts }
+            guard let m = Inbox.open(e, myId: myId, privkey: privkey, store: store) else { continue }
+            // A delivery receipt is a control message, not a text: {"isDeliveryReceipt":true,"messageId":…}.
+            if let obj = try? JSONSerialization.jsonObject(with: Data(m.text.utf8)) as? [String: Any],
+               obj["isDeliveryReceipt"] as? Bool == true {
+                if let mid = obj["messageId"] as? String { delivered.insert(mid) }
+                continue
             }
+            messages.append(m)
+            messages.sort { $0.ts < $1.ts }
         }
     }
 
