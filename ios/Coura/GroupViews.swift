@@ -49,9 +49,17 @@ struct GroupChatView: View {
                         ForEach(Array(msgs.enumerated()), id: \.element.id) { i, m in
                             // Name and avatar once per run of messages from the same member.
                             let first = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
+                            if m.senderId.isEmpty {
+                                // A system line (Android GroupSystemMessage): small, centered, no bubble.
+                                Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 12).padding(.vertical, 5)
+                                    .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
+                                    .padding(.vertical, 4).id(m.id)
+                            } else {
                             MessageBubble(message: .init(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status),
                                           senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                           avatarId: m.senderId, showSender: first)
+                            }
                                 .id(m.id)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")

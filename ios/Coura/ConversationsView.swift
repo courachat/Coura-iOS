@@ -157,6 +157,7 @@ struct ConversationList: View {
     private func preview(_ g: GroupStore.Group) -> String {
         guard let m = g.messages.last else { return "" }
         if m.sent { return "You: " + m.text }
+        if m.senderId.isEmpty { return m.text }
         let c = chats.conversation(m.senderId)
         return ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId) + ": " + m.text
     }

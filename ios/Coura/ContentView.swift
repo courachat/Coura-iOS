@@ -166,7 +166,15 @@ struct SessionRunner: ViewModifier {
                     // Added to a group: taken from people I already talk with (the Android default,
                     // "My contacts"); updates of a group I am in always apply.
                     for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || chats.conversation(g.from) != nil {
+                        let isNew = groups.group(g.id) == nil
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
+                        // The first notice of a group: the line Android shows, "X added you to the group".
+                        if isNew {
+                            let who = chats.conversation(g.from).map { $0.name } ?? g.from
+                            groups.add(.init(id: "sys-" + g.id, senderId: "", text: "(who) added you to the group",
+                                             ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
+                                       group: g.id, countsUnread: false)
+                        }
                     }
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {

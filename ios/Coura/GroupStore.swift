@@ -53,12 +53,12 @@ final class GroupStore: ObservableObject {
         save()
     }
 
-    func add(_ message: Message, group id: String) {
+    func add(_ message: Message, group id: String, countsUnread: Bool = true) {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               !groups[i].messages.contains(where: { $0.id == message.id }) else { return }
         groups[i].messages.append(message)
         groups[i].messages.sort { $0.ts < $1.ts }
-        if !message.sent { groups[i].unread += 1 }
+        if !message.sent && countsUnread { groups[i].unread += 1 }
         save()
     }
 
