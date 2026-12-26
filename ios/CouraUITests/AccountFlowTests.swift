@@ -28,16 +28,16 @@ final class AccountFlowTests: XCTestCase {
         shot("new-account")
 
         app.buttons["savedCode"].tap()
-        XCTAssertTrue(app.staticTexts["homeId"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts["homeId"].label, createdId)
+        XCTAssertTrue(app.descendants(matching: .any)["homeId"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["homeId"].label, createdId)
         shot("home")
 
         // Kept across a restart.
         app.terminate()
         app.launchArguments = []
         app.launch()
-        XCTAssertTrue(app.staticTexts["homeId"].waitForExistence(timeout: 10))
-        XCTAssertEqual(app.staticTexts["homeId"].label, createdId, "the account survives a restart")
+        XCTAssertTrue(app.descendants(matching: .any)["homeId"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["homeId"].label, createdId, "the account survives a restart")
 
         // Erased, then recovered with its code.
         app.terminate()
@@ -50,8 +50,8 @@ final class AccountFlowTests: XCTestCase {
         field.typeText(code)
         shot("recovery")
         app.buttons["restore"].tap()
-        XCTAssertTrue(app.staticTexts["homeId"].waitForExistence(timeout: 30))
-        XCTAssertEqual(app.staticTexts["homeId"].label, createdId, "the code gives back the same ID")
+        XCTAssertTrue(app.descendants(matching: .any)["homeId"].waitForExistence(timeout: 30))
+        XCTAssertEqual(app.descendants(matching: .any)["homeId"].label, createdId, "the code gives back the same ID")
         shot("recovered")
     }
 }

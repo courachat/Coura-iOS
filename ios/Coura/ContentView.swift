@@ -11,7 +11,7 @@ struct ContentView: View {
     // welcome stack with its recovery screen is replaced as a whole, not left on top.
     var body: some View {
         if account.hasAccount && !showingNewCode {
-            NavigationStack { HomeView() }
+            MainView().modifier(SessionRunner())
         } else if account.hasAccount {
             NavigationStack { NewAccountView { showingNewCode = false } }
         } else {
@@ -130,108 +130,44 @@ struct RestoreView: View {
     }
 }
 
-struct HomeView: View {
+// Runs while an account is open: publishes its directory entry and Signal keys, then reads its
+// messages every 5 s into the chat store (Publisher.swift, Inbox.swift).
+struct SessionRunner: ViewModifier {
     @EnvironmentObject var account: Account
-    // Publishing the directory entry and Signal keys (Publisher.swift), done on opening.
+    @EnvironmentObject var chats: ChatStore
+    @StateObject private var inbox = Inbox()
     @State private var publishStatus = "Publishing…"
 
-    var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Text("COURA").font(.system(size: 40, weight: .bold))
-            Text("Your ID").font(.caption).foregroundStyle(.secondary)
-            Text(account.couraId ?? "")
-                .font(.system(size: 28, weight: .semibold, design: .monospaced))
-                .accessibilityIdentifier("homeId")
-            Text(publishStatus)
-                .font(.footnote).foregroundStyle(.secondary)
-                .accessibilityIdentifier("publishStatus")
-            SendTestView()
-            InboxTestView()
-            Spacer()
-        }
-        .padding()
-        .task {
-            guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-            do {
-                let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
-                                                            store: account.store, relays: RelayPool())
-                publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
-            } catch let e {
-                publishStatus = "Publishing failed: \(e)"
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topLeading) {
+                // For the UI tests: the account's ID and the publishing result, not shown.
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement().accessibilityIdentifier("publishStatus").accessibilityLabel(publishStatus)
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement().accessibilityIdentifier("homeId").accessibilityLabel(account.couraId ?? "")
             }
-        }
-    }
-}
-
-// Temporary: sends a text to an ID, to check iPhone → Android before the real conversation screens.
-struct SendTestView: View {
-    @EnvironmentObject var account: Account
-    @State private var to = ""
-    @State private var text = "Hello from COURA iOS"
-    @State private var status = ""
-    @State private var sending = false
-
-    var body: some View {
-        VStack(spacing: 10) {
-            TextField("Recipient ID", text: $to)
-                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("sendTo")
-            TextField("Message", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("sendText")
-            Button(sending ? "Sending…" : "Send") {
+            .task {
                 guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-                sending = true
-                status = ""
-                Task {
-                    do {
-                        let n = try await Messenger.sendText(text, to: to.trimmingCharacters(in: .whitespaces).uppercased(),
-                                                             myId: id, myPubkeyHex: pub, privkey: sk,
-                                                             store: account.store, relays: RelayPool())
-                        status = "Sent on \(n) relays"
-                    } catch let e {
-                        status = "Failed: \(e)"
-                    }
-                    sending = false
+                do {
+                    let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
+                                                                store: account.store, relays: RelayPool())
+                    publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
+                } catch let e {
+                    publishStatus = "Publishing failed: \(e)"
                 }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(sending || to.isEmpty || text.isEmpty)
-            .accessibilityIdentifier("sendButton")
-            Text(status).font(.footnote).foregroundStyle(.secondary)
-                .accessibilityIdentifier("sendStatus")
-        }
-        .padding(.top, 20)
-    }
-}
-
-// Temporary: messages received, checked every 5 s while home is open.
-struct InboxTestView: View {
-    @EnvironmentObject var account: Account
-    @StateObject private var inbox = Inbox()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Received: \(inbox.messages.count)")
-                .font(.footnote).foregroundStyle(.secondary)
-                .accessibilityIdentifier("inboxCount")
-            ForEach(inbox.messages) { m in
-                Text("\(m.from): \(m.text)")
-                    .font(.callout)
-                    .accessibilityIdentifier("inboxMessage")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 12)
-        .task {
-            while !Task.isCancelled {
-                if let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() {
+                while !Task.isCancelled {
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
+                    for m in inbox.messages {
+                        chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from)
+                    }
+                    for mid in inbox.delivered {
+                        for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {
+                            chats.setStatus("delivered", message: mid, peer: c.id)
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
                 }
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
-        }
     }
 }

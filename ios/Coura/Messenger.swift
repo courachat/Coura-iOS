@@ -80,14 +80,15 @@ enum Messenger {
     // Sends a text to an ID. Returns how many relays took it.
     @discardableResult
     static func sendText(_ text: String, to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
-                         store: FileKeyValueStore, relays: RelayPool) async throws -> Int {
+                         store: FileKeyValueStore, relays: RelayPool,
+                         messageId: String = UUID().uuidString.lowercased()) async throws -> Int {
         let peer = try await fetchPeer(alias, relays: relays)
         let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
         let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: peer.bundle,
                                    plaintext: Data(text.utf8), nowMs: nowMs)
         let encrypted = "SIG3.\(c.prekey ? 3 : 1).\(c.body.base64EncodedString())"
         let payload = jsonString([
-            "from": myId, "to": alias, "encrypted": encrypted, "id": UUID().uuidString.lowercased(),
+            "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,
             "ts": Int64(nowMs), "type": "message", "nokey": true, "sent": false, "hasFile": false,
             "allowReceipts": false,
         ])

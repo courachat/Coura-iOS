@@ -1,0 +1,262 @@
+import SwiftUI
+
+// The main screen, as on Android: the header (AppHeader.kt), the filter chips and the conversation
+// rows (ConversationsScreen.kt), the new-conversation button and the floating bottom bar
+// (BottomNav.kt). Same sizes, paddings, colors and icons.
+struct MainView: View {
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
+    @State private var tab = "chats"
+    @State private var openChat: String? = nil
+    @State private var newConversation = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                AppHeader()
+                ZStack(alignment: .bottomTrailing) {
+                    if tab == "chats" {
+                        ConversationList(onOpen: { openChat = $0 })
+                    } else {
+                        Spacer().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if tab == "chats" {
+                        // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
+                        FabButton { newConversation = true }
+                            .padding(16)
+                    }
+                }
+                BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count) { tab = $0 }
+            }
+            .background(Palette.bgDark.ignoresSafeArea())
+            .navigationDestination(item: $openChat) { ChatView(peerId: $0) }
+            .navigationDestination(isPresented: $newConversation) { NewConversationView(onOpen: { id in
+                newConversation = false
+                openChat = id
+            }) }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+struct AppHeader: View {
+    @EnvironmentObject var account: Account
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("COURA")
+                .font(.system(size: 23, weight: .heavy))
+                .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
+                .padding(.leading, 5)
+            Spacer()
+            IconButton(systemName: "magnifyingglass") {}
+            // My avatar in normal display mode: initials in a thin ring, same weight as the icons.
+            ZStack {
+                Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
+                Text(profileInitials(name: "", id: account.couraId ?? ""))
+                    .font(.system(size: 28 / 2.4, weight: .bold))
+                    .foregroundStyle(Palette.textWhite)
+            }
+            .frame(width: 28, height: 28)
+            .frame(width: 48, height: 48)
+            IconButton(systemName: "ellipsis") {}
+                .rotationEffect(.degrees(90))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Palette.bgDark)
+    }
+}
+
+// Material's 48 dp icon button with a 24 dp icon.
+struct IconButton: View {
+    let systemName: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Palette.textWhite)
+                .frame(width: 48, height: 48)
+        }
+    }
+}
+
+struct ConversationList: View {
+    @EnvironmentObject var chats: ChatStore
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        let convs = chats.sorted
+        if convs.isEmpty {
+            VStack(spacing: 0) {
+                Image("ic_chats").renderingMode(.template)
+                    .resizable().frame(width: 52, height: 52)
+                    .foregroundStyle(Color(hex: 0xD1D5DB))
+                Text("No conversations yet")
+                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(hex: 0x8b949e))
+                    .padding(.top, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                // Filter chips (only "All" until groups and channels come to iOS).
+                HStack(spacing: 8) {
+                    FilterChip(label: "All", count: convs.count, selected: true)
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(convs) { c in
+                            Button { onOpen(c.id) } label: { ConversationRow(conv: c) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("conv-\(c.id)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct FilterChip: View {
+    let label: String
+    let count: Int
+    let selected: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text("\(label)  \(count)")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(selected && scheme != .dark ? Palette.appAccent : Palette.textWhite)
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(selected ? (scheme == .dark ? Palette.fabDarkNavy : Palette.appAccent.opacity(0.30)) : .clear)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(selected ? .clear : Palette.border, lineWidth: 1))
+    }
+}
+
+struct ConversationRow: View {
+    let conv: ChatStore.Conversation
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 0) {
+            ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(conv.name)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Palette.textWhite)
+                    .lineLimit(1)
+                Text(conv.lastText)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.textWhite.opacity(0.65))
+                    .lineLimit(1)
+            }
+            .padding(.leading, 14)
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(formatTimestamp(conv.lastTs))
+                    .font(.system(size: 12))
+                    .foregroundStyle(conv.unread > 0 ? Palette.accentBlue : Palette.textMuted)
+                if conv.unread > 0 {
+                    Text("\(conv.unread)")
+                        .font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.accentBlue))
+                }
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+}
+
+struct FabButton: View {
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Button(action: action) {
+            Image("ic_fab_chat").resizable().frame(width: 26, height: 26)
+                .frame(width: 56, height: 56)
+                .background(RoundedRectangle(cornerRadius: 16).fill(scheme == .dark ? Palette.fabDarkNavy : Palette.appAccent))
+                .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.25), radius: 6, y: 3)
+        }
+        .accessibilityIdentifier("newConversation")
+    }
+}
+
+struct BottomNav: View {
+    let active: String
+    var unread: Int = 0
+    let onTab: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private let tabs: [(id: String, label: String)] = [
+        ("chats", "Chats"), ("calls", "Calls"), ("contacts", "Contacts"), ("coura", "Files"),
+    ]
+
+    var body: some View {
+        let isDark = scheme == .dark
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.id) { t in
+                let isActive = active == t.id
+                let tint = isActive && !isDark ? Palette.appAccent : Palette.textWhite
+                VStack(spacing: 3) {
+                    ZStack(alignment: .topTrailing) {
+                        TabIcon(tab: t.id, tint: tint)
+                            .padding(.horizontal, 16).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 20)
+                                .fill(isActive ? (isDark ? Palette.fabDarkNavy : Palette.appAccent.opacity(0.30)) : .clear))
+                        if t.id == "chats" && unread > 0 {
+                            Text(unread > 99 ? "99+" : "\(unread)")
+                                .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, unread > 9 ? 4 : 5).padding(.vertical, 1)
+                                .background(Capsule().fill(Palette.accentBlue))
+                                .offset(x: 6, y: -4)
+                        }
+                    }
+                    Text(t.label)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(tint)
+                }
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { onTab(t.id) }
+            }
+        }
+        .padding(.vertical, 6).padding(.horizontal, 4)
+        .background(RoundedRectangle(cornerRadius: 20).fill(isDark ? Palette.bgDark2 : Palette.bgDark))
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .padding(.horizontal, 12).padding(.bottom, 10)
+    }
+}
+
+struct TabIcon: View {
+    let tab: String
+    let tint: Color
+    var body: some View {
+        if tab == "coura" {
+            // Folder with a ".coura" label, as Android's TabSvgIcon.
+            ZStack(alignment: .bottom) {
+                Image("ic_files").renderingMode(.template).resizable()
+                    .frame(width: 28, height: 28).foregroundStyle(tint)
+                Text(".coura")
+                    .font(.system(size: 5, weight: .heavy))
+                    .foregroundStyle(Palette.bgDark2)
+                    .padding(.horizontal, 2).padding(.vertical, 0.5)
+                    .background(RoundedRectangle(cornerRadius: 2).fill(Palette.textWhite))
+                    .offset(y: 2)
+            }
+            .frame(width: 24, height: 24)
+        } else {
+            Image(tab == "calls" ? "ic_calls" : tab == "contacts" ? "ic_contacts" : "ic_chats")
+                .renderingMode(.template).resizable()
+                .frame(width: 24, height: 24).foregroundStyle(tint)
+        }
+    }
+}

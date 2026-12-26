@@ -1,9 +1,15 @@
 import XCTest
 
-// Sends a text from the fixed test account (9U2-GUW-GBZ, see PublishTests) to an Android account,
-// to check an Android phone receives what an iPhone sends.
+// From the fixed test account (9U2-GUW-GBZ, see PublishTests), through the real screens: the
+// new-conversation button, the Android account's ID, a text written and sent in the chat screen.
+// On request (wait_reply), waits for the Android account's reply in the same chat.
 final class SendTests: XCTestCase {
     static let androidId = "A8E-WN8-PAP"
+
+    private func shot(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SCREENSHOTS_DIR"], !dir.isEmpty else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+    }
 
     func testSendsATextToAndroid() throws {
         let app = XCUIApplication()
@@ -17,38 +23,39 @@ final class SendTests: XCTestCase {
         app.buttons["restore"].tap()
 
         // Published first, so the recipient can check who writes and answer.
-        let status = app.staticTexts["publishStatus"]
+        let status = app.descendants(matching: .any)["publishStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 30))
         expectation(for: NSPredicate(format: "label BEGINSWITH 'Directory: '"), evaluatedWith: status)
         waitForExpectations(timeout: 60)
+        shot("15-list-empty.png")
 
-        let to = app.textFields["sendTo"]
-        to.tap()
-        to.typeText(SendTests.androidId)
-        let text = app.textFields["sendText"]
-        text.tap()
-        text.typeText(" (\(Date().formatted(date: .omitted, time: .standard)))")
-        app.buttons["sendButton"].tap()
+        app.buttons["newConversation"].tap()
+        let idField = app.textFields["newConvId"]
+        XCTAssertTrue(idField.waitForExistence(timeout: 10))
+        idField.tap()
+        idField.typeText(SendTests.androidId)
+        app.buttons["newConvOpen"].tap()
 
-        let sendStatus = app.staticTexts["sendStatus"]
-        expectation(for: NSPredicate(format: "label BEGINSWITH 'Sent on' OR label BEGINSWITH 'Failed'"), evaluatedWith: sendStatus)
-        waitForExpectations(timeout: 90)
-        print("SEND RESULT: \(sendStatus.label)")
-        if let dir = ProcessInfo.processInfo.environment["SCREENSHOTS_DIR"], !dir.isEmpty {
-            try? XCUIScreen.main.screenshot().pngRepresentation
-                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("20-sent.png"))
-        }
-        XCTAssertTrue(sendStatus.label.hasPrefix("Sent on"), sendStatus.label)
+        let message = app.textFields["messageField"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        message.tap()
+        message.typeText("Hello from COURA iOS (\(Date().formatted(date: .omitted, time: .standard)))")
+        app.buttons["sendMessage"].tap()
 
-        // On request only (run started with wait_reply): waits up to 10 minutes for a reply from the
-        // Android account, on the session this run just set up, and shows it decrypted.
+        // Sent once a relay took it: the clock gives way to a tick.
+        let bubble = app.descendants(matching: .any).matching(identifier: "bubbleSent").firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        sleep(20)
+        shot("20-sent.png")
+
         guard ProcessInfo.processInfo.environment["WAIT_REPLY"] == "1" else { return }
-        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", SendTests.androidId + ":")).firstMatch
+        let reply = app.descendants(matching: .any).matching(identifier: "bubbleReceived").firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 600), "a reply from the Android account arrives")
         print("REPLY RECEIVED: \(reply.label)")
-        if let dir = ProcessInfo.processInfo.environment["SCREENSHOTS_DIR"], !dir.isEmpty {
-            try? XCUIScreen.main.screenshot().pngRepresentation
-                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("30-received.png"))
-        }
+        shot("30-received.png")
+        // Back to the list: the conversation with its last message.
+        app.buttons.element(boundBy: 0).tap()
+        sleep(2)
+        shot("40-list.png")
     }
 }

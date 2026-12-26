@@ -17,13 +17,13 @@ final class PublishTests: XCTestCase {
         field.typeText(PublishTests.testCode)
         app.buttons["restore"].tap()
 
-        let status = app.staticTexts["publishStatus"]
+        let status = app.descendants(matching: .any)["publishStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 30))
         // Published once at least one relay accepted each event.
         let published = NSPredicate(format: "label BEGINSWITH 'Directory: ' AND NOT (label CONTAINS 'Directory: 0 ') AND NOT (label CONTAINS 'Keys: 0 ')")
         expectation(for: published, evaluatedWith: status)
         waitForExpectations(timeout: 60)
-        print("TEST ACCOUNT ID: \(app.staticTexts["homeId"].label) — \(status.label)")
+        print("TEST ACCOUNT ID: \(app.descendants(matching: .any)["homeId"].label) — \(status.label)")
 
         if let dir = ProcessInfo.processInfo.environment["SCREENSHOTS_DIR"], !dir.isEmpty {
             let url = URL(fileURLWithPath: dir).appendingPathComponent("10-published.png")

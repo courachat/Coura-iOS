@@ -4,7 +4,7 @@ name: Coura
 options:
   bundleIdPrefix: org.courachat
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
 targets:
   Coura:
     type: application
