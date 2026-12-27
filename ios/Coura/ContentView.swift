@@ -338,7 +338,7 @@ struct SessionRunner: ViewModifier {
                     for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent }) == true {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
-                    for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
+                    for (gid, member) in inbox.takeMembersLeft() { GroupRecovery.memberLeft(member, group: gid, groups: groups, chats: chats, account: account) }
                     for (gid, mid) in inbox.takeGroupOpened() { groups.setOpened(mid, group: gid) }
                     for c in inbox.takeGroupCommands() where !GroupRecovery.handle(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) { GroupAdmin.apply(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) }
                     // Profile photos, and group photos from the group's administrator only.

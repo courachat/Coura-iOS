@@ -122,6 +122,30 @@ final class GroupRecovery: ObservableObject {
         Task { _ = await send(["type": "group-accepted", "groupId": g.id], to: g.adminId, me: me) }
     }
 
+    // A member left (Android handleMemberLeftNotif): off the roster, their key for this group
+    // erased, the line in the group; the main administrator gone, every app picks the same
+    // successor on its own (the first administrator, else the first remaining member); then a new
+    // sender key of mine for those who stay, once (a replayed notice finds them already gone).
+    static func memberLeft(_ member: String, group gid: String, groups: GroupStore, chats: ChatStore, account: Account) {
+        guard let g = groups.group(gid), let me = identity(account) else { return }
+        let wasMember = g.members.contains(member)
+        let members = g.members.filter { $0 != member }
+        let admins = (g.admins ?? []).filter { $0 != member }
+        let successor: String? = member == g.adminId ? (admins.first ?? members.first) : nil
+        groups.upsert(id: gid, name: g.name, adminId: successor ?? g.adminId, members: members, description: g.description)
+        groups.setAdmins(admins.filter { $0 != successor }, group: gid)
+        groups.setPending([member], false, group: gid)
+        try? couraLsGroupForgetSenders(store: me.store, ns: Publisher.ns, groupId: gid, senders: [member])
+        guard wasMember else { return }
+        let name = chats.conversation(member).map { $0.name } ?? member
+        groups.addNotice(String(format: String(localized: "%@ left the group", bundle: AppLanguage.bundle), name), group: gid)
+        if let s = successor {
+            groups.addNotice(s == me.id ? String(localized: "You are now the main admin", bundle: AppLanguage.bundle)
+                : String(format: String(localized: "%@ is now the main admin", bundle: AppLanguage.bundle), chats.conversation(s).map { $0.name } ?? s), group: gid)
+        }
+        if members.contains(me.id) { Task { await GroupAdmin.rotate(gid, members: members, me: me) } }
+    }
+
     // The other side's requests and answers. False: not one of them.
     static func handle(_ type: String, from: String, payload: [String: Any], groups: GroupStore, chats: ChatStore, account: Account) -> Bool {
         guard ["group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared"].contains(type)

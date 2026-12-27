@@ -113,7 +113,7 @@ enum GroupAdmin {
     }
 
     // A new sender key, so whoever left cannot read what follows.
-    private static func rotate(_ gid: String, members: [String], me: GroupMessenger.Identity) async {
+    static func rotate(_ gid: String, members: [String], me: GroupMessenger.Identity) async {
         guard let dist = try? couraLsGroupRotate(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid) else { return }
         await withTaskGroup(of: Void.self) { group in
             for m in members where m != me.id {
