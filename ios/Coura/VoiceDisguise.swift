@@ -110,15 +110,20 @@ final class Whisper {
     private var gate: Float = 1
 
     init(rate: Int) {
-        n = rate >= 32000 ? 1024 : 512
-        hop = n / 4
-        binHz = Float(rate) / Float(n)
-        smooth = max(2, Int(150 / binHz))
-        window = (0..<n).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n))) }
-        acc = [Float](repeating: 0, count: n)
-        re = [Float](repeating: 0, count: n); im = re
-        mag = [Float](repeating: 0, count: n / 2 + 1); env = mag; prevMag = mag
-        prefix = [Double](repeating: 0, count: n / 2 + 2)
+        let size = rate >= 32000 ? 1024 : 512
+        let bin = Float(rate) / Float(size)
+        n = size
+        hop = size / 4
+        binHz = bin
+        smooth = max(2, Int(150 / bin))
+        window = (0..<size).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(size))) }
+        acc = [Float](repeating: 0, count: size)
+        re = [Float](repeating: 0, count: size)
+        im = [Float](repeating: 0, count: size)
+        mag = [Float](repeating: 0, count: size / 2 + 1)
+        env = [Float](repeating: 0, count: size / 2 + 1)
+        prevMag = [Float](repeating: 0, count: size / 2 + 1)
+        prefix = [Double](repeating: 0, count: size / 2 + 2)
     }
 
     func push(_ input: [Float]) -> [Float] { buf += input; return drain() }
