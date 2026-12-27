@@ -270,6 +270,7 @@ struct ChannelMembersView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var members: [OwnMember] = []
     @State private var selected: String?
+    @State private var naming: String?
 
     var body: some View {
         let c = store.channel(channelId)
@@ -312,11 +313,21 @@ struct ChannelMembersView: View {
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
-                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin"), ("block", "Block")], danger: ["block"],
+                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin")] + (admin ? [("rename", "Rename")] : []) + [("block", "Block")], danger: ["block"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
                     if id == "admin" { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
                     if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
+                    if id == "rename" { naming = pk }
+                }
+            }
+            if let pk = naming {
+                GroupTextDialog(title: "Rename", hint: "Rename", initial: c?.admins?.first(where: { $0.pk == pk && $0.until == nil })?.name ?? "",
+                                maxLength: 32, onCancel: { naming = nil }) { value in
+                    naming = nil
+                    Task { await ChannelCreator.update(channelId) { ch in
+                        if var a = ch.admins, let i = a.firstIndex(where: { $0.pk == pk && $0.until == nil }) { a[i].name = value.isEmpty ? nil : value; ch.admins = a }
+                    } }
                 }
             }
         }
