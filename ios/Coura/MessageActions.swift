@@ -539,3 +539,72 @@ func searchMatches<M>(_ messages: [M], _ query: String, text: (M) -> String, id:
     guard !q.isEmpty else { return [] }
     return messages.reversed().filter { text($0).localizedCaseInsensitiveContains(q) }.map(id)
 }
+
+// Pinned messages at the top of a conversation (Android PinnedBanner): the current one, a mark
+// per pinned message when there are several; a tap opens it and moves on to the next.
+struct PinnedBanner: View {
+    let texts: [(String, String)]
+    let onOpen: (String) -> Void
+    @State private var index = 0
+    var body: some View {
+        let i = min(index, max(0, texts.count - 1))
+        let shown = texts[i]
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if texts.count > 1 {
+                    VStack(spacing: 2) {
+                        ForEach(texts.indices, id: \.self) { k in
+                            RoundedRectangle(cornerRadius: 2).fill(Palette.accentBlue.opacity(k == i ? 1 : 0.3)).frame(width: 3)
+                        }
+                    }
+                    .frame(height: 32)
+                } else {
+                    RoundedRectangle(cornerRadius: 2).fill(Palette.accentBlue).frame(width: 3, height: 32)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(texts.count > 1 ? "\(String(localized: "Pinned message", bundle: AppLanguage.bundle)) \(i + 1)/\(texts.count)"
+                                         : String(localized: "Pinned message", bundle: AppLanguage.bundle))
+                        .font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue).lineLimit(1)
+                    Text(shown.1).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image("coura_pin").renderingMode(.template).resizable().frame(width: 18, height: 18).foregroundStyle(Palette.textMuted)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Palette.bgDark2)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onOpen(shown.0)
+                if texts.count > 1 { index = (i + 1) % texts.count }
+            }
+            .accessibilityIdentifier("pinnedBanner")
+            Rectangle().fill(Palette.border).frame(height: 1)
+        }
+    }
+}
+
+// "How long should this message stay pinned?" (Android PinDurationDialog): 24 h, 7 days (chosen
+// by default), 30 days, always.
+struct PinDurationDialog: View {
+    let onDismiss: () -> Void
+    let onPin: (Int64) -> Void
+    @State private var chosen: Int64 = 604800
+    private let choices: [(Int64, String)] = [(86400, "24 hours"), (604800, "7 days"), (2_592_000, "30 days"), (0, "Always")]
+    var body: some View {
+        MaterialAlert(title: "How long should this message stay pinned?", confirm: "Pin", confirmColor: Palette.accentBlue,
+                      background: Palette.dialogBg, titleSize: 18, onDismiss: onDismiss, onConfirm: { onPin(chosen) }) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("You can unpin it at any time.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
+                ForEach(choices, id: \.0) { secs, label in
+                    HStack(spacing: 12) {
+                        PrivacyRadio(selected: chosen == secs)
+                        Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        Spacer()
+                    }
+                    .padding(.vertical, 10).contentShape(Rectangle())
+                    .onTapGesture { chosen = secs }
+                }
+            }
+        }
+    }
+}

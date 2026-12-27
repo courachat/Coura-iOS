@@ -6,15 +6,22 @@ struct NetworkView: View {
     @EnvironmentObject var settings: AppSettings
     @State private var sub: Sub?
     @State private var refresh = 0
-    enum Sub: Hashable, Identifiable { case messages; var id: Self { self } }
+    enum Sub: Hashable, Identifiable { case messages, files, calls; var id: Self { self } }
 
     // "7 built-in · no custom", or "Only yours · 2 custom" (Android servers_summary_*).
     private var relaySummary: String {
-        let n = RelaySettings.custom.count
+        own(count: RelaySettings.custom.count, builtIn: RelaySettings.enabledDefaults.count, useDefaults: RelaySettings.useDefaults)
+    }
+
+    private func own(count n: Int, builtIn: Int, useDefaults: Bool) -> String {
         let own = n == 0 ? String(localized: "no custom", bundle: AppLanguage.bundle) : String(localized: "\(n) custom", bundle: AppLanguage.bundle)
-        return RelaySettings.useDefaults
-            ? String(localized: "\(RelaySettings.enabledDefaults.count) built-in · \(own)", bundle: AppLanguage.bundle)
+        return useDefaults
+            ? String(localized: "\(builtIn) built-in · \(own)", bundle: AppLanguage.bundle)
             : String(localized: "Only yours · \(own)", bundle: AppLanguage.bundle)
+    }
+
+    private func summary(_ l: ServerList) -> String {
+        own(count: l.custom.count, builtIn: l.enabledDefaults.count, useDefaults: l.useDefaults)
     }
 
     var body: some View {
@@ -40,15 +47,23 @@ struct NetworkView: View {
                     .onTapGesture { sub = .messages }
                     .accessibilityIdentifier("servers-messages")
                 CardDivider()
-                CategoryRow(icon: "coura_file", title: "Files", summary: "5 built-in · no custom")
+                CategoryRow(icon: "coura_file", title: "Files", summary: summary(.files))
+                    .id(refresh)
+                    .onTapGesture { sub = .files }
+                    .accessibilityIdentifier("servers-files")
                 CardDivider()
-                CategoryRow(icon: "coura_phone", title: "Calls", summary: "2 built-in · no custom")
+                CategoryRow(icon: "coura_phone", title: "Calls", summary: summary(.calls))
+                    .id(refresh)
+                    .onTapGesture { sub = .calls }
+                    .accessibilityIdentifier("servers-calls")
             }
         }
         .onAppear { refresh += 1 }
         .navigationDestination(item: $sub) { s in
             switch s {
             case .messages: MessageServersView()
+            case .files: OtherServersView(kind: .files)
+            case .calls: OtherServersView(kind: .calls)
             }
         }
     }

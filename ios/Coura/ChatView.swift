@@ -27,6 +27,9 @@ struct ChatView: View {
     @State private var pickDate = false
     @State private var jumpDay: Date?
     @State private var showFingerprint = false
+    @State private var jumpTo: String?
+    // A message about to be pinned: its duration is asked first.
+    @State private var pinAsk: String?
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -43,6 +46,14 @@ struct ChatView: View {
                 Divider().overlay(Palette.border)
             } else {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
+            }
+            // Pinned messages (Android PinnedBanner): the current one, a mark per pinned message;
+            // a tap goes to it and moves on to the next.
+            let pinned = conv?.pinnedIds() ?? []
+            if !pinned.isEmpty {
+                PinnedBanner(texts: pinned.compactMap { id in messages.first { $0.id == id }.map { (id, $0.text) } }) { id in
+                    jumpTo = id
+                }
             }
             // The writing bar floats on the chat background, as on Android.
             VStack(spacing: 0) {
@@ -68,6 +79,12 @@ struct ChatView: View {
                     // The current search result, centered and highlighted.
                     .onChange(of: query) { _, _ in searchPos = 0; showMatch(proxy) }
                     .onChange(of: searchPos) { _, _ in showMatch(proxy) }
+                    .onChange(of: jumpTo) { _, id in
+                        guard let id else { return }
+                        withAnimation { proxy.scrollTo(id, anchor: .center) }
+                        highlight = id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == id { highlight = nil }; jumpTo = nil }
+                    }
                     .onChange(of: jumpDay) { _, day in
                         guard let day, let m = messages.first(where: { $0.ts >= Int64(day.timeIntervalSince1970 * 1000) }) else { return }
                         withAnimation { proxy.scrollTo(m.id, anchor: .top) }
@@ -125,6 +142,12 @@ struct ChatView: View {
                                     onForEveryone: { deleteSelected(forEveryone: true) },
                                     onCancel: { deleting = false })
             }
+            if let id = pinAsk {
+                PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in
+                    pinAsk = nil
+                    setPin(id, pinned: true, dur: dur)
+                }
+            }
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
@@ -138,6 +161,19 @@ struct ChatView: View {
     // One message: selectable, swipe right to reply, its quote, its reactions under it.
     @ViewBuilder
     private func bubble(_ m: ChatStore.Message, all: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
+        if m.isSystem == true {
+            // A neutral line: small, centered, no bubble (Android system messages).
+            Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
+                .padding(.horizontal, 12).padding(.vertical, 5)
+                .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
+                .padding(.vertical, 4).frame(maxWidth: .infinity)
+        } else {
+            messageRow(m, all: all, proxy: proxy)
+        }
+    }
+
+    @ViewBuilder
+    private func messageRow(_ m: ChatStore.Message, all: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
         let isSelected = selected.contains(m.id)
         let target = m.replyTo.flatMap { rid in all.first { $0.id == rid } }
         VStack(spacing: 0) {
@@ -148,7 +184,8 @@ struct ChatView: View {
                                   withAnimation { proxy.scrollTo(target!.id, anchor: .center) }
                                   highlight = target!.id
                                   DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
-                              })
+                              },
+                              pinnedMark: chats.conversation(peerId)?.pinnedIds().contains(m.id) == true)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
             }
@@ -189,6 +226,14 @@ struct ChatView: View {
             },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
+        // Pin / unpin for both sides (the banner at the top), one message at a time.
+        if msgs.count == 1, let m = msgs.first {
+            let isPinned = chats.conversation(peerId)?.pinnedIds().contains(m.id) == true
+            list.append(.init(id: "pin", label: isPinned ? "Unpin" : "Pin", icon: isPinned ? "coura_pin_filled" : "coura_pin", rank: 3) {
+                selected = []
+                if isPinned { setPin(m.id, pinned: false, dur: 0) } else { pinAsk = m.id }
+            })
+        }
         if msgs.count == 1, let m = msgs.first, Reactions.isEditable(m) {
             list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
                 selected = []
@@ -198,6 +243,15 @@ struct ChatView: View {
             })
         }
         return list
+    }
+
+    // Pinned or unpinned here and on the other phone (Android sendPin); a pin leaves the notice.
+    private func setPin(_ id: String, pinned: Bool, dur: Int64) {
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        if chats.applyPin(id, peer: peerId, pinned: pinned, at: at, durSec: dur) && pinned {
+            chats.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), peer: peerId)
+        }
+        sendControl(["type": "pin", "id": id, "pin": pinned, "at": at, "dur": dur])
     }
 
     private var matches: [String] { searchMatches(chats.conversation(peerId)?.messages ?? [], query, text: { $0.text }, id: { $0.id }) }
@@ -411,6 +465,8 @@ struct MessageBubble: View {
     // A reply: the quoted author (nil when unknown) and text, at the top of the bubble.
     var quote: (String?, String)? = nil
     var onQuoteTap: (() -> Void)? = nil
+    // "📌" before the time while the message is pinned.
+    var pinnedMark = false
     @EnvironmentObject var settings: AppSettings
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -434,6 +490,7 @@ struct MessageBubble: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
                     // "edited" before the time once its author changed the text.
+                    if pinnedMark { Text("📌").font(.system(size: 11)) }
                     if message.editedAt != nil {
                         Text("edited").font(roboto(12)).padding(.trailing, 4)
                             .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)

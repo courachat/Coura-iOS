@@ -14,7 +14,14 @@ struct ContactInfoView: View {
     @State private var showBlock = false
     @State private var showRename = false
     @State private var showFingerprint = false
+    @State private var forwardCard = false
     @ObservedObject private var blockList = BlockList.shared
+
+    // "COURA contact — Name: ID", shared outside COURA or forwarded inside it.
+    private var shareCardText: String {
+        let name = chats.conversation(peerId)?.name ?? peerId
+        return String(localized: "COURA contact — \(name): \(peerId)", bundle: AppLanguage.bundle)
+    }
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -48,6 +55,9 @@ struct ContactInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $forwardCard) {
+            ForwardView(texts: [shareCardText], onDismiss: { forwardCard = false })
+        }
         .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .overlay {
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
@@ -68,7 +78,8 @@ struct ContactInfoView: View {
             }
             .buttonStyle(.plain)
             InfoRowDivider()
-            ActionRow(icon: "ic_forward", label: "Forward") {}
+            // Inside COURA, unlike Share: the same text, through the forward screen.
+            ActionRow(icon: "ic_forward", label: "Forward") { forwardCard = true }
         }
         InfoSectionTitle(text: "Sensitive actions")
         InfoCard {

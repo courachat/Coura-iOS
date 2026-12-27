@@ -391,3 +391,303 @@ struct AddRelayView: View {
         dismiss()
     }
 }
+
+// The same rules for the file and call servers (Android FileTransferManager defaults,
+// IceServerConfig): built-in ones each switchable, the user's own, never none left.
+struct ServerList {
+    struct Custom: Codable, Equatable { var address: String; var name: String; var active: Bool }
+    let prefix: String
+    let defaults: [String]
+    let maxOwn: Int
+    static let files = ServerList(prefix: "coura.files", defaults: [
+        "https://blossom.primal.net/upload", "https://nostr.download/upload", "https://blossom.data.haus/upload",
+        "https://files.sovbit.host/upload", "https://blossom.courachat.org/upload"], maxOwn: 3)
+    static let calls = ServerList(prefix: "coura.calls", defaults: ["turn.courachat.org:3478", "turn2.courachat.org:3478"], maxOwn: 3)
+    var keys: [String] { [prefix + ".useDefaults", prefix + ".disabled", prefix + ".custom"] }
+
+    var useDefaults: Bool { UserDefaults.standard.object(forKey: keys[0]) as? Bool ?? true }
+    var disabled: Set<String> { Set(UserDefaults.standard.stringArray(forKey: keys[1]) ?? []) }
+    var custom: [Custom] {
+        guard let d = UserDefaults.standard.data(forKey: keys[2]) else { return [] }
+        return (try? JSONDecoder().decode([Custom].self, from: d)) ?? []
+    }
+    var enabledDefaults: [String] { defaults.filter { !disabled.contains($0) } }
+    var active: [String] { (useDefaults ? enabledDefaults : []) + custom.filter(\.active).map(\.address) }
+    private func save(_ list: [Custom]) { UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: keys[2]) }
+
+    func setUseDefaults(_ on: Bool) -> Bool {
+        if !on && !custom.contains(where: \.active) { return false }
+        UserDefaults.standard.set(on, forKey: keys[0]); return true
+    }
+    func setDefault(_ s: String, enabled: Bool) -> Bool {
+        if !enabled && !enabledDefaults.contains(where: { $0 != s }) && !custom.contains(where: \.active) { return false }
+        var d = disabled
+        if enabled { d.remove(s) } else { d.insert(s) }
+        UserDefaults.standard.set(Array(d), forKey: keys[1]); return true
+    }
+    private func leavesNone(_ a: String) -> Bool {
+        guard let t = custom.first(where: { $0.address == a }), t.active else { return false }
+        return !custom.contains { $0.active && $0.address != a } && (enabledDefaults.isEmpty || !useDefaults)
+    }
+    func add(_ a: String, name: String, active: Bool) {
+        var l = custom
+        guard !l.contains(where: { $0.address == a }) else { return }
+        l.append(Custom(address: a, name: name, active: active)); save(l)
+    }
+    func setActive(_ a: String, _ on: Bool) -> Bool {
+        if !on && leavesNone(a) { return false }
+        save(custom.map { $0.address == a ? Custom(address: a, name: $0.name, active: on) : $0 })
+        if !custom.contains(where: \.active) && !useDefaults { _ = setUseDefaults(true) }
+        return true
+    }
+    func remove(_ a: String) -> Bool {
+        if leavesNone(a) { return false }
+        save(custom.filter { $0.address != a })
+        if !custom.contains(where: \.active) && !useDefaults { _ = setUseDefaults(true) }
+        return true
+    }
+}
+
+// STUN Binding Request over UDP (RFC 5389): the reachability probe for STUN/TURN, the reply's
+// magic cookie and transaction id checked (Android stunPing).
+func stunPing(_ address: String, timeout: TimeInterval = 2) async -> Int? {
+    guard !AppSettings.airplaneOn else { return nil }
+    let parts = address.split(separator: ":")
+    let host = String(parts.first ?? ""), port = UInt16(parts.count > 1 ? String(parts[1]) : "3478") ?? 3478
+    var tid = [UInt8](repeating: 0, count: 12)
+    _ = SecRandomCopyBytes(kSecRandomDefault, 12, &tid)
+    let request = Data([0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42] + tid)
+    let start = Date()
+    return await withCheckedContinuation { cont in
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .udp)
+        var done = false
+        let finish: (Int?) -> Void = { v in
+            guard !done else { return }
+            done = true; conn.cancel(); cont.resume(returning: v)
+        }
+        conn.stateUpdateHandler = { state in
+            if case .ready = state {
+                conn.send(content: request, completion: .contentProcessed { _ in })
+                conn.receiveMessage { data, _, _, _ in
+                    guard let d = data, d.count >= 20, Array(d[4..<8]) == [0x21, 0x12, 0xA4, 0x42], Array(d[8..<20]) == tid else { finish(nil); return }
+                    finish(Int(Date().timeIntervalSince(start) * 1000))
+                }
+            } else if case .failed = state { finish(nil) }
+        }
+        conn.start(queue: .global())
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+    }
+}
+
+// Network and servers → Files / Calls (Android FileServersScreen, CallServersScreen).
+struct OtherServersView: View {
+    enum Kind { case files, calls }
+    let kind: Kind
+    @State private var tick = 0
+    @State private var pings: [String: Int?] = [:]
+    @State private var pendingDefault: String?
+    @State private var pendingRemoval: ServerList.Custom?
+    @State private var adding = false
+    private var list: ServerList { kind == .files ? .files : .calls }
+
+    private func label(_ s: String) -> String {
+        kind == .files ? (URLComponents(string: s)?.host ?? s) : s
+    }
+
+    var body: some View {
+        let l = list
+        let _ = tick
+        VStack(spacing: 0) {
+            PageHeader(title: kind == .files ? "Files" : "Calls")
+            ScrollView {
+                VStack(spacing: 0) {
+                    Text(LocalizedStringKey(kind == .files ? "Your files are encrypted on your device before upload. The server only stores unreadable content."
+                                        : "These servers help set up the direct audio/video connection with your contact. Each side uses its own, no agreement needed."))
+                        .font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 32).padding(.top, 18)
+                    InfoSectionTitle(text: "Built-in")
+                    InfoCard {
+                        ForEach(l.defaults, id: \.self) { s in
+                            let on = l.useDefaults && !l.disabled.contains(s)
+                            row(title: label(s), type: kind == .calls ? "STUN + TURN" : nil, on: on, ping: pings[s])
+                                .onLongPressGesture { if l.useDefaults { pendingDefault = s } }
+                        }
+                    }
+                    InfoCard {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Use built-in servers").font(roboto(17)).foregroundStyle(Palette.textWhite)
+                                if !l.useDefaults {
+                                    Text(LocalizedStringKey(kind == .files ? "Your uploads only go through your servers: if none responds, the upload fails. Received files are still downloaded from your contacts' servers."
+                                                        : "Only your servers are used. If your TURN server is unreachable, calls may fail on some networks."))
+                                        .font(roboto(13)).foregroundStyle(Color(hex: 0xd29922)).lineSpacing(3)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            CouraSwitch(isOn: Binding(get: { l.useDefaults }, set: { v in
+                                if l.setUseDefaults(v) { tick += 1 }
+                                else { Toast.shared.show(kind == .files ? "⚠ First add a file server" : "⚠ First add a TURN server: without it, calls fail on many mobile networks") }
+                            }))
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 14)
+                    }
+                    .padding(.top, 12)
+                    InfoSectionTitle(text: "Yours")
+                    InfoCard {
+                        if l.custom.isEmpty {
+                            Text("No server added.").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 15)
+                        }
+                        ForEach(l.custom, id: \.address) { s in
+                            row(title: s.name.isEmpty ? label(s.address) : s.name, middle: s.name.isEmpty ? nil : label(s.address),
+                                type: kind == .calls ? s.name.uppercased() : nil, on: s.active, ping: pings[s.address])
+                                .onTapGesture { if l.setActive(s.address, !s.active) { tick += 1 } else { Toast.shared.show("Keep at least one server on, or add your own.") } }
+                                .onLongPressGesture { pendingRemoval = s }
+                        }
+                        Rectangle().fill(Palette.border).frame(height: 0.5).padding(.leading, 58)
+                        let full = l.custom.count >= l.maxOwn
+                        Button { adding = true } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack(spacing: 20) {
+                                    Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 22, height: 22)
+                                    Text(LocalizedStringKey(kind == .files ? "Add a file server" : "Add a STUN/TURN server")).font(roboto(16, .medium))
+                                    Spacer()
+                                }
+                                .foregroundStyle(full ? Palette.textMuted.opacity(0.5) : Palette.accentBlue)
+                                if full {
+                                    Text(kind == .files ? "Limit reached: \(l.maxOwn) personal file servers. Remove one to add another."
+                                                        : "Limit reached: \(l.maxOwn) personal call servers. Remove one to add another.")
+                                        .font(roboto(15)).foregroundStyle(Palette.settingsSubText).padding(.leading, 42).padding(.top, 4)
+                                }
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 15).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).disabled(full)
+                    }
+                }
+                .padding(.bottom, 28)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $adding) { AddOtherServerView(kind: kind) }
+        .onAppear { tick += 1 }
+        .task(id: list.active) {
+            while !Task.isCancelled {
+                let targets = list.active
+                var results: [String: Int?] = [:]
+                let isCalls = kind == .calls
+                await withTaskGroup(of: (String, Int?).self) { g in
+                    for t in targets { g.addTask { (t, isCalls ? await stunPing(t) : await RelaySettings.ping(t)) } }
+                    for await (t, v) in g { results[t] = v }
+                }
+                pings = results
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+        .overlay {
+            if let s = pendingDefault {
+                let wasOn = !list.disabled.contains(s)
+                MaterialAlert(title: wasOn ? "Turn off this server?" : "Turn this server back on?",
+                              confirm: wasOn ? "Turn off" : "Turn back on", confirmColor: wasOn ? Color(hex: 0xf85149) : Palette.accentBlue,
+                              onDismiss: { pendingDefault = nil }, onConfirm: {
+                                  pendingDefault = nil
+                                  if list.setDefault(s, enabled: !wasOn) { tick += 1; Toast.shared.show(wasOn ? "Server turned off" : "Server turned back on") }
+                                  else { Toast.shared.show("Keep at least one server on, or add your own.") }
+                              }) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(label(s)).font(roboto(14)).foregroundStyle(Palette.textWhite.opacity(0.7))
+                        if wasOn { Text("You can turn it back on with a long press.").font(roboto(14)).foregroundStyle(Palette.textWhite.opacity(0.7)) }
+                    }
+                }
+            }
+            if let r = pendingRemoval {
+                MaterialAlert(title: "Remove this server?", confirm: "Remove", confirmColor: Color(hex: 0xf85149),
+                              onDismiss: { pendingRemoval = nil }, onConfirm: {
+                                  pendingRemoval = nil
+                                  if list.remove(r.address) { tick += 1; Toast.shared.show("Server removed") }
+                                  else { Toast.shared.show("Keep at least one server on, or add your own.") }
+                              }) {
+                    Text(r.name.isEmpty ? r.address : r.name).font(roboto(14)).foregroundStyle(Palette.textWhite.opacity(0.7))
+                }
+            }
+        }
+    }
+
+    private func row(title: String, middle: String? = nil, type: String?, on: Bool, ping: Int??) -> some View {
+        ServerRow(title: title, middle: middle.map { m in type.map { "\($0) · \(m)" } ?? m } ?? type, on: on, ping: ping)
+    }
+}
+
+// "Add a file server" (https address, name) or "Add a STUN/TURN server" (host:port, its type).
+struct AddOtherServerView: View {
+    let kind: OtherServersView.Kind
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var name = ""
+    @State private var turn = true
+    @State private var active = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: kind == .files ? "Add a file server" : "Add a STUN/TURN server")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Address").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
+                    TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "turn.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
+                        .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .keyboardType(.URL).padding(.horizontal, 16).frame(height: 56)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+                    if kind == .files {
+                        Text("Name (optional)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6).padding(.top, 16)
+                        TextField("", text: $name).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                            .padding(.horizontal, 16).frame(height: 56)
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+                    } else {
+                        HStack(spacing: 8) {
+                            ForEach([("STUN", false), ("TURN", true)], id: \.0) { label, isTurn in
+                                Text(label).font(roboto(14, .medium)).foregroundStyle(turn == isTurn ? .white : Palette.textWhite)
+                                    .frame(maxWidth: .infinity).frame(height: 40)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(turn == isTurn ? Palette.appAccent : Palette.surfaceBg))
+                                    .onTapGesture { turn = isTurn }
+                            }
+                        }
+                        .padding(.top, 16)
+                    }
+                    HStack {
+                        Text(kind == .files ? "Use for uploads" : "Use this server").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        Spacer()
+                        CouraSwitch(isOn: $active)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Palette.infoCard))
+                    .padding(.top, 20)
+                    Button(action: add) {
+                        Text("Add").font(roboto(14, .semibold)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 40).background(Capsule().fill(Palette.appAccent))
+                    }
+                    .padding(.top, 24)
+                }
+                .padding(16)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func add() {
+        let a = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty else { Toast.shared.show("⚠ Address required"); return }
+        if kind == .files {
+            guard a.lowercased().hasPrefix("https://"), URLComponents(string: a)?.host != nil else {
+                Toast.shared.show("⚠ Invalid address — must use https:// and point to a public host"); return
+            }
+            ServerList.files.add(a.hasSuffix("/upload") ? a : a + "/upload", name: name.trimmingCharacters(in: .whitespaces), active: active)
+        } else {
+            // The type is kept as the name of a call server (shown "TURN · host:port").
+            ServerList.calls.add(a, name: turn ? "turn" : "stun", active: active)
+        }
+        Toast.shared.show("✓ Server added")
+        dismiss()
+    }
+}

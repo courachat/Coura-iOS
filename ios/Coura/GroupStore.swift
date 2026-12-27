@@ -28,6 +28,11 @@ final class GroupStore: ObservableObject {
         var isMuted: Bool { muted ?? false }
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
+        var pins: [String: ChatStore.Pin]? = nil
+        func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
+            (pins ?? [:]).filter { $0.value.pinned && ($0.value.until ?? .max) > now && messages.contains { m in m.id == $0.key } }
+                .sorted { $0.value.at > $1.value.at }.map { $0.key }
+        }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
     }
 
@@ -126,6 +131,23 @@ final class GroupStore: ObservableObject {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].muted = muted
         save()
+    }
+
+    @discardableResult
+    func applyPin(_ mid: String, group id: String, pinned: Bool, at: Int64, durSec: Int64) -> Bool {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return false }
+        var all = groups[i].pins ?? [:]
+        if let c = all[mid], c.at >= at { return false }
+        all[mid] = ChatStore.Pin(pinned: pinned, at: at, until: pinned && durSec > 0 ? at + durSec * 1000 : nil)
+        groups[i].pins = all
+        save()
+        return true
+    }
+
+    // A neutral line of the group (no sender), never unread.
+    func addNotice(_ text: String, group id: String) {
+        add(Message(id: "sys-" + UUID().uuidString, senderId: "", text: text, ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
+            group: id, countsUnread: false)
     }
 
     func setInfo(name: String?, description: String?, group id: String) {

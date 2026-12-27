@@ -75,6 +75,10 @@ struct GroupChatView: View {
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
             }
+            let pinned = group?.pinnedIds() ?? []
+            if !pinned.isEmpty {
+                PinnedBanner(texts: pinned.compactMap { id in group?.messages.first { $0.id == id }.map { (id, $0.text) } }) { jumpTo = $0 }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -92,6 +96,12 @@ struct GroupChatView: View {
                 // The current search result, centered and highlighted.
                 .onChange(of: query) { _, _ in searchPos = 0; showMatch(proxy) }
                 .onChange(of: searchPos) { _, _ in showMatch(proxy) }
+                .onChange(of: jumpTo) { _, id in
+                    guard let id else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    highlight = id
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == id { highlight = nil }; jumpTo = nil }
+                }
                 .onChange(of: jumpDay) { _, day in
                     guard let day, let m = (groups.group(groupId)?.messages ?? []).first(where: { $0.ts >= Int64(day.timeIntervalSince1970 * 1000) }) else { return }
                     withAnimation { proxy.scrollTo(m.id, anchor: .top) }
@@ -153,6 +163,9 @@ struct GroupChatView: View {
                                     onForEveryone: { deleteSelected(forEveryone: true) },
                                     onCancel: { deleting = false })
             }
+            if let id = pinAsk {
+                PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in pinAsk = nil; setPin(id, pinned: true, dur: dur) }
+            }
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
@@ -163,6 +176,18 @@ struct GroupChatView: View {
     }
 
     @State private var jumpDay: Date?
+    @State private var jumpTo: String?
+    @State private var pinAsk: String?
+
+    // Pinned for every member by an administrator (Android sendGroupPin).
+    private func setPin(_ mid: String, pinned: Bool, dur: Int64) {
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        if groups.applyPin(mid, group: groupId, pinned: pinned, at: at, durSec: dur) && pinned {
+            groups.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), group: groupId)
+        }
+        sendToMembers(["type": "group_pin", "groupId": groupId, "id": mid, "pin": pinned, "at": at, "dur": dur])
+    }
+
     private var matches: [String] { searchMatches(groups.group(groupId)?.messages ?? [], query, text: { $0.text }, id: { $0.id }) }
     private func showMatch(_ proxy: ScrollViewProxy) {
         let list = matches
@@ -183,6 +208,14 @@ struct GroupChatView: View {
             .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = texts; selected = [] },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
+        // Administrators only (checked on every phone too).
+        if msgs.count == 1, let m = msgs.first, let g = groups.group(groupId), g.adminId == account.couraId {
+            let isPinned = g.pinnedIds().contains(m.id)
+            list.append(.init(id: "pin", label: isPinned ? "Unpin" : "Pin", icon: isPinned ? "coura_pin_filled" : "coura_pin", rank: 3) {
+                selected = []
+                if isPinned { setPin(m.id, pinned: false, dur: 0) } else { pinAsk = m.id }
+            })
+        }
         if msgs.count == 1, let m = msgs.first,
            Reactions.isEditable(ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status)) {
             list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
@@ -261,7 +294,8 @@ struct GroupChatView: View {
                                       withAnimation { proxy.scrollTo(target!.id, anchor: .center) }
                                       highlight = target!.id
                                       DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
-                                  })
+                                  },
+                                  pinnedMark: groups.group(groupId)?.pinnedIds().contains(m.id) == true)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
                 }

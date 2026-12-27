@@ -66,6 +66,15 @@ struct SessionRunner: ViewModifier {
             let mid = (c.type == "group_msg_deleted" ? c.body["deletedMsgId"] : c.body["id"]) as? String ?? ""
             guard let target = groups.message(mid, group: gid) else { return false }
             switch c.type {
+            // Pinned by an administrator, for every member.
+            case "group_pin":
+                if g.adminId == c.from {
+                    let pin = c.body["pin"] as? Bool ?? true
+                    if groups.applyPin(mid, group: gid, pinned: pin, at: at, durSec: (c.body["dur"] as? NSNumber)?.int64Value ?? 0) && pin {
+                        let name = chats.conversation(c.from).map { $0.name } ?? c.from
+                        groups.addNotice("📌 " + String(localized: "\(name) pinned a message", bundle: AppLanguage.bundle), group: gid)
+                    }
+                }
             case "group_react":
                 groups.applyReaction(mid, group: gid, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)
             case "group_msg_edited":
@@ -88,6 +97,14 @@ struct SessionRunner: ViewModifier {
                // Within the edit window, with a margin for clocks (Android applyMessageEdit).
                at - target.ts < Reactions.editWindowMs + Reactions.editClockMarginMs {
                 chats.applyEdit(id, peer: c.from, text: text, at: at)
+            }
+        case "pin":
+            // Pinned or unpinned by the other side, for both; a pin leaves the neutral line.
+            let pin = c.body["pin"] as? Bool ?? true
+            let dur = (c.body["dur"] as? NSNumber)?.int64Value ?? 0
+            if chats.applyPin(id, peer: c.from, pinned: pin, at: at, durSec: dur) && pin {
+                let name = chats.conversation(c.from).map { $0.name } ?? c.from
+                chats.addNotice("📌 " + String(localized: "\(name) pinned a message", bundle: AppLanguage.bundle), peer: c.from)
             }
         case "react":
             chats.applyReaction(id, peer: c.from, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)

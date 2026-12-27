@@ -116,17 +116,18 @@ struct HelpView: View {
         var note: String? = nil
         var url: String? = nil
         var tappable = true
+        var dest: String? = nil
     }
 
     private var sections: [(String, [Item])] {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         return [
-            ("Learn", [Item(icon: "mi_menu_book", color: 0x3b82f6, title: "User guide", desc: "Getting started, messaging, security")]),
+            ("Learn", [Item(icon: "mi_menu_book", color: 0x3b82f6, title: "User guide", desc: "Getting started, messaging, security", dest: "guide")]),
             ("Coura", [
-                Item(icon: "mi_info", color: 0x60a5fa, title: "About COURA", desc: "Philosophy, architecture and honest limits"),
-                Item(icon: "mi_code", color: 0x818cf8, title: "Source code", desc: "License and GitHub repository"),
+                Item(icon: "mi_info", color: 0x60a5fa, title: "About COURA", desc: "Philosophy, architecture and honest limits", dest: "about"),
+                Item(icon: "mi_code", color: 0x818cf8, title: "Source code", desc: "License and GitHub repository", dest: "source"),
                 Item(icon: "mi_public", color: 0x0ea5e9, title: "Website", desc: "www.courachat.org", url: "https://www.courachat.org"),
-                Item(icon: "mi_gavel", color: 0x94a3b8, title: "Terms & privacy policy", desc: "Terms of use and privacy policy"),
+                Item(icon: "mi_gavel", color: 0x94a3b8, title: "Terms & privacy policy", desc: "Terms of use and privacy policy", dest: "legal"),
                 Item(icon: "mi_lightbulb", color: 0xfacc15, title: "Version", desc: version, tappable: false),
             ]),
             ("Get in touch", [
@@ -177,7 +178,18 @@ struct HelpView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
-        if let url = item.url, let link = URL(string: url) {
+        if let dest = item.dest {
+            NavigationLink {
+                switch dest {
+                case "guide": UserGuideView()
+                case "about": AboutCouraView()
+                case "source": SourceCodeView()
+                default: LegalView()
+                }
+            } label: { content }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("help-hub-" + dest)
+        } else if let url = item.url, let link = URL(string: url) {
             Link(destination: link) { content }.buttonStyle(.plain)
         } else {
             content

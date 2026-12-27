@@ -92,6 +92,7 @@ struct MaterialAlert<Content: View>: View {
     var confirmEnabled = true
     var dismiss: LocalizedStringKey? = "Cancel"
     var background: Color = Palette.bgDark2
+    var titleSize: CGFloat = 24
     let onDismiss: () -> Void
     var onConfirm: () -> Void = {}
     @ViewBuilder let content: Content
@@ -100,7 +101,7 @@ struct MaterialAlert<Content: View>: View {
         ZStack {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onDismiss)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(roboto(24)).foregroundStyle(Palette.textWhite).padding(.bottom, 16)
+                Text(title).font(roboto(titleSize)).foregroundStyle(Palette.textWhite).padding(.bottom, 16)
                 content
                 HStack(spacing: 8) {
                     Spacer()

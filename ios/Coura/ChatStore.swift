@@ -20,7 +20,11 @@ final class ChatStore: ObservableObject {
         var reactions: [String: Reaction]? = nil
         // Disappearing message: gone from both phones at this time (ms), as Android deadline.
         var expiresAt: Int64? = nil
+        // A neutral line of the conversation ("You pinned a message"), not a bubble.
+        var isSystem: Bool? = nil
     }
+    // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
+    struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
     struct Conversation: Codable, Identifiable, Equatable {
         let id: String         // the peer's COURA ID
         var name: String
@@ -33,10 +37,16 @@ final class ChatStore: ObservableObject {
         var started: Bool? = nil
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
+        var pins: [String: Pin]? = nil
+        // Pinned messages still pinned, newest pin first.
+        func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
+            (pins ?? [:]).filter { $0.value.pinned && ($0.value.until ?? .max) > now && messages.contains { m in m.id == $0.key } }
+                .sorted { $0.value.at > $1.value.at }.map { $0.key }
+        }
         var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
-        var lastText: String { messages.last.map { ($0.sent ? "You: " : "") + $0.text } ?? "" }
+        var lastText: String { messages.last { $0.isSystem != true }.map { ($0.sent ? "You: " : "") + $0.text } ?? "" }
     }
 
     @Published private(set) var conversations: [Conversation] = []
@@ -106,6 +116,26 @@ final class ChatStore: ObservableObject {
               let j = conversations[i].messages.firstIndex(where: { $0.id == original.id }) else { return }
         conversations[i].messages[j].text = original.text
         conversations[i].messages[j].editedAt = original.editedAt
+        save()
+    }
+
+    // Pinned or unpinned (only a newer instruction applies). durSec 0: always.
+    @discardableResult
+    func applyPin(_ id: String, peer: String, pinned: Bool, at: Int64, durSec: Int64) -> Bool {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return false }
+        var all = conversations[i].pins ?? [:]
+        if let c = all[id], c.at >= at { return false }
+        all[id] = Pin(pinned: pinned, at: at, until: pinned && durSec > 0 ? at + durSec * 1000 : nil)
+        conversations[i].pins = all
+        save()
+        return true
+    }
+
+    // A neutral line at the end of the conversation (never unread, never the list preview).
+    func addNotice(_ text: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        let ts = max(Int64(Date().timeIntervalSince1970 * 1000), (conversations[i].messages.last?.ts ?? 0) + 1)
+        conversations[i].messages.append(Message(id: "sys-" + UUID().uuidString, text: text, ts: ts, sent: false, status: "delivered", isSystem: true))
         save()
     }
 
