@@ -10,7 +10,13 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(themeMode.rawValue, forKey: "coura.theme") }
     }
     @Published var airplane: Bool {
-        didSet { UserDefaults.standard.set(airplane, forKey: "coura.airplane") }
+        didSet {
+            UserDefaults.standard.set(airplane, forKey: "coura.airplane")
+            // As Android AirplaneModeState.set: what changed, said.
+            guard airplane != oldValue else { return }
+            let text = airplane ? "Airplane mode on: COURA no longer sends or receives anything" : "✓ Reconnected"
+            Task { @MainActor in Toast.shared.show(text) }
+        }
     }
 
     // The app language code (AppLanguage), empty for the system one.
