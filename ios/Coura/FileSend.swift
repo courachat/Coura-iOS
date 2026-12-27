@@ -200,10 +200,15 @@ struct RecordingWave: View {
 struct VoiceSlideHint: View {
     let dragX: CGFloat
     var body: some View {
-        Text("< Slide to cancel").font(roboto(12)).lineLimit(1)
-            .foregroundStyle(dragX < -40 ? Color(hex: 0xef4444) : Palette.textMuted)
-            .offset(x: dragX).opacity(min(1, max(0.35, 1 + dragX / 160)))
-            .frame(maxWidth: .infinity)
+        // "Release to send", then "< Slide to cancel" once the finger goes left (Android).
+        HStack(spacing: 4) {
+            Text(LocalizedStringKey(dragX < -40 ? "< Slide to cancel" : "Release to send")).font(roboto(11)).lineLimit(1)
+                .foregroundStyle(dragX < -40 ? Color(hex: 0xef4444) : Palette.textMuted)
+                .frame(maxWidth: .infinity)
+            Image(systemName: "arrow.left").font(.system(size: 11)).foregroundStyle(Palette.textMuted)
+        }
+        .offset(x: dragX).opacity(min(1, max(0.35, 1 + dragX / 160)))
+        .frame(maxWidth: .infinity)
     }
 }
 
