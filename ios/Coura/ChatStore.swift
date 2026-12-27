@@ -63,8 +63,21 @@ final class ChatStore: ObservableObject {
         var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
+        // A message as the list shows it (Android buildMessagePreview): a poll's question, a file's
+        // type or name, "Message sent/received" for a keyed one, a readable label for a COURA link.
+        static func preview(_ m: Message) -> String {
+            if let p = PollSpec.parse(json: m.poll) { return "📊 " + p.question }
+            if let f = m.file { return m.text.isEmpty || f.viewOnce == true ? f.preview : m.text }
+            if m.keyed != nil { return m.sent ? String(localized: "Message sent", bundle: AppLanguage.bundle) : String(localized: "Message received", bundle: AppLanguage.bundle) }
+            let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if CouraLink.isType(t, "join") { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
+            if CouraLink.isType(t, "call") { return String(localized: "COURA call invitation", bundle: AppLanguage.bundle) }
+            if CouraLink.isType(t, "invite") { return String(localized: "Invitation link", bundle: AppLanguage.bundle) }
+            return m.text
+        }
+
         var lastText: String {
-            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + (PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text) } ?? ""
+            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + Self.preview(m) } ?? ""
         }
     }
 

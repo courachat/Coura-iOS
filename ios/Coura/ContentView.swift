@@ -246,7 +246,7 @@ struct SessionRunner: ViewModifier {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             if let c = chats.conversation(m.from) {
                                 let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
-                                    : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? LongText.displayText(m.text)
+                                    : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.notifText } ?? LongText.displayText(m.text)
                                 Notifier.shared.message(conversation: m.from, sender: c.name, text: LongText.displayText(body), muted: c.isMuted)
                             }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
@@ -357,7 +357,7 @@ struct SessionRunner: ViewModifier {
                         let mentionsMe = (m.mentions ?? []).contains { $0["id"] == id || $0["id"] == mentionEveryoneId }
                         if mentionsMe { MentionFlags.shared.set(m.groupId) }
                         let sender = chats.conversation(m.senderId).map { $0.name } ?? m.senderId
-                        let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? LongText.displayText(m.text)
+                        let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.notifText } ?? LongText.displayText(m.text)
                         Notifier.shared.message(conversation: m.groupId, sender: sender,
                                                 text: mentionsMe ? "📣 " + String(localized: "New mention", bundle: AppLanguage.bundle) + "\n" + gBody : gBody,
                                                 groupName: g.name, muted: g.isMuted)

@@ -44,8 +44,32 @@ struct Attachment: Codable, Equatable {
 
     // The list preview (Android buildMessagePreview).
     var preview: String {
-        kind == "audio" ? String(localized: "Voice message", bundle: AppLanguage.bundle)
+        // View-once: never the real file name, even in the list (Android buildMessagePreview).
+        if let v = viewOnceLabel { return v }
+        return kind == "audio" ? String(localized: "Voice message", bundle: AppLanguage.bundle)
             : (name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : name)
+    }
+
+    private var viewOnceLabel: String? {
+        guard viewOnce == true else { return nil }
+        switch kind {
+        case "image": return String(localized: "View-once photo", bundle: AppLanguage.bundle)
+        case "video": return String(localized: "View-once video", bundle: AppLanguage.bundle)
+        case "audio": return String(localized: "View-once voice message", bundle: AppLanguage.bundle)
+        case "audiofile": return String(localized: "View-once audio", bundle: AppLanguage.bundle)
+        default: return nil
+        }
+    }
+
+    // What a notification says of it (Android notifTextForFileType): its type, never its name.
+    var notifText: String {
+        if let v = viewOnceLabel { return v }
+        switch kind {
+        case "image": return String(localized: "📷 Photo", bundle: AppLanguage.bundle)
+        case "video": return String(localized: "🎥 Video", bundle: AppLanguage.bundle)
+        case "audio": return String(localized: "🎤 Voice message", bundle: AppLanguage.bundle)
+        default: return String(localized: "📄 File", bundle: AppLanguage.bundle)
+        }
     }
 
     // The fields sent inside the session (Android sendFileMessage / sendVoiceFileMessage).
