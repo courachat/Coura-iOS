@@ -37,5 +37,20 @@ final class TorTests: XCTestCase {
         expectation(for: active, evaluatedWith: status)
         waitForExpectations(timeout: 180)
         shot("81-tor-active.png")
+
+        // Through Tor: the Android test ID is looked up on the relays (directory and keys) over
+        // the SOCKS port, then its conversation opens.
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
+        app.buttons["newConversation"].tap()
+        let idField = app.textFields["newConvId"]
+        XCTAssertTrue(idField.waitForExistence(timeout: 10))
+        idField.tap()
+        idField.typeText(SendTests.androidId)
+        app.buttons["newConvOpen"].tap()
+        XCTAssertTrue(app.textFields["messageField"].waitForExistence(timeout: 90), "the relays answer through Tor")
+        shot("82-tor-chat.png")
     }
 }
