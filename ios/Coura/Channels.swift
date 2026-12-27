@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import CryptoKit
 
 // Broadcast channels, reader side (CHANNELS.md, Android ChannelManager): a link opens the channel
@@ -17,6 +18,9 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var deleted = false
     // Who wrote it: the channel, or a room member's pseudonym (§15).
     var author: String? = nil
+    // A poll (PollSpec JSON), and comments closed on this post by the creator (§5.5).
+    var poll: String? = nil
+    var commentsClosed: Bool? = nil
 }
 
 struct ChannelRec: Codable, Identifiable, Equatable {
@@ -43,6 +47,13 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var voice: Bool? = nil
     // This member's attestations by key generation: "<base64 sig>|<join day>" (§7.4).
     var atts: [String: String]? = nil
+    // From meta (§5.3): comments and reactions open, the reactions offered, the staff key (sealed
+    // poll answers), the channel's picture.
+    var commentsOpen: Bool? = nil
+    var reactionsOpen: Bool? = nil
+    var reactionSet: [String]? = nil
+    var staffPk: String? = nil
+    var picture: Attachment? = nil
     var isRoom: Bool { endsAt != nil }
     var lastActivity: Int64 { posts.filter { !$0.deleted }.map(\.ts).max() ?? createdAt }
     var lastPreview: String {
@@ -215,6 +226,8 @@ enum ChannelEngine {
     static func sync(_ id: String) async {
         await syncMember(id)
         await syncPosts(id)
+        await ChannelSocial.sync(id)
+        if let c = ChannelStore.shared.channel(id), let pic = c.picture, pic.localURL == nil { ChannelPictures.fetch(id, pic) }
     }
 
     private static func syncMember(_ id: String) async {
@@ -334,6 +347,13 @@ enum ChannelEngine {
                     c.voice = item["voice"] as? Bool ?? true
                 }
                 c.about = String((item["about"] as? String ?? "").prefix(512))
+                c.commentsOpen = (item["comments"] as? Bool ?? true) && item["room"] as? Bool != true
+                c.reactionsOpen = item["reactions"] as? Bool ?? true
+                c.reactionSet = item["reaction_set"] as? [String]
+                if let s = item["staff"] as? String { c.staffPk = s }
+                if let pic = item["picture"] as? [String: Any] {
+                    if let a = attachment(pic), a.url != c.picture?.url { c.picture = a }
+                } else { c.picture = nil }
                 c.retention = (item["retention"] as? NSNumber)?.intValue ?? c.retention
                 c.since = (item["since"] as? NSNumber)?.int64Value ?? c.since
                 if let r = item["relays"] as? [String] { c.relays = r }
@@ -342,8 +362,9 @@ enum ChannelEngine {
                 guard !c.posts.contains(where: { $0.id == inner.id }) else { continue }
                 let text = String((item["text"] as? String ?? "").prefix(4096))
                 let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
+                let poll = PollSpec.parse(item["poll"] as? [String: Any])?.json
                 guard !text.isEmpty || !files.isEmpty else { continue }
-                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey))
+                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey, poll: poll))
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
@@ -351,7 +372,17 @@ enum ChannelEngine {
                       (c.posts[i].editedAt ?? 0) < at, !c.posts[i].deleted, (c.posts[i].author ?? id) == inner.pubkey else { continue }
                 c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(4096))
                 if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
+                if let pl = item["poll"] as? [String: Any] { c.posts[i].poll = PollSpec.parse(pl)?.json }
                 c.posts[i].editedAt = at
+            // The creator closes or opens one post's comments; its author closes a poll.
+            case "comments":
+                guard inner.pubkey == id, let target = item["post"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
+                c.posts[i].commentsClosed = item["open"] as? Bool == false
+            case "poll_close":
+                guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
+                      (c.posts[i].author ?? id) == inner.pubkey, var spec = PollSpec.parse(json: c.posts[i].poll) else { continue }
+                spec.closedAt = at
+                c.posts[i].poll = spec.json
             case "delete":
                 guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
                       inner.pubkey == id || (c.posts[i].author ?? id) == inner.pubkey else { continue }
@@ -368,7 +399,7 @@ enum ChannelEngine {
     }
 
     // A post's file reference (§5.1) as an attachment: https and a key only.
-    private static func attachment(_ f: [String: Any]) -> Attachment? {
+    static func attachment(_ f: [String: Any]) -> Attachment? {
         guard let url = f["url"] as? String, url.hasPrefix("https://"), let key = f["key"] as? String, !key.isEmpty else { return nil }
         let type = f["type"] as? String ?? "file"
         let name = ((f["name"] as? String) ?? "file").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
@@ -474,18 +505,35 @@ func channelAvatar(_ name: String, _ size: CGFloat) -> some View {
     .frame(width: size, height: size)
 }
 
-// A channel (Android ChannelScreen, reader): header, then its posts as bubbles on the channel
-// background; no writing bar for a reader.
+// A channel (Android ChannelScreen): header, then its posts as bubbles on the channel background,
+// each with its reactions and comment count; a poll post shows its card. The creator writes here,
+// with files and polls, and manages comments; readers react, vote and comment.
 struct ChannelView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
+    @ObservedObject var social = ChannelSocialStore.shared
+    @ObservedObject var polls = PollStore.shared
+    @EnvironmentObject var account: Account
     @Environment(\.dismiss) private var dismiss
     @State private var menu = false
     @State private var confirmLeave = false
     @State private var viewing: Attachment?
     @State private var draft = ""
     @State private var sharing: String?
+    @State private var postMenu: ChannelPost?
     @State private var deleteAsk: String?
+    @State private var reacting: ChannelPost?
+    @State private var commentsFor: String?
+    @State private var newPoll = false
+    @State private var picking = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var sending = false
+    @State private var pictureItem: PhotosPickerItem?
+    @State private var pictureCrop: UIImage?
+    @State private var pickingPicture = false
+
+    private var mine: Bool { ChannelCreator.isMine(channelId) }
 
     var body: some View {
         let c = store.channel(channelId)
@@ -495,7 +543,8 @@ struct ChannelView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                channelAvatar(c?.name ?? "", 40)
+                ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
+                    .onTapGesture { if mine { pickingPicture = true } }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(c?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     Text(c?.joinState == "pending" ? "Waiting for approval…" : "Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
@@ -518,7 +567,9 @@ struct ChannelView: View {
                             Text("No recent posts. New ones will appear here.").font(roboto(14)).foregroundStyle(Palette.textMuted)
                                 .frame(maxWidth: .infinity).padding(.top, 40)
                         }
-                        ForEach(posts) { p in postBubble(p).id(p.id) }
+                        ForEach(posts) { p in
+                            if let c { postBubble(p, c).id(p.id) }
+                        }
                     }
                     .padding(12)
                 }
@@ -526,9 +577,17 @@ struct ChannelView: View {
                 .refreshable { await ChannelEngine.sync(channelId) }
             }
             .background(ChatBackground().ignoresSafeArea())
-            // The creator writes here (Android ChatInputBar "Post…").
-            if ChannelCreator.isMine(channelId) {
-                HStack(spacing: 8) {
+            // The creator writes here (Android ChatInputBar "Post…"), with files and polls.
+            if mine {
+                HStack(spacing: 4) {
+                    Button { picking = true } label: {
+                        Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+                    }
+                    .accessibilityIdentifier("channelAttach")
+                    Button { newPoll = true } label: {
+                        Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+                    }
+                    .accessibilityIdentifier("channelPoll")
                     TextField("", text: $draft, prompt: Text("Post…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
                         .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -538,9 +597,12 @@ struct ChannelView: View {
                         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty else { return }
                         draft = ""
-                        Task { if !(await ChannelCreator.publishPost(channelId, text: text)) { Toast.shared.show(String(localized: "Not sent", bundle: AppLanguage.bundle)) } }
+                        Task { if !(await ChannelCreator.publishItem(channelId, text: text)) { Toast.shared.show("⚠ Unstable connection — try again") } }
                     } label: {
-                        SendGlyph().fill(.white).frame(width: 20, height: 20).frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
+                        Group {
+                            if sending { ProgressView().tint(.white) } else { SendGlyph().fill(.white).frame(width: 20, height: 20) }
+                        }
+                        .frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
                     }
                     .accessibilityIdentifier("channelPostSend")
                 }
@@ -550,22 +612,88 @@ struct ChannelView: View {
         .toolbar(.hidden, for: .navigationBar)
         .task {
             store.markRead(channelId); Notifier.shared.openConversation = channelId
-            if ChannelCreator.isMine(channelId) { await ChannelCreator.admit(channelId) } else { await ChannelEngine.sync(channelId) }
+            if mine { await ChannelCreator.admit(channelId); await ChannelSocial.sync(channelId) } else { await ChannelEngine.sync(channelId) }
         }
+        .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
+        }
+        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            sendFiles(items)
+        }
+        .photosPicker(isPresented: $pickingPicture, selection: $pictureItem, matching: .images)
+        .onChange(of: pictureItem) { _, item in
+            guard let item else { return }
+            pictureItem = nil
+            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { pictureCrop = img } }
+        }
+        .fullScreenCover(isPresented: Binding(get: { pictureCrop != nil }, set: { if !$0 { pictureCrop = nil } })) {
+            if let src = pictureCrop {
+                ProfilePhotoCropView(source: src, onCancel: { pictureCrop = nil }) { cropped in
+                    pictureCrop = nil
+                    guard let sk = account.privateKey() else { return }
+                    Task { if !(await ChannelPictures.set(channelId, image: cropped, accountSk: sk)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $newPoll) {
+            NewPollView(showHideNames: false, onDismiss: { newPoll = false }) { spec in
+                newPoll = false
+                Task { if !(await ChannelCreator.publishItem(channelId, text: "", poll: spec)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            sendDocuments(urls)
         }
         .onDisappear { if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil } }
         .overlay {
             if menu {
-                DropdownMenuView(items: (ChannelCreator.isMine(channelId) ? [("share", "Share the link")] : [])
+                let commentsOn = c?.commentsOpen ?? true
+                DropdownMenuView(items: (mine ? [("share", "Share the link"), ("file", "Files")] : [])
                                  + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
-                                 + (ChannelCreator.isMine(channelId) ? [] : [("leave", "Leave channel")]),
+                                 + (mine && c?.isRoom != true ? [("comments", commentsOn ? "Close comments" : "Open comments")] : [])
+                                 + (mine ? [] : [("leave", "Leave channel")]),
                                  danger: ["leave"], onClose: { menu = false }) { id in
                     menu = false
                     if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
+                    if id == "file" { importing = true }
                     if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
+                    if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
                     if id == "leave" { confirmLeave = true }
+                }
+            }
+            if let p = postMenu {
+                let poll = PollSpec.parse(json: p.poll)
+                DropdownMenuView(items: [("delete", "Delete")]
+                                 + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
+                                 + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : []),
+                                 danger: ["delete"], onClose: { postMenu = nil }) { id in
+                    postMenu = nil
+                    if id == "delete" { deleteAsk = p.id }
+                    if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
+                    if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
+                }
+            }
+            if let p = reacting, let c {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.3).ignoresSafeArea().onTapGesture { reacting = nil }
+                    HStack(spacing: 0) {
+                        ForEach(ChannelSocial.reactions(c), id: \.self) { e in
+                            Text(e).font(.system(size: 26)).padding(.horizontal, 6).padding(.vertical, 8)
+                                .onTapGesture {
+                                    reacting = nil
+                                    let current = social.reactions(channelId, post: p.id)[ChannelSocial.me(c)]?.e
+                                    Task { await ChannelSocial.react(channelId, post: p.id, emoji: current == e ? "" : e) }
+                                }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .background(Capsule().fill(Palette.bgDark2))
+                    .padding(.bottom, 80)
                 }
             }
             if let pid = deleteAsk {
@@ -578,6 +706,7 @@ struct ChannelView: View {
                 DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
                     confirmLeave = false
                     Task { await ChannelEngine.leave(channelId) }
+                    ChannelSocialStore.shared.forget(channelId)
                     dismiss()
                 }
             }
@@ -587,35 +716,112 @@ struct ChannelView: View {
         }
     }
 
-    private func postBubble(_ p: ChannelPost) -> some View {
+    @ViewBuilder
+    private func postBubble(_ p: ChannelPost, _ c: ChannelRec) -> some View {
+        let commentCount = social.comments(channelId, post: p.id).count
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(p.files.enumerated()), id: \.offset) { i, f in
-                Button { open(p, i) } label: {
-                    HStack(spacing: 10) {
-                        FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 36)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(f.name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                            Text(formatSize(f.size)).font(roboto(12)).foregroundStyle(Palette.textMuted)
-                        }
+            VStack(alignment: .leading, spacing: 4) {
+                if let spec = PollSpec.parse(json: p.poll) {
+                    PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: mine,
+                             shuffleSeed: p.id + ChannelSocial.me(c)) { choices, other, text in
+                        Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
                     }
-                    .padding(.horizontal, 12).padding(.top, 8)
+                    .padding(12)
+                } else {
+                    ForEach(Array(p.files.enumerated()), id: \.offset) { i, f in
+                        Button { open(p, i) } label: {
+                            HStack(spacing: 10) {
+                                FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                                    Text(formatSize(f.size)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                                }
+                            }
+                            .padding(.horizontal, 12).padding(.top, 8)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !p.text.isEmpty {
+                        Text(linkified(p.text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                            .padding(.horizontal, 12).padding(.top, 8)
+                    }
                 }
-                .buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
+                    Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 7).padding(.bottom, 3)
             }
-            if !p.text.isEmpty {
-                Text(linkified(p.text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
-                    .padding(.horizontal, 12).padding(.top, 8)
+            .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
+            .onLongPressGesture(minimumDuration: 0.4) {
+                if mine { postMenu = p } else if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" { reacting = p }
             }
-            HStack(spacing: 4) {
-                if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
-                Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+            HStack(spacing: 8) {
+                ChannelReactionRow(channel: c, post: p)
+                Spacer(minLength: 0)
+                if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" {
+                    Button { reacting = p } label: {
+                        Image(systemName: "face.smiling").font(.system(size: 16)).foregroundStyle(Palette.textMuted).frame(width: 30, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if ChannelSocial.canComment(c, p) || commentCount > 0 {
+                    Button { commentsFor = p.id } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bubble.left").font(.system(size: 14))
+                            if commentCount > 0 { Text("\(commentCount)").font(roboto(12, .medium)) }
+                        }
+                        .foregroundStyle(Palette.textMuted).frame(height: 26).padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("postComments")
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.horizontal, 7).padding(.bottom, 3)
+            .padding(.horizontal, 4)
         }
-        .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
         .frame(maxWidth: 330, alignment: .leading)
-        .onLongPressGesture(minimumDuration: 0.4) { if ChannelCreator.isMine(channelId) { deleteAsk = p.id } }
+    }
+
+    // Photos and videos picked for a post: prepared (metadata gone) and uploaded, then one post.
+    private func sendFiles(_ items: [PhotosPickerItem]) {
+        guard let sk = account.privateKey() else { return }
+        sending = true
+        let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        Task {
+            defer { sending = false }
+            var files: [Attachment] = []
+            for item in items {
+                guard let (data, name, mime) = await loadPicked(item),
+                      let a = await FileSender.prepare(data, name: name, mime: mime, id: UUID().uuidString.lowercased()),
+                      let up = await FileSender.upload(a, accountSk: sk) else { continue }
+                files.append(up)
+            }
+            guard !files.isEmpty, await ChannelCreator.publishItem(channelId, text: caption, files: files) else {
+                Toast.shared.show("⚠ Unstable connection — try again"); return
+            }
+        }
+    }
+
+    private func sendDocuments(_ urls: [URL]) {
+        guard let sk = account.privateKey() else { return }
+        sending = true
+        Task {
+            defer { sending = false }
+            var files: [Attachment] = []
+            for u in urls {
+                let scoped = u.startAccessingSecurityScopedResource()
+                defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: u),
+                      let a = await FileSender.prepare(data, name: u.lastPathComponent, mime: FileSender.mime(for: u), id: UUID().uuidString.lowercased()),
+                      let up = await FileSender.upload(a, accountSk: sk) else { continue }
+                files.append(up)
+            }
+            guard !files.isEmpty, await ChannelCreator.publishItem(channelId, text: "", files: files) else {
+                Toast.shared.show("⚠ Unstable connection — try again"); return
+            }
+        }
     }
 
     // A file of a post: fetched, then a photo or a video opens here.

@@ -1,0 +1,385 @@
+import SwiftUI
+
+// What readers add to a channel's posts (CHANNELS.md §5.5, Android ChannelManager postComment /
+// react / vote / syncCommentsBatch): comments, reactions and poll votes, each signed with the
+// reader's pseudonym (the channel key for the creator), encrypted with the current key and
+// published under the post's comment tag. A member's item carries its attestation (§7.4), so only
+// admitted members count.
+struct ChannelComment: Codable, Identifiable, Equatable {
+    let id: String
+    let postId: String
+    let author: String
+    var name: String?
+    var text: String
+    var replyTo: String?
+    let ts: Int64            // seconds
+    var editedAt: Int64? = nil
+    var deleted = false
+}
+
+struct ChannelReaction: Codable, Equatable { var e: String; var at: Int64 }
+
+@MainActor
+final class ChannelSocialStore: ObservableObject {
+    static let shared = ChannelSocialStore()
+    struct State: Codable { var comments: [ChannelComment] = []; var reactions: [String: [String: ChannelReaction]] = [:] }
+    @Published private(set) var byChannel: [String: State] = [:]
+    private var url: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("channel_social.json") }
+
+    init() {
+        if let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode([String: State].self, from: d) { byChannel = s }
+    }
+    private func save() {
+        if let d = try? JSONEncoder().encode(byChannel) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+    func reset() { byChannel = [:]; save() }
+    func forget(_ channel: String) { byChannel[channel] = nil; save() }
+
+    func comments(_ channel: String, post: String) -> [ChannelComment] {
+        (byChannel[channel]?.comments ?? []).filter { $0.postId == post && !$0.deleted }.sorted { $0.ts < $1.ts }
+    }
+    func comment(_ channel: String, _ id: String) -> ChannelComment? { byChannel[channel]?.comments.first { $0.id == id } }
+    func upsert(_ channel: String, _ c: ChannelComment) {
+        var s = byChannel[channel] ?? State()
+        if let i = s.comments.firstIndex(where: { $0.id == c.id }) { s.comments[i] = c } else { s.comments.append(c) }
+        byChannel[channel] = s; save()
+    }
+    // A reader's latest reaction (empty: taken back); never an older one over a newer one.
+    @discardableResult
+    func react(_ channel: String, post: String, who: String, e: String, at: Int64) -> Bool {
+        var s = byChannel[channel] ?? State()
+        var r = s.reactions[post] ?? [:]
+        if let cur = r[who], cur.at >= at { return false }
+        r[who] = ChannelReaction(e: e, at: at)
+        s.reactions[post] = r
+        byChannel[channel] = s; save()
+        return true
+    }
+    func setReaction(_ channel: String, post: String, who: String, _ r: ChannelReaction?) {
+        var s = byChannel[channel] ?? State()
+        s.reactions[post, default: [:]][who] = r
+        byChannel[channel] = s; save()
+    }
+    func reactions(_ channel: String, post: String) -> [String: ChannelReaction] { byChannel[channel]?.reactions[post] ?? [:] }
+}
+
+@MainActor
+enum ChannelSocial {
+    static let defaultReactions = ["👍", "❤️", "🔥", "👏", "🎉", "😂", "😢", "🙏"]
+
+    private static func pool(_ c: ChannelRec) -> RelayPool { RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : Array(c.relays.prefix(5))) }
+
+    // The key this account signs with here: the channel's for its creator, else its pseudonym.
+    static func signer(_ c: ChannelRec) -> Data { ChannelCreator.own(c.id)?.channelSk ?? c.memberSk }
+    static func me(_ c: ChannelRec) -> String { ChannelCreator.isMine(c.id) ? c.id : c.memberPk }
+
+    static func reactions(_ c: ChannelRec) -> [String] {
+        let set = (c.reactionSet ?? []).filter { Reactions.choices.contains($0) }
+        return set.isEmpty ? defaultReactions : Array(set.prefix(8))
+    }
+
+    // A member's item carries its attestation for the key it is written with (§7.4).
+    private static func attested(_ c: ChannelRec, _ g: Int, _ item: [String: Any]) -> [String: Any]? {
+        if ChannelCreator.isMine(c.id) { return item }
+        guard let a = c.atts?[String(g)], let bar = a.firstIndex(of: "|") else { return nil }
+        var out = item
+        out["att"] = String(a[..<bar]); out["att_j"] = Int64(a[a.index(after: bar)...]) ?? 0
+        return out
+    }
+
+    // Wraps an item under a post's comment tag, with the current key; published on the channel.
+    private static func publishOnPost(_ c: ChannelRec, post: ChannelPost, item: [String: Any], at: Int64) async -> (id: String, sent: Bool)? {
+        guard let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key),
+              let body = attested(c, key.g, item) else { return nil }
+        guard let tag = try? couraChannelCommentTag(tagKey: ck.tagKey, postIdHex: post.id) else { return nil }
+        let exp = postExpiration(c, post)
+        guard let w = try? couraChannelWrap(signingSk: signer(c), content: jsonString(body), createdAt: UInt64(at), publishedAt: UInt64(ChannelEngine.now()),
+                                            convKey: ck.encKey, tag: tag, expiration: exp.map { UInt64($0) }, kemCt: nil, staffTagKey: nil, powBits: 0)
+        else { return nil }
+        let sent = await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+        return (w.inner.id, sent)
+    }
+
+    private static func postExpiration(_ c: ChannelRec, _ p: ChannelPost) -> Int64? {
+        if let end = c.endsAt { return end }
+        return ChannelCreator.retentionSecs(c.retention).map { p.ts + $0 }
+    }
+
+    static func canComment(_ c: ChannelRec, _ p: ChannelPost) -> Bool {
+        !c.isRoom && (c.commentsOpen ?? true) && p.commentsClosed != true && p.poll == nil
+    }
+
+    // A comment (§5.5): at most 2000 characters, one level of replies.
+    static func comment(_ channelId: String, post: String, text: String, replyTo: String? = nil, name: String? = nil) async -> Bool {
+        guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == post }), canComment(c, p) else { return false }
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        guard !clean.isEmpty else { return false }
+        var item: [String: Any] = ["t": "comment", "post": post, "text": clean]
+        if let replyTo { item["reply_to"] = replyTo }
+        if let name, !name.isEmpty { item["name"] = String(name.prefix(32)) }
+        let t = ChannelEngine.now()
+        guard let r = await publishOnPost(c, post: p, item: item, at: t) else { return false }
+        ChannelSocialStore.shared.upsert(channelId, ChannelComment(id: r.id, postId: post, author: me(c), name: name, text: clean, replyTo: replyTo, ts: t))
+        return r.sent
+    }
+
+    // Its author, the channel or an administrator deletes a comment.
+    static func deleteComment(_ channelId: String, _ cm: ChannelComment) async {
+        guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == cm.postId }) else { return }
+        var gone = cm; gone.deleted = true; gone.text = ""
+        ChannelSocialStore.shared.upsert(channelId, gone)
+        _ = await publishOnPost(c, post: p, item: ["t": "delete", "target": cm.id], at: ChannelEngine.now())
+    }
+
+    // A reaction, or taking it back (""); shown at once, put back if it could not go out.
+    static func react(_ channelId: String, post: String, emoji: String) async {
+        guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == post }), p.poll == nil,
+              c.reactionsOpen ?? true, emoji.isEmpty || reactions(c).contains(emoji) || (c.isRoom && Reactions.choices.contains(emoji)) else { return }
+        let who = me(c)
+        let previous = ChannelSocialStore.shared.reactions(channelId, post: post)[who]
+        let t = max(ChannelEngine.now(), (previous?.at ?? 0) + 1)
+        ChannelSocialStore.shared.setReaction(channelId, post: post, who: who, ChannelReaction(e: emoji, at: t))
+        let r = await publishOnPost(c, post: p, item: ["t": "react", "post": post, "e": emoji], at: t)
+        if r?.sent != true { ChannelSocialStore.shared.setReaction(channelId, post: post, who: who, previous) }
+    }
+
+    // A vote (empty choices and no "Other": taken back); an "Other" text sealed to the staff key.
+    static func vote(_ channelId: String, post: String, choices: [Int], other: Bool, otherText: String) async {
+        guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == post }),
+              let spec = PollSpec.parse(json: p.poll) else { return }
+        let t = ChannelEngine.now()
+        var item: [String: Any] = ["t": "vote", "post": post, "c": choices]
+        let withOther = other && spec.other
+        if withOther { item["o"] = true }
+        let text = String(otherText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(PollSpec.maxOther))
+        if withOther, !text.isEmpty, let staff = c.staffPk {
+            let throwaway = couraChannelRandomKeypair()
+            if let sealed = try? couraNip44Encrypt(plaintext: text, senderPrivkeyHex: throwaway.secret.map { String(format: "%02x", $0) }.joined(),
+                                                  recipientPubkeyHex: staff) {
+                item["x"] = ["k": throwaway.publicHex, "c": sealed]
+            }
+        }
+        PollStore.shared.apply("ch:" + channelId, msg: post, poll: spec, voter: me(c), choices: choices, other: withOther,
+                               otherText: text, at: t * 1000)
+        _ = await publishOnPost(c, post: p, item: item, at: t)
+    }
+
+    // Comments, reactions and votes of the latest posts, in one request (syncCommentsBatch).
+    static func sync(_ channelId: String) async {
+        guard let c = ChannelStore.shared.channel(channelId), !c.keys.isEmpty else { return }
+        let posts = Array(c.posts.filter { !$0.deleted }.suffix(30))
+        guard !posts.isEmpty else { return }
+        let keys = c.keys.sorted { $0.from < $1.from }
+        var tagTo: [String: (key: Data, post: String, g: Int)] = [:]
+        for k in keys {
+            guard let ck = try? couraChannelContentKeys(contentKey: k.key) else { continue }
+            for p in posts { if let tag = try? couraChannelCommentTag(tagKey: ck.tagKey, postIdHex: p.id) { tagTo[tag] = (ck.encKey, p.id, k.g) } }
+        }
+        let tags = Array(tagTo.keys)
+        let since = (posts.map(\.ts).min() ?? 0) - 600
+        var events: [[String: Any]] = []
+        for chunk in stride(from: 0, to: tags.count, by: 20) {
+            events += await pool(c).query(["kinds": [1059], "#h": Array(tags[chunk..<min(chunk + 20, tags.count)]), "since": since, "limit": 500], timeout: 8)
+        }
+        var inners: [(Event, String)] = []
+        for e in events {
+            guard let tag = (e["tags"] as? [[String]])?.first(where: { $0.first == "h" && $0.count > 1 })?[1], let t = tagTo[tag],
+                  let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: t.key),
+                  Int64(inner.createdAt) <= ChannelEngine.now() + ChannelEngine.day,
+                  let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
+            // Written by the channel, or by a member it admitted for this key (§7.4).
+            if inner.pubkey != channelId {
+                guard let att = (item["att"] as? String).flatMap({ Data(base64Encoded: $0) }), let day = (item["att_j"] as? NSNumber)?.int64Value,
+                      couraChannelAttestVerify(channelPkHex: channelId, memberPkHex: inner.pubkey, generation: UInt32(t.g), joinedDay: UInt64(day), sig: att)
+                else { continue }
+            }
+            inners.append((inner, t.post))
+        }
+        let store = ChannelSocialStore.shared
+        for (inner, postId) in inners.sorted(by: { $0.0.createdAt < $1.0.createdAt }) {
+            guard let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
+            let at = Int64(inner.createdAt)
+            switch item["t"] as? String {
+            case "comment":
+                guard item["post"] as? String == postId, store.comment(channelId, inner.id) == nil else { continue }
+                let text = String((item["text"] as? String ?? "").prefix(2000))
+                guard !text.isEmpty else { continue }
+                store.upsert(channelId, ChannelComment(id: inner.id, postId: postId, author: inner.pubkey,
+                                                       name: (item["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(32)) },
+                                                       text: text, replyTo: item["reply_to"] as? String, ts: at))
+            case "react":
+                guard item["post"] as? String == postId else { continue }
+                let e = item["e"] as? String ?? ""
+                guard e.isEmpty || Reactions.choices.contains(e) else { continue }
+                store.react(channelId, post: postId, who: inner.pubkey, e: e, at: at)
+            case "vote":
+                guard item["post"] as? String == postId, let p = ChannelStore.shared.channel(channelId)?.posts.first(where: { $0.id == postId }),
+                      let spec = PollSpec.parse(json: p.poll) else { continue }
+                let choices = (item["c"] as? [NSNumber])?.map(\.intValue) ?? []
+                var otherText: String?
+                if item["o"] as? Bool == true, let x = item["x"] as? [String: Any], let staffSk = ChannelCreator.own(channelId)?.staffSk {
+                    otherText = try? couraNip44Decrypt(ciphertextB64: x["c"] as? String ?? "", recipientPrivkeyHex: staffSk.map { String(format: "%02x", $0) }.joined(),
+                                                       senderPubkeyHex: x["k"] as? String ?? "")
+                }
+                PollStore.shared.apply("ch:" + channelId, msg: postId, poll: spec, voter: inner.pubkey, choices: choices,
+                                       other: item["o"] as? Bool == true, otherText: otherText, at: at * 1000)
+            case "comment_edit":
+                guard var target = store.comment(channelId, item["target"] as? String ?? ""), !target.deleted, target.author == inner.pubkey,
+                      (target.editedAt ?? 0) < at, let text = item["text"] as? String, !text.isEmpty else { continue }
+                target.text = String(text.prefix(2000)); target.editedAt = at
+                store.upsert(channelId, target)
+            case "delete":
+                guard var target = store.comment(channelId, item["target"] as? String ?? ""),
+                      inner.pubkey == target.author || inner.pubkey == channelId else { continue }
+                target.deleted = true; target.text = ""
+                store.upsert(channelId, target)
+            default: break
+            }
+        }
+    }
+}
+
+// The reactions under a post: each emoji with its count, mine highlighted; a tap changes mine.
+struct ChannelReactionRow: View {
+    let channel: ChannelRec
+    let post: ChannelPost
+    @ObservedObject var social = ChannelSocialStore.shared
+
+    var body: some View {
+        let all = social.reactions(channel.id, post: post.id).filter { !$0.value.e.isEmpty }
+        let mine = all[ChannelSocial.me(channel)]?.e
+        let counts = Dictionary(grouping: all.values, by: \.e).mapValues(\.count)
+        let order = ChannelSocial.reactions(channel).filter { counts[$0] != nil } + counts.keys.filter { !ChannelSocial.reactions(channel).contains($0) }.sorted()
+        if !order.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(order, id: \.self) { e in
+                    HStack(spacing: 3) {
+                        Text(e).font(.system(size: 14))
+                        Text("\(counts[e] ?? 0)").font(roboto(12, .medium)).foregroundStyle(Palette.textWhite)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(mine == e ? Palette.accentBlue.opacity(0.35) : Palette.surfaceBg2))
+                    .onTapGesture { Task { await ChannelSocial.react(channel.id, post: post.id, emoji: mine == e ? "" : e) } }
+                }
+            }
+        }
+    }
+}
+
+// A post's comments (Android ChannelCommentsScreen): the thread, replies under their comment, and
+// the box to write when comments are open.
+struct ChannelCommentsView: View {
+    let channelId: String
+    let postId: String
+    @ObservedObject var social = ChannelSocialStore.shared
+    @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var replyTo: ChannelComment?
+    @State private var deleteAsk: ChannelComment?
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let p = c?.posts.first { $0.id == postId }
+        let all = social.comments(channelId, post: postId)
+        let tops = all.filter { cm in cm.replyTo == nil || !all.contains { $0.id == cm.replyTo } }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text("Comments").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+            }
+            .padding(.horizontal, 4).padding(.vertical, 4)
+            .background(Palette.bgDark2)
+            Divider().overlay(Palette.border)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if let p, !p.text.isEmpty {
+                        Text(p.text).font(roboto(14)).foregroundStyle(Palette.textMuted).lineLimit(4).padding(.bottom, 6)
+                    }
+                    ForEach(tops) { cm in
+                        row(cm, c)
+                        ForEach(replies(cm, all)) { r in row(r, c).padding(.leading, 36) }
+                    }
+                }
+                .padding(14)
+            }
+            if let c, let p, ChannelSocial.canComment(c, p), c.joinState == "member" {
+                if let r = replyTo {
+                    HStack {
+                        (Text(Image(systemName: "arrowshape.turn.up.left")) + Text(" " + authorName(r, c))).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                        Spacer()
+                        Button { replyTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(Palette.textMuted) }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                }
+                HStack(spacing: 8) {
+                    TextField("", text: $draft, prompt: Text("Write a comment…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
+                        .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...4)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
+                        .onChange(of: draft) { _, v in if v.count > 2000 { draft = String(v.prefix(2000)) } }
+                    Button {
+                        let text = draft, reply = replyTo?.id
+                        draft = ""; replyTo = nil
+                        Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                    } label: {
+                        SendGlyph().fill(.white).frame(width: 18, height: 18).frame(width: 44, height: 44).background(Circle().fill(Palette.appAccent))
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+            } else {
+                Text("Comments are closed").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).padding(14)
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await ChannelSocial.sync(channelId) }
+        .overlay {
+            if let d = deleteAsk {
+                DeleteConfirmDialog(title: "Delete?", onCancel: { deleteAsk = nil }) {
+                    deleteAsk = nil
+                    Task { await ChannelSocial.deleteComment(channelId, d) }
+                }
+            }
+        }
+    }
+
+    private func replies(_ top: ChannelComment, _ all: [ChannelComment]) -> [ChannelComment] {
+        all.filter { $0.replyTo == top.id }
+    }
+
+    private func authorName(_ cm: ChannelComment, _ c: ChannelRec?) -> String {
+        if cm.author == channelId { return c?.name ?? "" }
+        if let n = cm.name, !n.isEmpty { return n }
+        return roomPseudonym(cm.author)
+    }
+
+    private func row(_ cm: ChannelComment, _ c: ChannelRec?) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if cm.author == channelId { channelAvatar(c?.name ?? "", 32) } else { ProfileAvatar(id: cm.author, name: authorName(cm, c), size: 32, fontSize: 12) }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(authorName(cm, c)).font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
+                    Text(formatTimestamp(cm.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textMuted)
+                    if cm.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textMuted) }
+                }
+                Text(linkified(cm.text, sent: false)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                if c.map({ ChannelSocial.canComment($0, $0.posts.first { $0.id == postId } ?? ChannelPost(id: "", text: "", files: [], ts: 0)) }) == true {
+                    Text("Reply").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)
+                        .onTapGesture { replyTo = cm }
+                }
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.4) {
+            guard let c else { return }
+            if cm.author == ChannelSocial.me(c) || ChannelCreator.isMine(channelId) { deleteAsk = cm }
+        }
+    }
+}

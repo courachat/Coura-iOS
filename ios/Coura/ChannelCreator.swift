@@ -87,7 +87,7 @@ enum ChannelCreator {
     }
 
     // Wraps an item on the channel: the current generation, this week's tag, the weekly staff key (§4.2b).
-    private static func wrap(_ c: ChannelRec, _ o: ChannelOwn, content: String, at: Int64, expiration: Int64?) -> ChannelWrappedFfi? {
+    static func wrapItem(_ c: ChannelRec, _ o: ChannelOwn, content: String, at: Int64, expiration: Int64?) -> ChannelWrappedFfi? {
         guard let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key) else { return nil }
         let t = UInt64(ChannelEngine.now())
         guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
@@ -100,9 +100,11 @@ enum ChannelCreator {
     static func publishMeta(_ id: String) async {
         guard let c = ChannelStore.shared.channel(id), let o = own(id) else { return }
         var meta: [String: Any] = ["t": "meta", "name": c.name, "about": c.about, "retention": c.retention, "since": c.since,
-                                   "comments": o.commentsOpen, "reactions": true, "blocked": [String](), "admins": [[String: Any]](),
+                                   "comments": o.commentsOpen, "reactions": c.reactionsOpen ?? true, "blocked": [String](), "admins": [[String: Any]](),
                                    "staff": o.staffPk]
         if !c.relays.isEmpty { meta["relays"] = c.relays }
+        if let pic = c.picture, pic.url != nil { meta["picture"] = fileRef(pic) }
+        if let set = c.reactionSet, !set.isEmpty { meta["reaction_set"] = set }
         if let end = c.endsAt {
             meta["room"] = true; meta["ends_at"] = end; meta["protect"] = true; meta["comments"] = false
             meta["staff_sk"] = o.staffSk.map { String(format: "%02x", $0) }.joined()
@@ -111,7 +113,7 @@ enum ChannelCreator {
             if c.share == true { meta["share"] = true; meta["link"] = permanentLink(id) ?? "" }
         }
         let t = max(ChannelEngine.now(), c.metaAt + 1)
-        guard let w = wrap(c, o, content: jsonString(meta), at: t, expiration: t + ChannelEngine.metaTtl) else { return }
+        guard let w = wrapItem(c, o, content: jsonString(meta), at: t, expiration: t + ChannelEngine.metaTtl) else { return }
         var rec = c; rec.metaAt = t; ChannelStore.shared.upsert(rec)
         _ = await pool(c).publish(Publisher.eventJson(w.outer))
     }
@@ -144,7 +146,7 @@ enum ChannelCreator {
         guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return false }
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         let expiration = t + (retentionSecs(c.retention) ?? keepLongest)
-        guard let w = wrap(c, o, content: jsonString(["t": "post", "text": String(text.prefix(4096))]), at: t, expiration: expiration) else { return false }
+        guard let w = wrapItem(c, o, content: jsonString(["t": "post", "text": String(text.prefix(4096))]), at: t, expiration: expiration) else { return false }
         c.posts.append(ChannelPost(id: w.inner.id, text: text, files: [], ts: t))
         ChannelStore.shared.upsert(c)
         return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
@@ -156,7 +158,7 @@ enum ChannelCreator {
         c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
         ChannelStore.shared.upsert(c)
         let t = ChannelEngine.now()
-        guard let w = wrap(c, o, content: jsonString(["t": "delete", "target": postId]), at: t,
+        guard let w = wrapItem(c, o, content: jsonString(["t": "delete", "target": postId]), at: t,
                            expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
         _ = await pool(c).publish(Publisher.eventJson(w.outer))
     }
