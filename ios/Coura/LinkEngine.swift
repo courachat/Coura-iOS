@@ -304,12 +304,20 @@ final class LinkEngine: ObservableObject {
         }
         let tags = waiting.map(\.channelTag) + awaiting.compactMap(\.replyTag) + Array(tagToConv.keys)
         guard !tags.isEmpty else { return out }
-        let since = Int((min(waiting.map(\.createdAt).min() ?? now, awaiting.map(\.createdAt).min() ?? now,
-                             active.map { $0.lastInboundAt > 0 ? $0.lastInboundAt * 1000 - 2 * 86_400_000 : ($0.establishedAt ?? $0.createdAt) - 3_600_000 }.min() ?? now)) / 1000)
-        let events = await RelayPool().query(["kinds": [Publisher.kindMessage], "#h": tags, "since": max(since, Int(now / 1000) - Int(Self.lookback)), "limit": 500], timeout: 6)
+        var starts: [Int64] = waiting.map { $0.createdAt } + awaiting.map { $0.createdAt }
+        for c in active {
+            let start: Int64 = c.lastInboundAt > 0 ? c.lastInboundAt * 1000 - 2 * 86_400_000 : (c.establishedAt ?? c.createdAt) - 3_600_000
+            starts.append(start)
+        }
+        let earliest: Int64 = starts.min() ?? now
+        let floor: Int64 = now / 1000 - Int64(Self.lookback)
+        let since = Int(max(earliest / 1000, floor))
+        let filter: [String: Any] = ["kinds": [Publisher.kindMessage], "#h": tags, "since": since, "limit": 500]
+        let events = await RelayPool().query(filter, timeout: 6)
         for e in events.sorted(by: { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }) {
-            guard let content = e["content"] as? String, let tagList = e["tags"] as? [[String]],
-                  let tag = tagList.first(where: { $0.first == "h" && $0.count > 1 })?[1] else { continue }
+            guard let content = e["content"] as? String, let tagList = e["tags"] as? [[String]] else { continue }
+            let hTag: [String]? = tagList.first { (t: [String]) -> Bool in t.count > 1 && t[0] == "h" }
+            guard let tag = hTag?[1] else { continue }
             let key = String(content.suffix(48))
             if handled.contains(key) { continue }
             handled.insert(key)
