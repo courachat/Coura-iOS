@@ -13,6 +13,7 @@ struct ContactInfoView: View {
     @State private var showClear = false
     @State private var showBlock = false
     @State private var showRename = false
+    @State private var showFingerprint = false
     @ObservedObject private var blockList = BlockList.shared
 
     var body: some View {
@@ -47,6 +48,7 @@ struct ContactInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .overlay {
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
             if showBlock { BlockDialog(peerId: peerId, name: name, onClose: { showBlock = false }) }
@@ -98,7 +100,7 @@ struct ContactInfoView: View {
                     }
                     InfoSectionTitle(text: "Security")
                     InfoCard {
-                        ActionRow(icon: "mo_gpp_good", label: "Verify security code") {}
+                        ActionRow(icon: "mo_gpp_good", label: "Verify security code") { showFingerprint = true }
                     }
                     InfoSectionTitle(text: "Sensitive actions")
                     InfoCard {

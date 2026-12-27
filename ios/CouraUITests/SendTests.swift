@@ -117,6 +117,14 @@ final class SendTests: XCTestCase {
             app.buttons["searchClose"].tap()
             sleep(1)
         }
+        // The security check, from the ⋮ menu.
+        app.buttons["chatMenu"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "chatMenu-verify").firstMatch.tap()
+        sleep(2)
+        shot("23-security-check.png")
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")

@@ -7,6 +7,8 @@ struct NewConversationView: View {
     let onOpen: (String) -> Void
     var onNewGroup: () -> Void = {}
     @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var account: Account
+    @State private var scanning = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var input = ""
@@ -70,7 +72,8 @@ struct NewConversationView: View {
             }
             ScrollView {
                 VStack(spacing: 0) {
-                    FeedRow(asset: "ic_scan_qr", iconSize: 18, label: "Scan a contact's QR code")
+                    FeedRow(asset: "ic_scan_qr", iconSize: 18, label: "Scan a contact's QR code").contentShape(Rectangle())
+                        .onTapGesture { scanning = true }.accessibilityIdentifier("feed-scan")
                     FeedRow(asset: "ic_group", iconSize: 20, label: "New group").contentShape(Rectangle())
                         .onTapGesture(perform: onNewGroup).accessibilityIdentifier("feed-newgroup")
                     FeedRow(asset: "ic_channel_megaphone", iconSize: 20, label: "New channel")
@@ -99,12 +102,36 @@ struct NewConversationView: View {
         .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { focused = true }
+        .fullScreenCover(isPresented: $scanning) {
+            QrScannerView(onResult: handleScan, onDismiss: { scanning = false })
+        }
+    }
+
+    // A scanned code (Android ScannedCode): a contact's ID, optionally with its key, from a QR code
+    // or an "add" link; anything else is refused.
+    private func handleScan(_ raw: String) {
+        scanning = false
+        var text = raw.trimmingCharacters(in: .whitespaces)
+        for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+        }
+        let id = (text.split(separator: "/").first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+        guard !id.isEmpty, id.count <= 64, id.allSatisfy({ ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }) else {
+            Toast.shared.show("⚠ Invalid QR code"); return
+        }
+        if id == account.couraId { Toast.shared.show("⚠ This is your own QR code, not a contact's"); return }
+        input = id
+        link()
     }
 
     // As triggerLink on Android: the ID must resolve and have keys before the conversation opens.
     private func link() {
         let id = input.trimmingCharacters(in: .whitespaces).uppercased()
         guard id.count >= 5, !linking else { return }
+        if id == account.couraId { error = String(localized: "⚠ This is your own ID", bundle: AppLanguage.bundle); return }
+        guard id.range(of: "^[A-Z0-9]{3}-[A-Z0-9]{3}(-[A-Z0-9]{3})?$", options: .regularExpression) != nil else {
+            error = String(localized: "✗ Invalid format (e.g. KP9-RUJ-RWW)", bundle: AppLanguage.bundle); return
+        }
         linking = true
         error = nil
         Task {
@@ -116,7 +143,12 @@ struct NewConversationView: View {
                 onOpen(id)
             } catch let e {
                 linking = false
-                error = "\(e)"
+                // Not found on the relays, or no relay answered (not "not found", which would be false).
+                if let f = e as? Messenger.Failure, f == .idNotFound || f == .keysNotFound {
+                    error = String(localized: "✗ ID not found", bundle: AppLanguage.bundle)
+                } else {
+                    error = String(localized: "⚠ Unstable connection — try again", bundle: AppLanguage.bundle)
+                }
             }
         }
     }

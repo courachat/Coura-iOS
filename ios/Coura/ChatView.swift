@@ -26,6 +26,7 @@ struct ChatView: View {
     @State private var searchPos = 0
     @State private var pickDate = false
     @State private var jumpDay: Date?
+    @State private var showFingerprint = false
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -105,6 +106,7 @@ struct ChatView: View {
                         if (conv?.name ?? peerId) != peerId { onContactInfo() } else { showAddContact = true }
                     case "clear": showClear = true
                     case "search": searching = true
+                    case "verify": showFingerprint = true
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
                     default: break
                     }
@@ -125,6 +127,7 @@ struct ChatView: View {
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
         }
+        .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
         }

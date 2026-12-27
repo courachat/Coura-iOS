@@ -20,6 +20,8 @@ targets:
       path: Coura/Info.plist
       properties:
         UIAppFonts: [Roboto.ttf, jetbrains_mono_regular.ttf, jetbrains_mono_medium.ttf]
+        NSCameraUsageDescription: COURA uses the camera to scan QR codes.
+        NSPhotoLibraryUsageDescription: COURA reads the photo you pick to find a QR code in it.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.courachat.coura
