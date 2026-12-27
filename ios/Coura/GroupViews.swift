@@ -265,7 +265,7 @@ struct GroupChatView: View {
             if showMenu {
                 let admin = group?.adminId == account.couraId
                 DropdownMenuView(items: [("info", "Group info")] + (admin ? [("add", "Add a member")] : []) +
-                                 [("search", "Search"), ("clear", "Clear the chat"), ("mute", (group?.isMuted ?? false) ? "Unmute" : "Mute"),
+                                 [("search", "Search"), ("clear", "Clear the chat"),
                                   ("leave", "Leave the group")],
                                  top: 64, corner: 14, danger: ["leave"], onClose: { showMenu = false }) { id in
                     showMenu = false
