@@ -1,0 +1,275 @@
+import SwiftUI
+
+// Disguise mode (Android DisguiseManager, NotepadScreen, TodoScreen): COURA shows up as a harmless
+// app — its icon becomes a notepad's or a task list's, and it opens on a working notepad or task
+// list. Three quick taps on the title, then the phone's authentication (or the COURA code), open
+// COURA itself. Turning it on needs a protection, otherwise nobody could ever get back in.
+@MainActor
+final class Disguise: ObservableObject {
+    static let shared = Disguise()
+    static let typeKey = "coura.disguise.type", prevIconKey = "coura.disguise.prevIcon"
+    enum Kind: String { case notepad, todo }
+
+    @Published private(set) var kind: Kind? = UserDefaults.standard.string(forKey: typeKey).flatMap(Kind.init)
+    // Shown until COURA is opened from it; again each time the app comes back.
+    @Published var covering = UserDefaults.standard.string(forKey: typeKey) != nil
+
+    func enable(_ k: Kind) {
+        if kind == nil { UserDefaults.standard.set(UIApplication.shared.alternateIconName ?? "", forKey: Self.prevIconKey) }
+        kind = k
+        UserDefaults.standard.set(k.rawValue, forKey: Self.typeKey)
+        UserDefaults.standard.set(true, forKey: "coura.pref.disguiseMode")
+        UIApplication.shared.setAlternateIconName(k == .notepad ? "AppIcon-Notepad" : "AppIcon-Todo")
+        Toast.shared.show("✓ Disguise enabled — restart the app to see the new icon")
+    }
+
+    func disable() {
+        kind = nil
+        covering = false
+        UserDefaults.standard.removeObject(forKey: Self.typeKey)
+        UserDefaults.standard.set(false, forKey: "coura.pref.disguiseMode")
+        let prev = UserDefaults.standard.string(forKey: Self.prevIconKey) ?? ""
+        UIApplication.shared.setAlternateIconName(prev.isEmpty ? nil : prev)
+        Toast.shared.show("✓ Disguise mode turned off")
+    }
+
+    func backToCover() { if kind != nil { covering = true } }
+}
+
+// The cover in front of COURA while disguised.
+struct DisguiseCover: View {
+    @ObservedObject var disguise = Disguise.shared
+    @State private var askPin = false
+
+    var body: some View {
+        Group {
+            if askPin {
+                PinEntryView(onUnlocked: { askPin = false; disguise.covering = false; AppLock.shared.locked = false }, onCancel: { askPin = false })
+            } else if disguise.kind == .todo {
+                TodoCoverView(onSecret: open)
+            } else {
+                NotepadCoverView(onSecret: open)
+            }
+        }
+    }
+
+    // The phone's authentication, else the COURA code.
+    private func open() {
+        if AppLock.hasDeviceSecurity {
+            Task {
+                if await AppLock.authenticate(reason: String(localized: "Authenticate to continue", bundle: AppLanguage.bundle)) {
+                    disguise.covering = false; AppLock.shared.locked = false
+                }
+            }
+        } else if AppLock.shared.hasPin {
+            askPin = true
+        }
+    }
+}
+
+// Three taps within 0.8 s each on the title.
+private struct SecretTitle: View {
+    let title: LocalizedStringKey
+    let onSecret: () -> Void
+    @State private var taps = 0
+    @State private var last = Date.distantPast
+    var body: some View {
+        Text(title).font(roboto(24, .bold)).foregroundStyle(Palette.textWhite)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                let now = Date()
+                taps = now.timeIntervalSince(last) < 0.8 ? taps + 1 : 1
+                last = now
+                if taps >= 3 { taps = 0; onSecret() }
+            }
+            .accessibilityIdentifier("disguiseTitle")
+    }
+}
+
+// MARK: Notes
+
+struct CoverNote: Codable, Identifiable, Equatable { var id: String; var title: String; var body: String; var pinned: Bool; var at: Int64 }
+
+struct NotepadCoverView: View {
+    let onSecret: () -> Void
+    @AppStorage("coura.cover.notes") private var raw: Data = Data()
+    @State private var editing: CoverNote?
+    @State private var query = ""
+
+    private var notes: [CoverNote] { (try? JSONDecoder().decode([CoverNote].self, from: raw)) ?? [] }
+    private func save(_ list: [CoverNote]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
+
+    var body: some View {
+        let shown = notes.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.body.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.at > $1.at }
+        VStack(alignment: .leading, spacing: 0) {
+            SecretTitle(title: "Notes", onSecret: onSecret).padding(.horizontal, 20).padding(.top, 12)
+            TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
+                .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            if shown.isEmpty {
+                Spacer()
+                Text("No notes yet").font(roboto(15)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ScrollView {
+                    let pinned = shown.filter(\.pinned), others = shown.filter { !$0.pinned }
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !pinned.isEmpty {
+                            Text("PINNED").font(roboto(11, .semibold)).foregroundStyle(Palette.textMuted)
+                            grid(pinned)
+                        }
+                        grid(others)
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .overlay(alignment: .bottomTrailing) {
+            Button { editing = CoverNote(id: UUID().uuidString, title: "", body: "", pinned: false, at: Int64(Date().timeIntervalSince1970)) } label: {
+                Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 58, height: 58).background(Circle().fill(Color(hex: 0xFEC802)))
+            }
+            .padding(24)
+        }
+        .sheet(item: $editing) { n in
+            NoteEditor(note: n) { updated in
+                var list = notes.filter { $0.id != updated.id }
+                if !updated.title.isEmpty || !updated.body.isEmpty { list.append(updated) }
+                save(list)
+            } onDelete: { id in save(notes.filter { $0.id != id }) }
+        }
+    }
+
+    private func grid(_ list: [CoverNote]) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(list) { n in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(n.title.isEmpty ? String(localized: "Untitled", bundle: AppLanguage.bundle) : n.title)
+                        .font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(2)
+                    Text(n.body).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(6)
+                }
+                .frame(maxWidth: .infinity, minHeight: 90, alignment: .topLeading)
+                .padding(12).background(RoundedRectangle(cornerRadius: 14).fill(Palette.surfaceBg2))
+                .onTapGesture { editing = n }
+            }
+        }
+    }
+}
+
+private struct NoteEditor: View {
+    @State var note: CoverNote
+    let onSave: (CoverNote) -> Void
+    let onDelete: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button { save() } label: { Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.textWhite) }
+                Spacer()
+                Button { note.pinned.toggle() } label: { Image(systemName: note.pinned ? "pin.fill" : "pin").foregroundStyle(Palette.textWhite) }
+                Button { onDelete(note.id); dismiss() } label: { Image(systemName: "trash").foregroundStyle(Palette.danger) }.padding(.leading, 14)
+            }
+            TextField("", text: $note.title, prompt: Text("Title").foregroundColor(Palette.textMuted)).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite)
+            TextEditor(text: $note.body).font(roboto(16)).foregroundStyle(Palette.textWhite).scrollContentBackground(.hidden)
+                .overlay(alignment: .topLeading) { if note.body.isEmpty { Text("Write here…").font(roboto(16)).foregroundStyle(Palette.textMuted).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
+        }
+        .padding(20)
+        .background(Palette.bgDark.ignoresSafeArea())
+        .onDisappear { save() }
+    }
+    private func save() { note.at = Int64(Date().timeIntervalSince1970); onSave(note); dismiss() }
+}
+
+// MARK: Tasks
+
+struct CoverTask: Codable, Identifiable, Equatable { var id: String; var title: String; var done: Bool; var at: Int64 }
+
+struct TodoCoverView: View {
+    let onSecret: () -> Void
+    @AppStorage("coura.cover.tasks") private var raw: Data = Data()
+    @State private var draft = ""
+
+    private var tasks: [CoverTask] { (try? JSONDecoder().decode([CoverTask].self, from: raw)) ?? [] }
+    private func save(_ list: [CoverTask]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
+
+    var body: some View {
+        let open = tasks.filter { !$0.done }.sorted { $0.at < $1.at }
+        let done = tasks.filter(\.done)
+        VStack(alignment: .leading, spacing: 0) {
+            SecretTitle(title: "Tasks", onSecret: onSecret).padding(.horizontal, 20).padding(.top, 12)
+            HStack(spacing: 8) {
+                TextField("", text: $draft, prompt: Text("Task title").foregroundColor(Palette.textMuted))
+                    .font(roboto(15)).foregroundStyle(Palette.textWhite).onSubmit(add)
+                Button(action: add) { Image(systemName: "plus.circle.fill").font(.system(size: 26)).foregroundStyle(Color(hex: 0x027BFE)) }
+            }
+            .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            if tasks.isEmpty {
+                Spacer()
+                Text("No tasks yet").font(roboto(15)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                List {
+                    ForEach(open) { t in row(t) }
+                    if !done.isEmpty {
+                        Section(String(format: String(localized: "COMPLETED (%lld)", bundle: AppLanguage.bundle), done.count)) {
+                            ForEach(done) { t in row(t) }
+                        }
+                    }
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+    }
+
+    private func row(_ t: CoverTask) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: t.done ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                .foregroundStyle(t.done ? Color(hex: 0x027BFE) : Palette.textMuted)
+                .onTapGesture { save(tasks.map { $0.id == t.id ? CoverTask(id: t.id, title: t.title, done: !t.done, at: t.at) : $0 }) }
+            Text(t.title).font(roboto(15)).foregroundStyle(t.done ? Palette.textMuted : Palette.textWhite).strikethrough(t.done)
+        }
+        .listRowBackground(Color.clear)
+        .swipeActions { Button(role: .destructive) { save(tasks.filter { $0.id != t.id }) } label: { Text("Delete") } }
+    }
+
+    private func add() {
+        let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        draft = ""
+        save(tasks + [CoverTask(id: UUID().uuidString, title: title, done: false, at: Int64(Date().timeIntervalSince1970))])
+    }
+}
+
+// Privacy → Disguise mode: which cover, after a protection is in place.
+struct DisguiseChoiceDialog: View {
+    let onClose: () -> Void
+    @State private var setPin: Disguise.Kind?
+    var body: some View {
+        if let k = setPin {
+            PinSetupView(onDone: { setPin = nil; Disguise.shared.enable(k); onClose() }, onCancel: { setPin = nil })
+        } else {
+            MaterialAlert(title: "Choose an identity", dismiss: "Cancel", titleSize: 17, onDismiss: onClose) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("COURA will show up as this app instead, on your device.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    choice("📝 Notes", .notepad)
+                    choice("✓ Tasks", .todo)
+                }
+            }
+        }
+    }
+    private func choice(_ label: LocalizedStringKey, _ k: Disguise.Kind) -> some View {
+        Button {
+            if AppLock.hasDeviceSecurity || AppLock.shared.hasPin { Disguise.shared.enable(k); onClose() } else { setPin = k }
+        } label: {
+            Text(label).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+        }
+        .buttonStyle(.plain)
+    }
+}

@@ -8,12 +8,13 @@ struct ContentView: View {
     @State private var newCode: String?
     @State private var showNamePrompt = false
     @ObservedObject private var lock = AppLock.shared
+    @ObservedObject private var disguise = Disguise.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         content
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { lock.didEnterBackground() }
+                if phase == .background { lock.didEnterBackground(); disguise.backToCover() }
                 if phase == .active { lock.willEnterForeground() }
                 Notifier.shared.appActive = phase == .active
             }
@@ -33,7 +34,9 @@ struct ContentView: View {
                     if url.scheme == "coura" || url.host == CouraLink.host { CallLinkSignals.shared.open(url); return .handled }
                     return .systemAction
                 })
-                .overlay { if lock.locked { LockScreenView() } }
+                .overlay { if lock.locked && !disguise.covering { LockScreenView() } }
+                // Disguise mode: the cover first, COURA after the secret gesture.
+                .overlay { if disguise.covering { DisguiseCover() } }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
         } else if account.hasAccount {

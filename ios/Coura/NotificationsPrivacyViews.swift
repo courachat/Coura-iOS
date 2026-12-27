@@ -79,6 +79,7 @@ struct PrivacyView: View {
     @EnvironmentObject var account: Account
     @State private var sub: Sub?
     @State private var showChatLockCode = false
+    @State private var chooseDisguise = false
     @ObservedObject private var appLock = AppLock.shared
     @AppStorage(VoiceDisguise.key) private var voiceMode = VoiceDisguise.off
     private var voiceLabel: String {
@@ -113,7 +114,9 @@ struct PrivacyView: View {
                           isOn: $incognito)
                 ToggleRow(title: "Disguise mode",
                           note: "When this mode is on, COURA shows up as a harmless app on your device, hiding its identity from prying eyes.",
-                          isOn: $disguise)
+                          isOn: Binding(get: { disguise }, set: { on in
+                              if on { chooseDisguise = true } else { Disguise.shared.disable(); disguise = false }
+                          }))
             }
             InfoSectionTitle(text: "Conversations")
             InfoCard {
@@ -156,6 +159,7 @@ struct PrivacyView: View {
             }
         }
         .overlay { if showChatLockCode { ChatLockCodeDialog(onDismiss: { showChatLockCode = false }) } }
+        .overlay { if chooseDisguise { DisguiseChoiceDialog(onClose: { chooseDisguise = false; disguise = Disguise.shared.kind != nil }) } }
     }
 
     // Takes effect on the relays at once (the entry published again, with or without the key).
