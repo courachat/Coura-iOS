@@ -1,0 +1,235 @@
+import SwiftUI
+import AVFoundation
+import PhotosUI
+import UniformTypeIdentifiers
+
+// Sending files and voice messages, as Android's sendFileMessage / sendVoiceFileMessage: the file
+// encrypted and uploaded first (FileTransfer), then its fields inside the Signal session and
+// "hasFile": true on the envelope.
+extension Messenger {
+    @discardableResult
+    static func sendFile(_ fields: [String: Any], to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
+                         store: FileKeyValueStore, relays: RelayPool, messageId: String, ts: Int64,
+                         replyTo: String? = nil, ttl: Int64? = nil) async throws -> Int {
+        let encrypted = try await signalEncrypt(jsonString(fields), to: alias, myId: myId, store: store, relays: relays)
+        var payload: [String: Any] = [
+            "from": myId, "to": alias, "encrypted": encrypted, "id": messageId, "ts": ts, "type": "message",
+            "nokey": true, "sent": false, "hasFile": true, "allowReceipts": false,
+        ]
+        if let replyTo { payload["replyTo"] = replyTo }
+        if let ttl { payload["ttl"] = ttl }
+        return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
+    }
+}
+
+enum FileSender {
+    // A picked file as an attachment, its local copy kept under the message id: kind, size and,
+    // for a photo or a video, its dimensions (and a video's or an audio file's duration).
+    static func prepare(_ data: Data, name: String, mime: String, id: String, voiceSeconds: Int? = nil) async -> Attachment? {
+        let ext = (name as NSString).pathExtension
+        guard let local = FileTransfer.store(data, id: id, ext: ext) else { return nil }
+        var a = Attachment(kind: voiceSeconds != nil ? "audio" : Attachment.kindOf(mime: mime), name: name, mime: mime,
+                           size: Int64(data.count), url: nil, key: nil, inline: nil, local: local,
+                           duration: voiceSeconds, width: nil, height: nil)
+        switch a.kind {
+        case "image":
+            if let img = UIImage(data: data) {
+                a.width = Int(img.size.width * img.scale); a.height = Int(img.size.height * img.scale)
+            }
+        case "video", "audiofile":
+            let asset = AVURLAsset(url: FileTransfer.url(local))
+            if let d = try? await asset.load(.duration) { a.duration = max(1, Int(d.seconds.rounded())) }
+            if a.kind == "video", let track = try? await asset.loadTracks(withMediaType: .video).first,
+               let size = try? await track.load(.naturalSize), let t = try? await track.load(.preferredTransform) {
+                let r = size.applying(t)
+                a.width = Int(abs(r.width)); a.height = Int(abs(r.height))
+            }
+        default: break
+        }
+        return a
+    }
+
+    // Encrypts and uploads; the attachment with its address and key, nil when no server took it.
+    static func upload(_ a: Attachment, accountSk: Data) async -> Attachment? {
+        guard let local = a.localURL, let data = try? Data(contentsOf: local),
+              let sealed = try? FileTransfer.seal(data),
+              let url = await FileTransfer.upload(sealed.body, accountSk: accountSk) else { return nil }
+        var out = a
+        out.url = url
+        out.key = sealed.key.base64EncodedString()
+        return out
+    }
+
+    static func mime(for url: URL) -> String {
+        UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+}
+
+// The voice recorder (Android VoiceRecorder): AAC in ADTS ("voice.aac", audio/aac), 44.1 kHz,
+// 96 kbit/s, mono; pause and resume while locked.
+@MainActor
+final class VoiceRecorder: ObservableObject {
+    @Published var seconds = 0
+    @Published var paused = false
+    private var recorder: AVAudioRecorder?
+    private var timer: Timer?
+    private var url: URL { FileManager.default.temporaryDirectory.appendingPathComponent("voice.aac") }
+
+    // Asks for the microphone once; false when it is refused.
+    static func permission() async -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: return true
+        case .denied: return false
+        default: return await AVAudioApplication.requestRecordPermission()
+        }
+    }
+
+    func start() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        try? session.setActive(true)
+        try? FileManager.default.removeItem(at: url)
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100,
+                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000]
+        guard let r = try? AVAudioRecorder(url: url, settings: settings), r.record() else { return false }
+        recorder = r
+        seconds = 0; paused = false
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.paused else { return }
+                self.seconds += 1
+            }
+        }
+        return true
+    }
+
+    func togglePause() {
+        guard let recorder else { return }
+        paused.toggle()
+        if paused { recorder.pause() } else { recorder.record() }
+    }
+
+    func cancel() {
+        recorder?.stop(); recorder?.deleteRecording(); recorder = nil
+        timer?.invalidate(); timer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    // The recording and its length; nil under a second (Android sends from 1 s).
+    func stop() -> (Data, Int)? {
+        let secs = max(seconds, Int((recorder?.currentTime ?? 0).rounded()))
+        recorder?.stop(); recorder = nil
+        timer?.invalidate(); timer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard secs >= 1, let data = try? Data(contentsOf: url) else { return nil }
+        try? FileManager.default.removeItem(at: url)
+        return (data, secs)
+    }
+}
+
+// The five red bars that move while recording (Android VoiceInputBar).
+struct RecordingWave: View {
+    var paused = false
+    private let delays: [Double] = [0, 0.15, 0.3, 0.1, 0.25]
+    private let heights: [CGFloat] = [10, 16, 10, 18, 12]
+    @State private var up = false
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<5, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0xef4444))
+                    .frame(width: 3, height: up && !paused ? heights[i] : heights[i] * 0.5)
+                    .animation(paused ? .default : .easeInOut(duration: 0.8).repeatForever().delay(delays[i]), value: up)
+            }
+        }
+        .frame(height: 18)
+        .onAppear { up = true }
+    }
+}
+
+// "‹ Slide to cancel": follows the finger to the left, fading, red near the cancel point.
+struct VoiceSlideHint: View {
+    let dragX: CGFloat
+    var body: some View {
+        Text("< Slide to cancel").font(roboto(12)).lineLimit(1)
+            .foregroundStyle(dragX < -40 ? Color(hex: 0xef4444) : Palette.textMuted)
+            .offset(x: dragX).opacity(min(1, max(0.35, 1 + dragX / 160)))
+            .frame(maxWidth: .infinity)
+    }
+}
+
+// Android's attachment sheet: Gallery, Files, Camera, Poll, on a dimmed screen.
+struct AttachSheet: View {
+    let onPick: (String) -> Void
+    let onClose: () -> Void
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 2).fill(Palette.border).frame(width: 36, height: 4)
+                Spacer().frame(height: 20)
+                HStack {
+                    option("gallery", "mo_image", "Gallery", 0x5e86fa)
+                    option("files", "mo_insert_drive_file", "Files", 0x8b5cf6)
+                    option("camera", "mo_photo_camera", "Camera", 0x00a884)
+                    option("poll", "mo_poll", "Poll", 0xf59e0b)
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
+            .background(UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20).fill(Palette.dialogBg).ignoresSafeArea(edges: .bottom))
+        }
+    }
+
+    private func option(_ id: String, _ icon: String, _ label: LocalizedStringKey, _ color: UInt32) -> some View {
+        Button { onPick(id) } label: {
+            VStack(spacing: 8) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 28, height: 28)
+                    .foregroundStyle(Color(hex: color))
+                    .frame(width: 56, height: 56)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(hex: color).opacity(0.15)))
+                Text(label).font(roboto(12)).foregroundStyle(Palette.textWhite)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("attach-" + id)
+    }
+}
+
+// The camera: a photo or a video, as Android's camera launcher.
+struct CameraPicker: UIViewControllerRepresentable {
+    let onDone: (Data, String, String) -> Void
+    let onCancel: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        p.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        p.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ p: CameraPicker) { parent = p }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let url = info[.mediaURL] as? URL, let data = try? Data(contentsOf: url) {
+                parent.onDone(data, "VID_\(Int(Date().timeIntervalSince1970)).mp4", "video/mp4")
+            } else if let img = info[.originalImage] as? UIImage, let data = img.jpegData(compressionQuality: 0.9) {
+                parent.onDone(data, "IMG_\(Int(Date().timeIntervalSince1970)).jpg", "image/jpeg")
+            } else { parent.onCancel() }
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onCancel() }
+    }
+}
+
+// A photo or a video from the gallery, as data with a name and type.
+func loadPicked(_ item: PhotosPickerItem) async -> (Data, String, String)? {
+    guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
+    let type = item.supportedContentTypes.first
+    let isVideo = type?.conforms(to: .movie) == true
+    let mime = type?.preferredMIMEType ?? (isVideo ? "video/mp4" : "image/jpeg")
+    let ext = type?.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg")
+    return (data, (isVideo ? "VID_" : "IMG_") + "\(Int(Date().timeIntervalSince1970)).\(ext)", mime)
+}

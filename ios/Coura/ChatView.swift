@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // One conversation, as Android's ChatScreen: the header (back, avatar, name, call, menu), the
 // message area with COURA's default background, the encryption notice, day labels, bubbles
@@ -32,6 +33,12 @@ struct ChatView: View {
     @State private var pinAsk: String?
     @State private var viewing: Attachment?
     @State private var sharingFile: URL?
+    // The "+" sheet and what it opens (Android attach sheet).
+    @State private var showAttach = false
+    @State private var showGallery = false
+    @State private var showFiles = false
+    @State private var showCamera = false
+    @State private var galleryItems: [PhotosPickerItem] = []
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -108,7 +115,9 @@ struct ChatView: View {
                 if let t = editTarget {
                     ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" }
                 }
-                InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() })
+                InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
+                         onAttach: { showAttach = true }, onCamera: { showCamera = true },
+                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
             }
         }
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
@@ -144,6 +153,17 @@ struct ChatView: View {
                                     onForEveryone: { deleteSelected(forEveryone: true) },
                                     onCancel: { deleting = false })
             }
+            if showAttach {
+                AttachSheet(onPick: { id in
+                    showAttach = false
+                    switch id {
+                    case "gallery": showGallery = true
+                    case "files": showFiles = true
+                    case "camera": showCamera = true
+                    default: break
+                    }
+                }, onClose: { showAttach = false })
+            }
             if let id = pinAsk {
                 PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in
                     pinAsk = nil
@@ -153,6 +173,24 @@ struct ChatView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+        }
+        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: galleryItems) { _, items in
+            guard !items.isEmpty else { return }
+            galleryItems = []
+            Task { for item in items { if let (d, n, m) = await loadPicked(item) { sendFile(d, name: n, mime: m) } } }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
+                .ignoresSafeArea()
         }
         .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
@@ -349,6 +387,39 @@ struct ChatView: View {
         Task {
             let ok = (try? await Messenger.sendText(text, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil
             done(ok)
+        }
+    }
+
+    // A file or a voice message: shown at once from its local copy, then encrypted, uploaded
+    // and sent (Android sendMsg with attachments / sendVoiceMessage).
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
+        guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if !caption.isEmpty { draft = "" }
+        let replyTo = replyTarget?.id
+        replyTarget = nil
+        let msgId = UUID().uuidString.lowercased()
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ttl = ChatPrefs.defaultTtl
+        let peer = peerId
+        let store = account.store
+        Task {
+            guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,
+                            expiresAt: ttl.map { ts + $0 * 1000 }, file: local), peer: peer)
+            guard let up = await FileSender.upload(local, accountSk: sk) else {
+                chats.setStatus("error", message: msgId, peer: peer); return
+            }
+            var fields = up.fields(caption: caption)
+            if voiceSeconds != nil { fields["fileSize"] = nil }
+            do {
+                _ = try await Messenger.sendFile(fields, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store,
+                                                 relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl)
+                chats.setFile(up, message: msgId, peer: peer)
+                chats.setStatus("sent", message: msgId, peer: peer)
+            } catch {
+                chats.setStatus("error", message: msgId, peer: peer)
+            }
         }
     }
 
@@ -634,17 +705,128 @@ struct Tick: View {
 struct InputBar: View {
     @Binding var text: String
     let onSend: () -> Void
+    var onAttach: () -> Void = {}
+    var onCamera: () -> Void = {}
+    // A recorded voice message and its length in seconds.
+    var onVoice: (Data, Int) -> Void = { _, _ in }
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
     @AppStorage("coura.pref.enterSends") private var enterSends = false
     @Environment(\.colorScheme) private var scheme
+    @StateObject private var recorder = VoiceRecorder()
+    @State private var recording = false
+    @State private var locked = false
+    @State private var dragX: CGFloat = 0
+    @State private var cancelAnim = false
+    @State private var pressed = false
+
     var body: some View {
         let dark = scheme == .dark
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(alignment: .bottom, spacing: 6) {
+            if recording || cancelAnim {
+                recordingBar.frame(maxWidth: .infinity)
+            } else {
+                field(dark: dark, empty: empty)
+            }
+            // Mic (hold to record) or send: blue in the light theme; in the dark theme the mic is light grey.
+            Group {
+                if locked || !empty {
+                    SendGlyph().fill(.white).frame(width: 20, height: 20)
+                } else {
+                    Image("ic_mic").renderingMode(.template).resizable().frame(width: 20, height: 20)
+                        .foregroundStyle(dark ? Color(hex: 0x0d1117) : .white)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .background(Circle().fill(dark && empty && !locked ? Color(hex: 0xE8EAF0) : Palette.appAccent))
+            .contentShape(Circle())
+            .gesture(micGesture(empty: empty))
+            .accessibilityElement().accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("sendMessage")
+            .accessibilityAction { if !empty { onSend() } }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
+    // Android's gesture on the right button: a text is sent on press; with no text, holding
+    // records, sliding left past 80 cancels, up past 150 locks, releasing sends (from 1 s).
+    private func micGesture(empty: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                if !pressed {
+                    pressed = true
+                    if locked { return }
+                    if !empty { onSend(); return }
+                    Task {
+                        guard await VoiceRecorder.permission() else { return }
+                        if pressed, recorder.start() { recording = true; dragX = 0 }
+                    }
+                    return
+                }
+                guard recording, !locked, !cancelAnim else { return }
+                dragX = min(0, v.translation.width)
+                if v.translation.height < -150 { locked = true; dragX = 0 }
+                else if v.translation.width < -80 {
+                    recorder.cancel(); recording = false; dragX = 0
+                    cancelAnim = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { cancelAnim = false }
+                }
+            }
+            .onEnded { _ in
+                pressed = false
+                if locked {
+                    // Locked: this press was on the send button.
+                    if recording { finish() }
+                    return
+                }
+                if recording { finish() }
+            }
+    }
+
+    private func finish() {
+        let out = recorder.stop()
+        recording = false; locked = false; dragX = 0
+        if let (data, secs) = out { onVoice(data, secs) }
+    }
+
+    private var recordingBar: some View {
+        HStack(spacing: 10) {
+            if cancelAnim {
+                Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                    .foregroundStyle(Color(hex: 0xef4444)).transition(.scale).frame(maxWidth: .infinity)
+            } else if !locked {
+                RecordingWave()
+                Text(timeText).font(mono(14, .semibold)).foregroundStyle(Palette.textWhite)
+                VoiceSlideHint(dragX: dragX)
+            } else {
+                Button { recorder.cancel(); recording = false; locked = false } label: {
+                    Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                        .foregroundStyle(Palette.textMuted).frame(width: 32, height: 32)
+                }
+                RecordingWave(paused: recorder.paused)
+                Text(timeText).font(mono(14, .semibold)).foregroundStyle(Palette.textWhite)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { recorder.togglePause() } label: {
+                    Image(recorder.paused ? "mi_play_arrow" : "mi_pause").renderingMode(.template).resizable()
+                        .frame(width: 22, height: 22).foregroundStyle(Color(hex: 0xef4444)).frame(width: 32, height: 32)
+                }
+            }
+        }
+        .padding(.horizontal, 14).frame(height: 56)
+        .background(RoundedRectangle(cornerRadius: 20).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.bgDark))
+        .accessibilityIdentifier("voiceRecordingBar")
+    }
+
+    private var timeText: String { "\(recorder.seconds / 60):" + String(format: "%02d", recorder.seconds % 60) }
+
+    @ViewBuilder private func field(dark: Bool, empty: Bool) -> some View {
             // "Add" (attachments) at the start of the field, the camera at the end while it is empty.
             HStack(spacing: 4) {
-                Image("ic_add_attach").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                    .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
+                Button(action: onAttach) {
+                    Image("ic_add_attach").renderingMode(.template).resizable().frame(width: 24, height: 24)
+                        .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
+                }
+                .accessibilityIdentifier("attachButton")
                 TextField("", text: $text, prompt: Text("Message…").font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),
                           axis: .vertical)
                     .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
@@ -655,28 +837,14 @@ struct InputBar: View {
                     }
                     .accessibilityIdentifier("messageField")
                 if empty {
-                    Image(systemName: "camera").font(.system(size: 22))
-                        .foregroundStyle(Palette.textMuted.opacity(0.6)).frame(width: 36, height: 36)
+                    Button(action: onCamera) {
+                        Image("mo_photo_camera").renderingMode(.template).resizable().frame(width: 26, height: 26)
+                            .foregroundStyle(Palette.textMuted.opacity(0.6)).frame(width: 36, height: 36)
+                    }
                 }
             }
             .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 20).fill(dark ? Palette.surfaceBg2 : Palette.bgDark))
-            // Mic (long press) or send: blue in the light theme; in the dark theme the mic is light grey.
-            Button(action: onSend) {
-                Group {
-                    if empty {
-                        Image("ic_mic").renderingMode(.template).resizable().frame(width: 20, height: 20)
-                            .foregroundStyle(dark ? Color(hex: 0x0d1117) : .white)
-                    } else {
-                        SendGlyph().fill(.white).frame(width: 20, height: 20)
-                    }
-                }
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(dark && empty ? Color(hex: 0xE8EAF0) : Palette.appAccent))
-            }
-            .accessibilityIdentifier("sendMessage")
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6)
     }
 }
 

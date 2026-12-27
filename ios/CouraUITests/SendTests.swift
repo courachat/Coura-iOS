@@ -136,6 +136,15 @@ final class SendTests: XCTestCase {
         shot("23-security-check.png")
         app.buttons["back"].firstMatch.tap()
         sleep(1)
+        // The "+" attachments sheet.
+        let attach = app.buttons["attachButton"]
+        if attach.waitForExistence(timeout: 3) {
+            attach.tap()
+            sleep(1)
+            shot("23b-attach-sheet.png")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+            sleep(1)
+        }
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")

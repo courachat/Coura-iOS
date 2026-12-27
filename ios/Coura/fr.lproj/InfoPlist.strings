@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "COURA utilise l’appareil photo pour scanner des QR codes, prendre des photos et vidéos à envoyer, et pour les appels vidéo.";
+"NSPhotoLibraryUsageDescription" = "COURA lit seulement les photos et vidéos que vous choisissez, pour les envoyer ou y trouver un QR code.";
+"NSMicrophoneUsageDescription" = "COURA utilise le micro pour les messages vocaux et les appels.";
+"NSFaceIDUsageDescription" = "COURA utilise Face ID pour déverrouiller l’app quand vous activez le verrouillage.";
