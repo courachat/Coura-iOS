@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // Ephemeral rooms (CHANNELS.md §15, Android NewRoomScreen / ChannelRoomScreen): a channel where
 // every member writes under a pseudonym, shown as a group conversation, destroyed on every phone at
@@ -67,6 +68,13 @@ struct RoomView: View {
     @State private var searchPos = 0
     @State private var pickDate = false
     @State private var jumpDay: Date?
+    @State private var picking = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var pickingDocs = false
+    @State private var attaching = false
+    @State private var showCamera = false
+    @State private var viewing: Attachment?
+    @EnvironmentObject var account: Account
 
     private var me: String { ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "") }
     private var isCreator: Bool { ChannelCreator.isMine(channelId) }
@@ -147,6 +155,21 @@ struct RoomView: View {
         .overlay { overlays(c) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
+        }
+        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            sendPicked(items)
+        }
+        .fileImporter(isPresented: $pickingDocs, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { sendDocuments(urls) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker(onDone: { d, n, m in showCamera = false; Task { await upload([(d, n, m)], caption: "") } }, onCancel: { showCamera = false })
         }
         .fullScreenCover(isPresented: $newPoll) {
             // Names in a room's polls are pseudonyms already: whoever makes one may still hide them.
@@ -237,12 +260,13 @@ struct RoomView: View {
         VStack(spacing: 0) {
             SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
                 MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine, status: "sent",
-                                                         editedAt: p.editedAt.map { $0 * 1000 }, poll: p.poll),
+                                                         editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 ? p.files[0] : nil, poll: p.poll),
                               senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),
                               avatarId: author(p), showSender: first,
                               quote: p.replyTo == nil ? nil : (target.map { nameOf(author($0)) }, target.map(preview) ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
                               onQuoteTap: target == nil || !selected.isEmpty ? nil : { bringToView(target!.id, proxy) },
                               pinnedMark: store.channel(channelId)?.pinnedIds.contains(p.id) == true,
+                              onFile: selected.isEmpty && p.files.count == 1 ? { open(p) } : nil,
                               myId: me,
                               pollVotes: p.poll == nil ? [] : roomVotes(p.id),
                               onPollVote: { ch, o, t in Task { await ChannelSocial.vote(channelId, post: p.id, choices: ch, other: o, otherText: t) } })
@@ -268,10 +292,59 @@ struct RoomView: View {
         }
     }
 
-    // Files received from Android: their names until rooms send files here too.
+    // One file per message (a caption beside it); several in one item, from an older app: their names.
     private func shownText(_ p: ChannelPost) -> String {
-        if !p.text.isEmpty || p.files.isEmpty { return p.text }
-        return p.files.map { "📎 " + $0.preview }.joined(separator: "\n")
+        if p.files.count < 2 { return p.text }
+        return (p.files.map { "📎 " + $0.preview } + (p.text.isEmpty ? [] : [p.text])).joined(separator: "\n")
+    }
+
+    // A file: fetched first; a photo or a video then opens here.
+    private func open(_ p: ChannelPost) {
+        guard let f = p.files.first else { return }
+        if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
+            if f.kind == "image" || f.kind == "video" { viewing = f }
+            return
+        }
+        let cid = channelId
+        MediaDownloads.shared.fetch(f, message: p.id + "-0") { done in
+            guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), !c.posts[pi].files.isEmpty else { return }
+            c.posts[pi].files[0] = done
+            ChannelStore.shared.upsert(c)
+            if done.kind == "image" || done.kind == "video" { viewing = done }
+        }
+    }
+
+    // Photos and videos (metadata gone) or documents: each uploaded, then one message each, the
+    // caption with the last (Android sendChannelFiles).
+    private func sendPicked(_ items: [PhotosPickerItem]) {
+        let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        Task {
+            var loaded: [(Data, String, String)] = []
+            for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
+            await upload(loaded, caption: caption)
+        }
+    }
+
+    private func sendDocuments(_ urls: [URL]) {
+        var loaded: [(Data, String, String)] = []
+        for u in urls {
+            let scoped = u.startAccessingSecurityScopedResource()
+            defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+            if let d = try? Data(contentsOf: u) { loaded.append((d, u.lastPathComponent, FileSender.mime(for: u))) }
+        }
+        Task { await upload(loaded, caption: "") }
+    }
+
+    private func upload(_ loaded: [(Data, String, String)], caption: String) async {
+        guard let sk = account.privateKey() else { return }
+        for (n, x) in loaded.enumerated() {
+            guard let a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased()),
+                  let up = await FileSender.upload(a, accountSk: sk),
+                  await ChannelCreator.publishRoomPost(channelId, text: n == loaded.count - 1 ? caption : "", files: [up]) else {
+                Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); continue
+            }
+        }
     }
 
     private func bringToView(_ id: String, _ proxy: ScrollViewProxy) {
@@ -296,11 +369,11 @@ struct RoomView: View {
             ReplyComposerBar(author: String(localized: "Edit", bundle: AppLanguage.bundle), preview: t.text) { editTarget = nil; draft = "" }
         }
         HStack(spacing: 8) {
-            // Polls, as in a group (Android ChannelComposer onPoll).
-            Button { newPoll = true } label: {
-                Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+            // Files and polls, as in a group (Android ChannelComposer).
+            Button { attaching = true } label: {
+                Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
             }
-            .accessibilityIdentifier("roomPoll")
+            .accessibilityIdentifier("roomAttach")
             TextField("", text: $draft, prompt: Text("Message…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
                 .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -466,6 +539,18 @@ struct RoomView: View {
                 closePollAsk = nil
                 Task { await ChannelCreator.closePoll(channelId, postId: pid) }
             }
+        }
+        if attaching {
+            AttachSheet(onPick: { id in
+                attaching = false
+                switch id {
+                case "gallery": picking = true
+                case "files": pickingDocs = true
+                case "camera": showCamera = true
+                case "poll": newPoll = true
+                default: break
+                }
+            }, onClose: { attaching = false })
         }
         if pickDate {
             ChatDatePicker(onPick: { d in pickDate = false; jumpDay = d }, onDismiss: { pickDate = false })
