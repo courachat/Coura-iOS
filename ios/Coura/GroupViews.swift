@@ -742,7 +742,9 @@ struct NewGroupView: View {
                     ForEach(contacts) { c in
                         let isOn = selected.contains(c.id)
                         Button {
-                            if isOn { selected.removeAll { $0 == c.id } } else { selected.append(c.id) }
+                            if isOn { selected.removeAll { $0 == c.id } }
+                            else if selected.count < 1000 { selected.append(c.id) }
+                            else { Toast.shared.show("⚠ A COURA group can have at most 1,000 members") }
                         } label: {
                             HStack(spacing: 12) {
                                 ProfileAvatar(id: c.id, name: c.name, size: 44, fontSize: 15)

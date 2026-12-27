@@ -394,7 +394,12 @@ struct AddMembersView: View {
                             }
                             .padding(.horizontal, 16).padding(.vertical, 10)
                             .contentShape(Rectangle())
-                            .onTapGesture { if on { picked.removeAll { $0 == c.id } } else { picked.append(c.id) } }
+                            .onTapGesture {
+                                if on { picked.removeAll { $0 == c.id } }
+                                // A COURA group has at most 1,000 members (Android).
+                                else if exclude.count + picked.count < 1000 { picked.append(c.id) }
+                                else { Toast.shared.show("⚠ A COURA group can have at most 1,000 members") }
+                            }
                         }
                     }
                 }
