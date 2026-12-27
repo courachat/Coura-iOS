@@ -305,6 +305,7 @@ struct DocumentBubble: View {
                     if file.local == nil {
                         Circle().fill(.black.opacity(0.35)).frame(width: 26, height: 26)
                         if downloads.running.contains(message.id) { ProgressView().tint(.white).scaleEffect(0.7) }
+                        else if downloads.failed.contains(message.id) { Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white) }
                         else { Image("mi_download").renderingMode(.template).resizable().frame(width: 16, height: 16).foregroundStyle(.white) }
                     }
                 }
@@ -401,7 +402,11 @@ struct MediaBubble: View {
                         .overlay {
                             VStack(spacing: 6) {
                                 if downloads.running.contains(message.id) { ProgressView().tint(Palette.textWhite) }
-                                else {
+                                else if downloads.failed.contains(message.id) {
+                                    // Android download_failed_retry: the same tap fetches it again.
+                                    Image(systemName: "arrow.clockwise").font(.system(size: 22))
+                                    Text("Failed — tap to retry").font(roboto(12, .medium))
+                                } else {
                                     Image("mi_download").renderingMode(.template).resizable().frame(width: 26, height: 26)
                                     if file.size > 0 { Text(formatSize(file.size)).font(roboto(12, .medium)) }
                                 }
