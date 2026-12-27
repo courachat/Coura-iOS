@@ -135,7 +135,8 @@ struct GroupChatView: View {
             if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() })
         }
-        .background(ChatBackground().ignoresSafeArea())
+        .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
+        .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
         .overlay {

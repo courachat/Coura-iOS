@@ -7,6 +7,7 @@ struct AppearanceView: View {
     @EnvironmentObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var picker: Picker?
+    @State private var showLooks = false
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @AppStorage(DisplayMode.key) private var compact = false
 
@@ -53,7 +54,8 @@ struct AppearanceView: View {
                     }
                     InfoSectionTitle(text: "Chats")
                     InfoCard {
-                        AppearanceRow(title: "Bubble color and wallpaper", value: "Default") {}
+                        AppearanceRow(title: "Bubble color and wallpaper", value: ChatLooks.summary(bubble: ChatLooks.globalBubble, wallpaper: ChatLooks.globalWallpaper)) { showLooks = true }
+                            .accessibilityIdentifier("appearance-looks")
                         AppearanceRow(title: "Bubble shape", value: BubbleShape.label(shapeId)) { picker = .shape }
                             .accessibilityIdentifier("appearance-shape")
                         AppearanceRow(title: "Message text size", value: MessageFontSize.label(settings.messageFontSize)) { picker = .fontSize }
@@ -70,6 +72,7 @@ struct AppearanceView: View {
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
+        .navigationDestination(isPresented: $showLooks) { BubbleWallpaperView() }
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             switch picker {

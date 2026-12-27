@@ -122,7 +122,8 @@ struct ChatView: View {
             }
         }
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
-        .background(ChatBackground().ignoresSafeArea())
+        .background(ChatWallpaper(id: ChatLooks.wallpaper(for: peerId)).ignoresSafeArea())
+        .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId) }
         .overlay {
@@ -589,6 +590,7 @@ struct MessageBubble: View {
     var peerFallback = ""
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
+    @Environment(\.chatBubbleColor) private var bubbleColor
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if message.sent { Spacer(minLength: 60) }
@@ -638,11 +640,11 @@ struct MessageBubble: View {
             }
             // Appearance > Bubble shape; the pointed style's tail only on the first bubble of a run.
             .background(BubbleShape.shape(shapeId, sent: message.sent, runStart: runStart)
-                .fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived))
+                .fill(message.sent ? (bubbleColor ?? Palette.bubbleSent) : Palette.bubbleReceived))
             .background(alignment: .topLeading) {
                 if shapeId == "tail" && runStart {
                     GeometryReader { g in
-                        BubbleTail(sent: message.sent).fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived)
+                        BubbleTail(sent: message.sent).fill(message.sent ? (bubbleColor ?? Palette.bubbleSent) : Palette.bubbleReceived)
                             .frame(width: g.size.width, height: g.size.height)
                     }
                 }

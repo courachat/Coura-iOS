@@ -11,6 +11,7 @@ struct ContactInfoView: View {
     @EnvironmentObject var chats: ChatStore
     @Environment(\.dismiss) private var dismiss
     @State private var showClear = false
+    @State private var showLooks = false
     @State private var showBlock = false
     @State private var showRename = false
     @State private var showFingerprint = false
@@ -54,6 +55,7 @@ struct ContactInfoView: View {
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
+        .navigationDestination(isPresented: $showLooks) { BubbleWallpaperView(convId: peerId) }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $forwardCard) {
             ForwardView(texts: [shareCardText], onDismiss: { forwardCard = false })
@@ -107,7 +109,7 @@ struct ContactInfoView: View {
                         ValueActionRow(icon: "mo_record_voice_over", label: "Disguise my voice", value: "Off", labelSize: 17, valueSize: 15,
                                        valueColor: Palette.settingsSubText)
                         InfoRowDivider()
-                        ActionRow(icon: "mo_palette", label: "Bubble color and wallpaper") {}
+                        ActionRow(icon: "mo_palette", label: "Bubble color and wallpaper") { showLooks = true }
                     }
                     InfoSectionTitle(text: "Security")
                     InfoCard {

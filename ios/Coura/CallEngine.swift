@@ -44,7 +44,7 @@ final class CallEngine: NSObject, ObservableObject {
     // MARK: outgoing
 
     func call(peer: String, type: String) {
-        guard identity != nil, !AppSettings.airplaneOn else { end(); return }
+        guard identity != nil, !AppSettings.airplaneOn else { session.end(); return }
         self.peer = peer
         remoteSet = false
         pendingIce.removeAll()

@@ -272,6 +272,18 @@ final class SendTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "lang-system").firstMatch.tap()
         app.buttons["OK"].tap()
         sleep(1)
+        // Bubble color and wallpaper: a set picked, shown in the live preview.
+        let looks = app.descendants(matching: .any).matching(identifier: "appearance-looks").firstMatch
+        if looks.waitForExistence(timeout: 3) {
+            looks.tap()
+            sleep(2)
+            app.descendants(matching: .any).matching(identifier: "bubble-violet").firstMatch.tap()
+            sleep(2)
+            shot("57d-bubble-wallpaper.png")
+            app.descendants(matching: .any).matching(identifier: "bubble-blue").firstMatch.tap()
+            app.buttons["back"].firstMatch.tap()
+            sleep(1)
+        }
         app.buttons["back"].tap()
         sleep(1)
         for (row, name) in [("notifications", "58-notifications.png"), ("privacy", "59-privacy.png"), ("chats", "59b-chats.png"), ("network", "59c-network.png"), ("invite", "59d-invite.png"), ("help", "59e-help.png")] {
