@@ -105,6 +105,8 @@ struct NotepadCoverView: View {
     @State private var editing: CoverNote?
     @State private var query = ""
     @State private var showArchive = false
+    @State private var deleteAll = false
+    @State private var exportText: String?
 
     private var notes: [CoverNote] { (try? JSONDecoder().decode([CoverNote].self, from: raw)) ?? [] }
     private func save(_ list: [CoverNote]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
@@ -118,7 +120,15 @@ struct NotepadCoverView: View {
                 SecretTitle(title: showArchive ? "Archive" : "Notes", onSecret: onSecret)
                 Spacer()
                 Menu {
-                    Button(showArchive ? String(localized: "Notes", bundle: AppLanguage.bundle) : String(localized: "Show archive", bundle: AppLanguage.bundle)) { showArchive.toggle() }
+                    Button(showArchive ? String(localized: "Show notes", bundle: AppLanguage.bundle) : String(localized: "Show archive", bundle: AppLanguage.bundle)) { showArchive.toggle() }
+                    // Android's menu: everything shown, exported as text or deleted.
+                    if !showArchive && !shown.isEmpty {
+                        Button(String(localized: "Export all", bundle: AppLanguage.bundle)) {
+                            exportText = shown.map { "=== " + ($0.title.isEmpty ? String(localized: "Untitled", bundle: AppLanguage.bundle) : $0.title) + " ===\n" + $0.body }
+                                .joined(separator: "\n\n")
+                        }
+                        Button(String(localized: "Delete all", bundle: AppLanguage.bundle), role: .destructive) { deleteAll = true }
+                    }
                 } label: {
                     Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 18)).foregroundStyle(Palette.textWhite).frame(width: 40, height: 40)
                 }
@@ -130,7 +140,7 @@ struct NotepadCoverView: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
             if shown.isEmpty {
                 Spacer()
-                Text(showArchive ? "Archive is empty" : "No notes yet").font(roboto(15)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity)
+                Text(notes.isEmpty ? "No notes yet" : showArchive && query.isEmpty ? "Archive is empty" : "No results").font(roboto(15)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity)
                 Spacer()
             } else {
                 ScrollView {
@@ -155,6 +165,16 @@ struct NotepadCoverView: View {
                 }
                 .padding(24)
             }
+        }
+        .alert(String(localized: "Delete all notes?", bundle: AppLanguage.bundle), isPresented: $deleteAll) {
+            Button(String(localized: "Cancel", bundle: AppLanguage.bundle), role: .cancel) {}
+            Button(String(localized: "Delete", bundle: AppLanguage.bundle), role: .destructive) {
+                let gone = Set(shown.map(\.id))
+                save(notes.filter { !gone.contains($0.id) })
+            }
+        }
+        .sheet(isPresented: Binding(get: { exportText != nil }, set: { if !$0 { exportText = nil } })) {
+            ActivityView(items: [exportText ?? ""]).presentationDetents([.medium, .large])
         }
         .sheet(item: $editing) { n in
             NoteEditor(note: n) { updated in
