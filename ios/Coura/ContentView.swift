@@ -248,8 +248,12 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll),
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file),
                                    group: m.groupId)
+                        if let f = m.file {
+                            let mid = m.id, gid = m.groupId
+                            MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
+                        }
                         let members = g.members
                         Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }
                     }

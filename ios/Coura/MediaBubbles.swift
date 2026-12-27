@@ -13,6 +13,10 @@ final class MediaDownloads: ObservableObject {
     @Published private(set) var failed: Set<String> = []
 
     static func autoDownload(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
+        autoDownload(f, message: id) { done in chats.setFile(done, message: id, peer: peer) }
+    }
+
+    static func autoDownload(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
         let d = UserDefaults.standard
         let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
         let wanted: Bool
@@ -22,10 +26,15 @@ final class MediaDownloads: ObservableObject {
         case "video": wanted = on("autoDlVideos", false)
         default: wanted = on("autoDlDocs", false)
         }
-        if wanted { shared.fetch(f, message: id, peer: peer, chats: chats) }
+        if wanted { shared.fetch(f, message: id, save: save) }
     }
 
     func fetch(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
+        fetch(f, message: id) { done in chats.setFile(done, message: id, peer: peer) }
+    }
+
+    // Downloads, opens and keeps a file; save stores it on its message (chat or group).
+    func fetch(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
         guard f.local == nil, !running.contains(id), let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
         running.insert(id); failed.remove(id)
         Task {
@@ -39,7 +48,7 @@ final class MediaDownloads: ObservableObject {
             guard let name = FileTransfer.store(plain, id: id, ext: ext.isEmpty ? (f.isVoice ? "aac" : "") : ext) else { failed.insert(id); return }
             var done = f
             done.local = name
-            chats.setFile(done, message: id, peer: peer)
+            save(done)
         }
     }
 }

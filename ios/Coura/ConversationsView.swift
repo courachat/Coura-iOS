@@ -338,10 +338,12 @@ struct ConversationList: View {
 
     private func preview(_ g: GroupStore.Group) -> String {
         guard let m = g.messages.last else { return "" }
-        if m.sent { return "You: " + m.text }
-        if m.senderId.isEmpty { return m.text }
+        // A poll or a file shows as such (Android buildMessagePreview).
+        let body = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text
+        if m.sent { return "You: " + body }
+        if m.senderId.isEmpty { return body }
         let c = chats.conversation(m.senderId)
-        return ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId) + ": " + m.text
+        return ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId) + ": " + body
     }
 
     var body: some View {

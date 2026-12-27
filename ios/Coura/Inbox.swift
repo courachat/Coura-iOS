@@ -31,7 +31,7 @@ final class Inbox: ObservableObject {
         return (clearedBy, groupUpdates, wipeCommands)
     }
     struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String }
-    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil }
+    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil }
 
     @Published private(set) var messages: [Message] = []
     // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
@@ -185,6 +185,15 @@ final class Inbox: ObservableObject {
         }
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }
+        // A file or a voice message: CFV1 like one-to-one, its key as "fileEncKey" (GroupManager).
+        if inner["hasFile"] as? Bool == true || inner["isVoice"] as? Bool == true {
+            var o = inner
+            if o["fileKey"] == nil { o["fileKey"] = inner["fileEncKey"] }
+            if inner["isVoice"] as? Bool == true { o["fileName"] = o["fileName"] ?? "voice.aac"; o["fileType"] = o["fileType"] ?? "audio/aac" }
+            groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: inner["caption"] as? String ?? "", ts: ts,
+                                              replyTo: inner["replyTo"] as? String, file: Attachment.from(o)))
+            return true
+        }
         if let text = inner["text"] as? String {
             groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String,
                                               poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json))

@@ -62,6 +62,21 @@ enum GroupMessenger {
                         me: me, relays: relays)
     }
 
+    // A file or a voice message to the group (GroupManager.encryptGroupFileMessage /
+    // encryptGroupVoiceMessage): its fields with the key as "fileEncKey" and an empty IV.
+    static func sendFile(_ a: Attachment, caption: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
+                         me: Identity, relays: RelayPool) async -> Bool {
+        var inner: [String: Any] = ["senderId": me.id, "fileEncKey": a.key ?? "", "fileEncIv": ""]
+        if let url = a.url { inner["fileUrl"] = url }
+        if a.isVoice {
+            inner["isVoice"] = true; inner["voiceDur"] = a.duration ?? 0
+        } else {
+            for (k, v) in a.fields(caption: caption) where !["fileKey", "hasFile"].contains(k) { inner[k] = v }
+            inner["hasFile"] = true
+        }
+        return await sendInner(inner, groupId: gid, members: members, messageId: messageId, ts: ts, me: me, relays: relays)
+    }
+
     // Delivery receipt for a group message, to every member as soon as it arrives
     // (CouraInitializer.sendGroupDeliveryReceipt): each one records it, the author shows the ticks.
     static func sendDeliveryReceipt(for messageId: String, groupId gid: String, members: [String],

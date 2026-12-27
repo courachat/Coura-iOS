@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // A group conversation, as Android's GroupChatScreen: the header (group avatar, name, member count),
 // COURA's wallpaper, the bubbles with the sender's name in their color, the writing bar.
@@ -25,6 +26,14 @@ struct GroupChatView: View {
     @State private var searchPos = 0
     @State private var pickDate = false
     @State private var showCallMenu = false
+    @State private var showAttach = false
+    @State private var showGallery = false
+    @State private var showFiles = false
+    @State private var showCamera = false
+    @State private var newPoll = false
+    @State private var galleryItems: [PhotosPickerItem] = []
+    @State private var viewing: Attachment?
+    @State private var sharingFile: URL?
     @State private var choosing = false
     @ObservedObject private var calls = GroupCallEngine.shared
     @ObservedObject private var polls = PollStore.shared
@@ -134,13 +143,27 @@ struct GroupChatView: View {
             }
             if let t = replyTarget { ReplyComposerBar(author: author(t), preview: t.text) { replyTarget = nil } }
             if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
-            InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() })
+            InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
+                     onAttach: { showAttach = true }, onCamera: { showCamera = true },
+                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
         .overlay {
+            if showAttach {
+                AttachSheet(onPick: { id in
+                    showAttach = false
+                    switch id {
+                    case "gallery": showGallery = true
+                    case "files": showFiles = true
+                    case "camera": showCamera = true
+                    case "poll": newPoll = true
+                    default: break
+                    }
+                }, onClose: { showAttach = false })
+            }
             if showCallMenu {
                 GroupCallMenu(onClose: { showCallMenu = false }) { id in
                     showCallMenu = false
@@ -189,6 +212,33 @@ struct GroupChatView: View {
             if let id = pinAsk {
                 PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in pinAsk = nil; setPin(id, pinned: true, dur: dur) }
             }
+        }
+        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: galleryItems) { _, items in
+            guard !items.isEmpty else { return }
+            galleryItems = []
+            Task { for item in items { if let (d, n, m) = await loadPicked(item) { sendFile(d, name: n, mime: m) } } }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
+                .ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $newPoll) {
+            NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
+        }
+        .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
+            if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
         }
         .fullScreenCover(isPresented: $choosing) {
             GroupCallSelectView(members: (group?.members ?? []).filter { $0 != account.couraId }, nameOf: displayName,
@@ -332,7 +382,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, poll: m.poll),
+                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -342,6 +392,7 @@ struct GroupChatView: View {
                                       DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
                                   },
                                   pinnedMark: groups.group(groupId)?.pinnedIds().contains(m.id) == true,
+                                  onFile: selected.isEmpty ? { openFile(m) } : nil,
                                   myId: account.couraId,
                                   pollVotes: m.poll == nil ? [] : PollStore.shared.votes("g:" + groupId, m.id),
                                   onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) })
@@ -365,6 +416,51 @@ struct GroupChatView: View {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if selected.isEmpty { selected.insert(m.id) }
             }
+        }
+    }
+
+    // A file: fetched first; then a photo or a video opens here, anything else in another app.
+    private func openFile(_ m: GroupStore.Message) {
+        guard let f = m.file else { return }
+        guard let url = f.localURL, FileManager.default.fileExists(atPath: url.path) else {
+            let mid = m.id, gid = groupId
+            MediaDownloads.shared.fetch(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
+            return
+        }
+        if f.kind == "image" || f.kind == "video" { viewing = f } else if f.kind != "audio" { sharingFile = url }
+    }
+
+    // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
+        guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if !caption.isEmpty { draft = "" }
+        let msgId = UUID().uuidString.lowercased()
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+        let members = group.members, gid = groupId
+        Task {
+            guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local), group: gid)
+            guard let up = await FileSender.upload(local, accountSk: sk) else { groups.setStatus("error", message: msgId, group: gid); return }
+            let ok = await GroupMessenger.sendFile(up, caption: caption, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool())
+            groups.setFile(up, message: msgId, group: gid)
+            groups.setStatus(ok ? "sent" : "error", message: msgId, group: gid)
+        }
+    }
+
+    // A poll to the group (Android sendGroupPoll).
+    private func sendPoll(_ spec: PollSpec) {
+        guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let msgId = UUID().uuidString.lowercased()
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let text = spec.fallbackText
+        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", poll: spec.json), group: groupId)
+        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+        let members = group.members, gid = groupId
+        Task {
+            let ok = await GroupMessenger.sendText(text, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool(), poll: spec.dict)
+            groups.setStatus(ok ? "sent" : "error", message: msgId, group: gid)
         }
     }
 
