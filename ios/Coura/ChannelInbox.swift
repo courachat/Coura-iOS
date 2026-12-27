@@ -296,6 +296,7 @@ struct ChannelMembersView: View {
     @State private var selected: String?
     @State private var naming: String?
     @State private var removing: String?
+    @State private var showAll = false
 
     var body: some View {
         let c = store.channel(channelId)
@@ -313,7 +314,7 @@ struct ChannelMembersView: View {
             Divider().overlay(Palette.border)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(members, id: \.pk) { m in
+                    ForEach(showAll ? members : Array(members.prefix(5)), id: \.pk) { m in
                         let admin = (c?.admins ?? []).contains { $0.pk == m.pk && $0.until == nil }
                         let blocked = (c?.blocked ?? []).contains(m.pk)
                         HStack(spacing: 12) {
@@ -328,6 +329,15 @@ struct ChannelMembersView: View {
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
                         .onTapGesture { selected = m.pk }
+                    }
+                    // Five at first, the rest on demand (Android SeeMoreRow).
+                    if !showAll && members.count > 5 {
+                        Button { showAll = true } label: {
+                            Text(String(format: String(localized: "See more (%lld)", bundle: AppLanguage.bundle), members.count - 5))
+                                .font(roboto(15, .medium)).foregroundStyle(Palette.accentBlue)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 12)
+                        }
+                        .buttonStyle(.plain)
                     }
                     // A wave of newcomers, out at once (Android removeMembersSince).
                     if c?.isRoom != true && !members.isEmpty {
