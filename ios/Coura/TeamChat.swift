@@ -10,6 +10,8 @@ struct ChannelDm: Codable, Identifiable, Equatable {
     let fromCreator: Bool
     let ts: Int64
     var status: String     // sending, sent, failed; received
+    // On the creator's side: the member this message is with.
+    var member: String? = nil
 }
 
 enum OfficialChannel {

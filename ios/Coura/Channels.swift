@@ -532,6 +532,7 @@ struct ChannelView: View {
     @State private var pictureItem: PhotosPickerItem?
     @State private var pictureCrop: UIImage?
     @State private var pickingPicture = false
+    @State private var showInbox = false
 
     private var mine: Bool { ChannelCreator.isMine(channelId) }
 
@@ -615,6 +616,7 @@ struct ChannelView: View {
             if mine { await ChannelCreator.admit(channelId); await ChannelSocial.sync(channelId) } else { await ChannelEngine.sync(channelId) }
         }
         .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
+        .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }
@@ -653,7 +655,7 @@ struct ChannelView: View {
         .overlay {
             if menu {
                 let commentsOn = c?.commentsOpen ?? true
-                DropdownMenuView(items: (mine ? [("share", "Share the link"), ("file", "Files")] : [])
+                DropdownMenuView(items: (mine ? [("share", "Share the link"), ("file", "Files")] + (c?.isRoom == true ? [] : [("inbox", "Messages")]) : [])
                                  + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
                                  + (mine && c?.isRoom != true ? [("comments", commentsOn ? "Close comments" : "Open comments")] : [])
                                  + (mine ? [] : [("leave", "Leave channel")]),
@@ -661,6 +663,7 @@ struct ChannelView: View {
                     menu = false
                     if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
                     if id == "file" { importing = true }
+                    if id == "inbox" { showInbox = true }
                     if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
                     if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
                     if id == "leave" { confirmLeave = true }
