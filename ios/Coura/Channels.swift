@@ -29,10 +29,16 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var seenCount: Int? = nil
     // A long post (§5.1) still showing its beginning: where its whole text is ({u, k}).
     var longRef: String? = nil
-    var shownText: String {
-        let code = AppLanguage.locale.language.languageCode?.identifier ?? "en"
-        if lang == code { return text }
-        return langs?[code] ?? text
+    var shownText: String { shown(nil).text }
+    // Every version, the main one first: (language code, text); the main one's code may be empty.
+    var versions: [(code: String, text: String)] {
+        [(lang ?? "", text)] + (langs ?? [:]).filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+    // The version to show: the language chosen for the channel, else the phone's, else the main one.
+    func shown(_ preferred: String?) -> (code: String, text: String) {
+        let wanted = preferred ?? AppLanguage.locale.language.languageCode?.identifier ?? "en"
+        return versions.first { $0.code == wanted } ?? versions[0]
     }
 }
 
@@ -85,6 +91,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var closedByMe: Bool? = nil
     // Posts in several languages (§5.1, meta "multilang").
     var multiLang: Bool? = nil
+    // The reader's chosen language for this channel's multilingual posts (the globe under a post).
+    var preferredLang: String? = nil
     var dmVoice: Bool? = nil
     // The staff key an administrator was given, to count receipts (§5.9).
     var staffSk: Data? = nil
@@ -910,7 +918,7 @@ struct ChannelView: View {
                         .buttonStyle(.plain)
                     }
                     if !p.text.isEmpty {
-                        Text(linkified(p.shownText, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        Text(linkified(p.shown(c.preferredLang).text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
                             .padding(.horizontal, 12).padding(.top, 8)
                         // The rest of a long post, from a server its author chose: on a tap.
                         if p.longRef != nil {
@@ -927,6 +935,13 @@ struct ChannelView: View {
                     if c.sign == true, let a = p.author, a != channelId, let n = c.admins?.first(where: { $0.pk == a })?.name, !n.isEmpty {
                         Text(n).font(roboto(11, .semibold)).foregroundStyle(Palette.textWhite.opacity(0.7))
                         Spacer()
+                    }
+                    // A multilingual post: the language shown; a tap lists every version.
+                    if p.versions.count >= 2 {
+                        LanguageChip(versions: p.versions.map(\.code), shown: p.shown(c.preferredLang).code) { code in
+                            if var ch = ChannelStore.shared.channel(channelId) { ch.preferredLang = code; ChannelStore.shared.upsert(ch) }
+                        }
+                        .padding(.trailing, 4)
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
                     Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
@@ -1021,5 +1036,35 @@ struct ChannelView: View {
             ChannelStore.shared.upsert(c)
             if done.kind == "image" || done.kind == "video" { viewing = done }
         }
+    }
+}
+
+// Under a multilingual post (Android LanguageChip): "🌐 FR", a globe (languages, not an online
+// translation tool). A tap lists every version by its own name; the one picked stays for the channel.
+struct LanguageChip: View {
+    let versions: [String]
+    let shown: String
+    let onPick: (String) -> Void
+    @State private var open = false
+    var body: some View {
+        Button { open = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(Palette.accentBlue)
+                Text((shown.isEmpty ? "?" : shown).uppercased()).font(roboto(11, .bold)).foregroundStyle(Palette.accentBlue)
+            }
+            .padding(.horizontal, 5).padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .confirmationDialog(String(localized: "Languages of the post", bundle: AppLanguage.bundle), isPresented: $open, titleVisibility: .visible) {
+            ForEach(versions, id: \.self) { code in
+                Button((code == shown ? "✓ " : "") + Self.ownName(code)) { if code != shown { onPick(code) } }
+            }
+        } message: { Text("Translations made by the channel.") }
+    }
+    // A language by its own name (Français, Русский, English), as a reader of it recognizes it.
+    static func ownName(_ code: String) -> String {
+        guard !code.isEmpty else { return "?" }
+        let l = Locale(identifier: code)
+        return (l.localizedString(forLanguageCode: code) ?? code).capitalized(with: l)
     }
 }
