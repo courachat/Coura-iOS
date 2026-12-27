@@ -294,6 +294,13 @@ enum ChannelEngine {
         return nil
     }
 
+    // The creator deleted the channel or destroyed the room: a toast as it goes (Android
+    // onChannelDeleted / onRoomDestroyed).
+    static func toastGone(_ c: ChannelRec) {
+        Toast.shared.show(c.isRoom ? String(localized: "This room was destroyed by its creator", bundle: AppLanguage.bundle)
+                                   : String(localized: "This channel was deleted by its creator", bundle: AppLanguage.bundle))
+    }
+
     // Leaving: the leave packet to the creator, then the channel goes from this phone (§6).
     static func leave(_ id: String) async {
         guard let c = ChannelStore.shared.channel(id) else { return }
@@ -375,6 +382,7 @@ enum ChannelEngine {
                     if isNew { Notifier.shared.message(conversation: id, sender: c.name, text: text, muted: c.muted) }
                 }
             case "removed", "closed":
+                if item["t"] as? String == "closed" { ChannelEngine.toastGone(c) }
                 ChannelStore.shared.remove(id); return
             default: break
             }
@@ -485,7 +493,10 @@ enum ChannelEngine {
                 c.retention = (item["retention"] as? NSNumber)?.intValue ?? c.retention
                 c.since = (item["since"] as? NSNumber)?.int64Value ?? c.since
                 if let r = item["relays"] as? [String] { c.relays = r }
-                if item["closed"] as? Bool == true { ChannelStore.shared.remove(id); return }
+                if item["closed"] as? Bool == true {
+                    if !ChannelCreator.isMine(id) { ChannelEngine.toastGone(c) }
+                    ChannelStore.shared.remove(id); return
+                }
             case "post":
                 guard !c.posts.contains(where: { $0.id == inner.id }), at > (c.clearedBefore ?? 0) else { continue }
                 let text = String((item["text"] as? String ?? "").prefix(20000))
@@ -784,9 +795,13 @@ struct ChannelView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         let posts = (c?.posts ?? []).filter { !$0.deleted && (query.isEmpty || $0.shownText.localizedCaseInsensitiveContains(query) || $0.files.contains { $0.name.localizedCaseInsensitiveContains(query) }) }
+                        // Android's encryption notice at the top of the channel.
+                        EncryptionBanner(text: "End-to-end encrypted channel. Only the people in this channel can read the posts. Every subscriber appears under a pseudonym: nobody, not even the creator, sees your COURA ID.")
+                            .padding(.top, 4)
                         if posts.isEmpty {
-                            Text("No recent posts. New ones will appear here.").font(roboto(14)).foregroundStyle(Palette.textMuted)
-                                .frame(maxWidth: .infinity).padding(.top, 40)
+                            Text(LocalizedStringKey(c?.joinState == "pending" && !mine ? "Your request was sent. You will see the posts once the creator accepts it." : "No recent posts. New ones will appear here."))
+                                .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity).padding(.top, 40).padding(.horizontal, 24)
                         }
                         ForEach(posts) { p in
                             if let c { postBubble(p, c).id(p.id) }
