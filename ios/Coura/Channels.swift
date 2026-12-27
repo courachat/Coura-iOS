@@ -93,6 +93,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var multiLang: Bool? = nil
     // The reader's chosen language for this channel's multilingual posts (the globe under a post).
     var preferredLang: String? = nil
+    // "Clear content": posts up to this time are gone from this device; new ones keep arriving.
+    var clearedBefore: Int64? = nil
     // Posts pinned at the top by the channel or an administrator: post id → [pinned 0/1, at ms, until ms (0: always)].
     var pins: [String: [Int64]]? = nil
     var pinnedIds: [String] {
@@ -462,7 +464,7 @@ enum ChannelEngine {
                 if let r = item["relays"] as? [String] { c.relays = r }
                 if item["closed"] as? Bool == true { ChannelStore.shared.remove(id); return }
             case "post":
-                guard !c.posts.contains(where: { $0.id == inner.id }) else { continue }
+                guard !c.posts.contains(where: { $0.id == inner.id }), at > (c.clearedBefore ?? 0) else { continue }
                 let text = String((item["text"] as? String ?? "").prefix(20000))
                 let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
                 let poll = PollSpec.parse(item["poll"] as? [String: Any])?.json
@@ -668,6 +670,9 @@ struct ChannelView: View {
     @State private var searching = false
     @State private var query = ""
     @State private var editingPost: ChannelPost?
+    @State private var page: String?
+    @State private var confirmClear = false
+    @State private var confirmDelete = false
 
     var body: some View {
         decorated(main)
@@ -679,13 +684,16 @@ struct ChannelView: View {
 
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
         let commentsOn = c?.commentsOpen ?? true
-        var items: [(String, String)] = []
+        var items: [(String, String)] = [("search", "Search"), ("info", "Channel info")]
+        if mine { items.append(("stats", "Statistics")) }
         if mine || c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
         if staff { items.append(("file", "Files")) }
         if mine && c?.isRoom != true { items += [("inbox", "Messages"), ("members", "Members")] }
         items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
         if mine && c?.isRoom != true { items.append(("comments", commentsOn ? "Close comments" : "Open comments")) }
-        if mine { items.append(("approve", "Approve new subscribers")) } else { items.append(("leave", "Leave channel")) }
+        if mine { items.append(("approve", "Approve new subscribers")) }
+        items += [("clear", "Clear content"), ("fingerprint", "Channel fingerprint")]
+        items.append(mine ? ("delete", "Delete channel") : ("leave", "Leave channel"))
         return items
     }
 
@@ -813,6 +821,25 @@ struct ChannelView: View {
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
         .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $postLang, versions: $postLangs) }
+        .navigationDestination(item: $page) { p in
+            if p == "stats" { ChannelStatsView(channelId: channelId) } else { ChannelFingerprintView(channelId: channelId) }
+        }
+        .overlay {
+            if confirmClear {
+                DeleteConfirmDialog(title: "Clear content", message: "Posts will be cleared from this device. New posts will keep arriving.",
+                                    confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
+                    confirmClear = false
+                    if var ch = store.channel(channelId) { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
+                }
+            }
+            if confirmDelete {
+                DeleteConfirmDialog(title: "Delete channel", message: "The channel and its posts will disappear for all subscribers too. This cannot be undone.",
+                                    onCancel: { confirmDelete = false }) {
+                    confirmDelete = false
+                    Task { await ChannelCreator.closeChannel(channelId); dismiss() }
+                }
+            }
+        }
         .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { searching = true }) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
@@ -871,6 +898,11 @@ struct ChannelView: View {
                 if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
                 if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
                 if id == "leave" { confirmLeave = true }
+                if id == "search" { searching = true }
+                if id == "info" { showInfo = true }
+                if id == "stats" || id == "fingerprint" { page = id }
+                if id == "clear" { confirmClear = true }
+                if id == "delete" { confirmDelete = true }
             }
         }
         if let p = postMenu {
