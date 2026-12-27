@@ -606,6 +606,8 @@ struct ChannelView: View {
     @State private var postLang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
     @State private var postLangs: [String: String] = [:]
     @State private var langsSheet = false
+    @State private var searching = false
+    @State private var query = ""
     @State private var editingPost: ChannelPost?
 
     var body: some View {
@@ -663,10 +665,18 @@ struct ChannelView: View {
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
             if mine { ChannelRequestsBanner(channelId: channelId) }
+            if searching {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Palette.textMuted)
+                    TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                    Button { searching = false; query = "" } label: { Image(systemName: "xmark").foregroundStyle(Palette.textMuted) }
+                }
+                .padding(10).background(Palette.bgDark2)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        let posts = (c?.posts ?? []).filter { !$0.deleted }
+                        let posts = (c?.posts ?? []).filter { !$0.deleted && (query.isEmpty || $0.shownText.localizedCaseInsensitiveContains(query) || $0.files.contains { $0.name.localizedCaseInsensitiveContains(query) }) }
                         if posts.isEmpty {
                             Text("No recent posts. New ones will appear here.").font(roboto(14)).foregroundStyle(Palette.textMuted)
                                 .frame(maxWidth: .infinity).padding(.top, 40)
@@ -735,7 +745,7 @@ struct ChannelView: View {
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
         .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $postLang, versions: $postLangs) }
-        .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }) }
+        .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { searching = true }) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }

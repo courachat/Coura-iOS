@@ -54,6 +54,7 @@ extension ChannelCreator {
 struct ChannelInfoView: View {
     let channelId: String
     let onRemoved: () -> Void
+    var onSearch: () -> Void = {}
     @ObservedObject var store = ChannelStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var page: String?
@@ -111,6 +112,10 @@ struct ChannelInfoView: View {
                     }
                     InfoSectionTitle(text: "Tools")
                     InfoCard {
+                        if !room {
+                            row("mi_search", "Search") { dismiss(); onSearch() }
+                            divider
+                        }
                         if mine || c?.adminLink != nil || c?.share == true {
                             row("coura_share", room ? "Share room" : "Share channel") { page = "share" }
                             divider
