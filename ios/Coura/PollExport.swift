@@ -48,7 +48,9 @@ enum PollExport {
             func attrs(_ size: CGFloat, _ color: UIColor, _ bold: Bool) -> [NSAttributedString.Key: Any] {
                 [.font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size), .foregroundColor: color]
             }
-            func text(_ t: String, _ size: CGFloat, _ color: UIColor = dark, bold: Bool = false, x: CGFloat = margin, w: CGFloat = width, after: CGFloat = 6) {
+            // Defaults resolved inside: a nested function's default values cannot use the locals around it.
+            func text(_ t: String, _ size: CGFloat, _ colorIn: UIColor? = nil, bold: Bool = false, x xIn: CGFloat? = nil, w wIn: CGFloat? = nil, after: CGFloat = 6) {
+                let color = colorIn ?? dark, x = xIn ?? margin, w = wIn ?? width
                 let s = NSAttributedString(string: t, attributes: attrs(size, color, bold))
                 let h = ceil(s.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil).height)
                 if y + h > pageH - margin { ctx.beginPage(); y = margin }

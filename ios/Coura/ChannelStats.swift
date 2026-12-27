@@ -267,7 +267,8 @@ struct ChannelStatsView: View {
         return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: w, height: h)).pdfData { ctx in
             ctx.beginPage()
             var y = m
-            func line(_ t: String, _ size: CGFloat, _ color: UIColor = dark, bold: Bool = false, after: CGFloat = 6) {
+            func line(_ t: String, _ size: CGFloat, _ colorIn: UIColor? = nil, bold: Bool = false, after: CGFloat = 6) {
+                let color = colorIn ?? dark
                 let s = NSAttributedString(string: t, attributes: [.font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size), .foregroundColor: color])
                 let r = s.boundingRect(with: CGSize(width: w - 2 * m, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil)
                 if y + r.height > h - m { ctx.beginPage(); y = m }
