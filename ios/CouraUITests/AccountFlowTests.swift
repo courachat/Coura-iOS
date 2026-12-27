@@ -28,6 +28,8 @@ final class AccountFlowTests: XCTestCase {
         shot("new-account")
 
         app.buttons["savedCode"].tap()
+        // The optional name, skipped.
+        if app.buttons["skipName"].waitForExistence(timeout: 5) { shot("display-name"); app.buttons["skipName"].tap() }
         XCTAssertTrue(app.descendants(matching: .any)["homeId"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.descendants(matching: .any)["homeId"].label, createdId)
         shot("home")

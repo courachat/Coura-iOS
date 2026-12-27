@@ -129,6 +129,8 @@ final class Inbox: ObservableObject {
                 }
             // Remote destruction: only from this account itself (whoever holds its recovery code).
             case "remote_wipe_command" where env.from == myId:
+                // A recovery spares the phone it was made on.
+                if let spare = env.payload["excludeDeviceId"] as? String, spare == DeviceId.current { continue }
                 wipeCommands.append((env.payload["ts"] as? NSNumber)?.int64Value ?? 0)
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }

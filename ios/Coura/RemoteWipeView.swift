@@ -93,14 +93,17 @@ struct RemoteWipeView: View {
 
     // The account behind the code, sealed to itself (with its post-quantum layer), as Android
     // sendRemoteWipeCommand. Also tells whether that key was ever seen on the relays.
-    static func sendCommand(code: String, activity: @escaping (Bool) -> Void) async -> Bool {
+    // excludeDevice: the phone to spare (set only by an account recovery, never from this screen).
+    static func sendCommand(code: String, excludeDevice: String? = nil, activity: @escaping (Bool) -> Void) async -> Bool {
         guard let identity = try? await Task.detached(operation: { try couraDeriveIdentityFromRecoveryCode(code: Account.format(code)) }).value else {
             return false
         }
         let relays = RelayPool()
         let seen = await relays.query(["authors": [identity.pubkeyHex], "limit": 1], timeout: 5)
         activity(!seen.isEmpty)
-        let content = jsonString(["type": "remote_wipe_command", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
+        var command: [String: Any] = ["type": "remote_wipe_command", "ts": Int64(Date().timeIntervalSince1970 * 1000)]
+        if let excludeDevice { command["excludeDeviceId"] = excludeDevice }
+        let content = jsonString(command)
         guard let kem = try? couraEnvelopeKemPublic(accountSk: identity.privkey),
               let wrap = try? Messenger.giftWrap(content, senderPrivkey: identity.privkey, senderPubkeyHex: identity.pubkeyHex,
                                                  recipientPubkeyHex: identity.pubkeyHex, recipientKem: kem) else { return false }
