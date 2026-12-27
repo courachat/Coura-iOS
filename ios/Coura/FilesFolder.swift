@@ -35,9 +35,12 @@ func readFolder(_ root: URL) -> FolderContent? {
 
 // A path from inside an archive, made safe to write: no "..", no absolute path, no empty parts.
 func safeArchivePath(_ raw: String) -> String? {
-    let parts = raw.replacingOccurrences(of: "\\", with: "/").split(separator: "/")
-        .map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && $0 != "." && $0 != ".." }
-        .map { String($0.prefix(120)) }
+    var parts: [String] = []
+    for p in raw.replacingOccurrences(of: "\\", with: "/").split(separator: "/") {
+        let s = String(p)
+        if s.trimmingCharacters(in: .whitespaces).isEmpty || s == "." || s == ".." { continue }
+        parts.append(String(s.prefix(120)))
+    }
     return parts.isEmpty ? nil : parts.joined(separator: "/")
 }
 
