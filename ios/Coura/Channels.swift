@@ -560,6 +560,7 @@ struct ChannelView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
+            if mine { ChannelRequestsBanner(channelId: channelId) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -658,12 +659,14 @@ struct ChannelView: View {
                 DropdownMenuView(items: (mine ? [("share", "Share the link"), ("file", "Files")] + (c?.isRoom == true ? [] : [("inbox", "Messages")]) : [])
                                  + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
                                  + (mine && c?.isRoom != true ? [("comments", commentsOn ? "Close comments" : "Open comments")] : [])
+                                 + (mine ? [("approve", "Approve new subscribers")] : [])
                                  + (mine ? [] : [("leave", "Leave channel")]),
                                  danger: ["leave"], onClose: { menu = false }) { id in
                     menu = false
                     if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
                     if id == "file" { importing = true }
                     if id == "inbox" { showInbox = true }
+                    if id == "approve" { let on = ChannelCreator.own(channelId)?.approve != true; if on { Toast.shared.show("People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.") }; Task { await ChannelCreator.setApproval(channelId, on: on) } }
                     if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
                     if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
                     if id == "leave" { confirmLeave = true }

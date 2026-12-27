@@ -13,6 +13,9 @@ struct ChannelOwn: Codable, Equatable {
     var answered: [String] = []        // join packets answered, by throwaway key
     var commentsOpen = true
     var lastJoinScan: Int64 = 0
+    // Approval (§6): newcomers wait here until accepted or declined.
+    var approve: Bool? = nil
+    var pending: [OwnMember]? = nil
 }
 struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool }
 struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
@@ -40,7 +43,7 @@ enum ChannelCreator {
 
     // A new channel: its keys, meta and permanent link; the link to share.
     static func create(name: String, about: String, retention: Int, comments: Bool, accountSk: Data,
-                       roomSecs: Int64 = 0, maxMembers: Int = 0, share: Bool = false, voice: Bool = true) async -> String? {
+                       roomSecs: Int64 = 0, maxMembers: Int = 0, share: Bool = false, voice: Bool = true, approve: Bool = false) async -> String? {
         let channel = couraChannelRandomKeypair()
         let staff = couraChannelRandomKeypair()
         let contentKey = couraChannelRandomContentKey()
@@ -58,7 +61,7 @@ enum ChannelCreator {
             rec.share = share; rec.voice = voice
         }
         ChannelStore.shared.upsert(rec)
-        save(rec.id, ChannelOwn(channelSk: channel.secret, staffSk: staff.secret, staffPk: staff.publicHex, links: [], members: [], commentsOpen: comments && roomSecs == 0))
+        save(rec.id, ChannelOwn(channelSk: channel.secret, staffSk: staff.secret, staffPk: staff.publicHex, links: [], members: [], commentsOpen: comments && roomSecs == 0, approve: approve))
         await publishMeta(rec.id)
         return await createLink(rec.id, kind: "permanent", expiresAt: 0)
     }
@@ -128,6 +131,7 @@ enum ChannelCreator {
         if let end = c.endsAt { item["room"] = true; item["ends_at"] = end }
         if full { item["full"] = true }
         if l.kind == "single" { item["single"] = true; item["used"] = false }
+        if o.approve == true { item["approval"] = true }
         if !closed {
             item["relays"] = c.relays
             item["preview"] = ["name": c.name, "about": c.about]
@@ -182,6 +186,16 @@ enum ChannelCreator {
                 if let max = c.maxMembers, max > 0, !o.members.contains(where: { $0.pk == j.memberPkHex }), o.members.count + 1 >= max { continue }
                 guard let pq = try? couraChannelMemberEncapsulate(channelSk: o.channelSk, memberPkHex: j.memberPkHex, kemPk: j.kemPk) else { continue }
                 let now = ChannelEngine.now()
+                // Approval: the newcomer waits for the creator's answer.
+                if o.approve == true && !o.members.contains(where: { $0.pk == j.memberPkHex }) {
+                    var p = o.pending ?? []
+                    p.removeAll { $0.pk == j.memberPkHex }
+                    p.append(OwnMember(pk: j.memberPkHex, joinedAt: now, pq: pq.conv, kemCt: pq.kemCt, joinTs: Int64(j.ts)))
+                    o.pending = p
+                    save(id, o)
+                    Notifier.shared.message(conversation: id, sender: c.name, text: String(localized: "New request to join", bundle: AppLanguage.bundle), muted: false)
+                    continue
+                }
                 o.members.removeAll { $0.pk == j.memberPkHex }
                 o.members.append(OwnMember(pk: j.memberPkHex, joinedAt: now, pq: pq.conv, kemCt: pq.kemCt, joinTs: Int64(j.ts)))
                 save(id, o)
@@ -190,6 +204,42 @@ enum ChannelCreator {
         }
         o.lastJoinScan = ChannelEngine.now()
         save(id, o)
+    }
+
+    // Accepted: a member now, with its welcome (a full room takes no one more).
+    static func approve(_ id: String, memberPk: String) async {
+        guard let c = ChannelStore.shared.channel(id), var o = own(id), let m = o.pending?.first(where: { $0.pk == memberPk }) else { return }
+        if let max = c.maxMembers, max > 0, o.members.count + 1 >= max { return }
+        o.pending?.removeAll { $0.pk == memberPk }
+        var joined = m
+        joined.joinedAt = ChannelEngine.now()
+        o.members.removeAll { $0.pk == memberPk }
+        o.members.append(joined)
+        save(id, o)
+        await welcome(c, o, memberPk: memberPk)
+    }
+
+    // Declined: told so, under its hybrid key.
+    static func decline(_ id: String, memberPk: String) async {
+        guard let c = ChannelStore.shared.channel(id), var o = own(id), let m = o.pending?.first(where: { $0.pk == memberPk }),
+              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: memberPk) else { return }
+        o.pending?.removeAll { $0.pk == memberPk }
+        save(id, o)
+        let t = ChannelEngine.now()
+        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(["t": "refused", "reason": "declined"]), createdAt: UInt64(t),
+                                            publishedAt: UInt64(t), convKey: m.pq, tag: tag, expiration: nil, kemCt: m.kemCt, staffTagKey: nil, powBits: 0)
+        else { return }
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+
+    // Approval on or off; turning it off accepts those still waiting.
+    static func setApproval(_ id: String, on: Bool) async {
+        guard var o = own(id) else { return }
+        o.approve = on
+        save(id, o)
+        for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) }
+        if !on { for m in o.pending ?? [] { await approve(id, memberPk: m.pk) } }
     }
 
     private static func welcome(_ c: ChannelRec, _ o: ChannelOwn, memberPk: String) async {

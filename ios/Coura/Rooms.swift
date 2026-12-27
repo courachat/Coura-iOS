@@ -81,6 +81,7 @@ struct RoomView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
+            if ChannelCreator.isMine(channelId) { ChannelRequestsBanner(channelId: channelId) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 4) {
@@ -127,11 +128,13 @@ struct RoomView: View {
             if menu {
                 let canShare = ChannelCreator.isMine(channelId) || c?.share == true
                 DropdownMenuView(items: (canShare ? [("share", "Share the link")] : []) + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
+                                 + (ChannelCreator.isMine(channelId) ? [("approve", "Approve new participants")] : [])
                                  + (ChannelCreator.isMine(channelId) ? [] : [("leave", "Leave channel")]),
                                  danger: ["leave"], onClose: { menu = false }) { id in
                     menu = false
                     if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
                     if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
+                    if id == "approve" { let on = ChannelCreator.own(channelId)?.approve != true; if on { Toast.shared.show("Nobody joins the room until you accept them.") }; Task { await ChannelCreator.setApproval(channelId, on: on) } }
                     if id == "leave" { confirmLeave = true }
                 }
             }
@@ -188,6 +191,7 @@ struct NewRoomView: View {
     @State private var maxMembers = 0
     @State private var share = false
     @State private var voice = true
+    @State private var approve = false
     @State private var creating = false
     private let durations: [(Int64, LocalizedStringKey)] = [(6 * 3600, "6 hours"), (86_400, "24 hours"), (7 * 86_400, "7 days"), (15 * 86_400, "15 days"), (30 * 86_400, "30 days")]
 
@@ -230,6 +234,8 @@ struct NewRoomView: View {
                     .padding(14)
                     Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 14)
                     switchRow("Allow participants to share the link", nil, $share)
+                    Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 14)
+                    switchRow("Approve new participants", "Nobody joins the room until you accept them.", $approve)
                 }
                 InfoSectionTitle(text: "Messages")
                 InfoCard {
@@ -281,7 +287,7 @@ struct NewRoomView: View {
         Task {
             if let _ = await ChannelCreator.create(name: name.trimmingCharacters(in: .whitespaces), about: about.trimmingCharacters(in: .whitespacesAndNewlines),
                                                   retention: 5, comments: false, accountSk: sk, roomSecs: duration, maxMembers: maxMembers,
-                                                  share: share, voice: voice),
+                                                  share: share, voice: voice, approve: approve),
                let id = ChannelStore.shared.channels.last?.id {
                 onCreated(id)
             } else {

@@ -195,3 +195,69 @@ struct CreatorDmView: View {
         }
     }
 }
+
+// The creator's waiting requests (approval, §6): a banner over the posts, opening the list.
+struct ChannelRequestsBanner: View {
+    let channelId: String
+    @State private var showList = false
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let n = ChannelCreator.own(channelId)?.pending?.count ?? 0
+            if n > 0 {
+                Button { showList = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.badge.plus").font(.system(size: 15))
+                        Text(String(format: String(localized: "Requests to join: %lld", bundle: AppLanguage.bundle), n)).font(roboto(14, .semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Palette.accentBlue)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("channelRequests")
+            }
+        }
+        .sheet(isPresented: $showList) { ChannelRequestsView(channelId: channelId).presentationDetents([.medium, .large]) }
+    }
+}
+
+struct ChannelRequestsView: View {
+    let channelId: String
+    @State private var pending: [OwnMember] = []
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Requests").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).padding(20)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(pending, id: \.pk) { m in
+                        HStack(spacing: 12) {
+                            ProfileAvatar(id: m.pk, name: roomPseudonym(m.pk), size: 40, fontSize: 14)
+                            Text(roomPseudonym(m.pk)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
+                            Spacer()
+                            Button { act(m.pk, accept: false) } label: {
+                                Text("Decline").font(roboto(13, .medium)).foregroundStyle(Palette.textWhite)
+                                    .padding(.horizontal, 12).frame(height: 32).background(Capsule().fill(Palette.surfaceBg2))
+                            }
+                            Button { act(m.pk, accept: true) } label: {
+                                Text("Accept").font(roboto(13, .semibold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 12).frame(height: 32).background(Capsule().fill(Palette.appAccent))
+                            }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 8)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.bgDark2.ignoresSafeArea())
+        .onAppear { pending = ChannelCreator.own(channelId)?.pending ?? [] }
+    }
+
+    private func act(_ pk: String, accept: Bool) {
+        pending.removeAll { $0.pk == pk }
+        Task {
+            if accept { await ChannelCreator.approve(channelId, memberPk: pk) } else { await ChannelCreator.decline(channelId, memberPk: pk) }
+        }
+    }
+}
