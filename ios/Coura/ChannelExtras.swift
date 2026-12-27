@@ -120,7 +120,8 @@ extension ChannelCreator {
         if !b.contains(member) { b.append(member) }
         c.blocked = b
         ChannelStore.shared.upsert(c)
-        await publishMeta(id)
+        // A new key the blocked member does not get (Android blockMember).
+        await rotateKey(id)
     }
     // A file reference of a post (§5.1).
     static func fileRef(_ a: Attachment) -> [String: Any] {

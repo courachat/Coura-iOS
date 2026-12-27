@@ -45,7 +45,8 @@ enum ChannelInbox {
                   let ev = try? couraEventFromJson(json: jsonString(w)), let inner = try? couraChannelUnwrap(outer: ev, convKey: member.pq),
                   inner.pubkey == memberPk,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
-                  item["t"] as? String == "dm", !ChannelDms.list(id).contains(where: { $0.id == inner.id }) else { continue }
+                  item["t"] as? String == "dm", !ChannelDms.list(id).contains(where: { $0.id == inner.id }),
+                  !(own.dmBlocked ?? []).contains(memberPk) else { continue }
             let text = String((item["text"] as? String ?? "").prefix(4000))
             let names = ((item["files"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
             let shown = names.isEmpty ? text : (["📎 " + names.joined(separator: ", ")] + (text.isEmpty ? [] : [text])).joined(separator: "\n")
@@ -271,6 +272,7 @@ struct ChannelMembersView: View {
     @State private var members: [OwnMember] = []
     @State private var selected: String?
     @State private var naming: String?
+    @State private var removing: String?
 
     var body: some View {
         let c = store.channel(channelId)
@@ -304,6 +306,19 @@ struct ChannelMembersView: View {
                         .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
                         .onTapGesture { selected = m.pk }
                     }
+                    // A wave of newcomers, out at once (Android removeMembersSince).
+                    if c?.isRoom != true && !members.isEmpty {
+                        Button {
+                            Task {
+                                await ChannelCreator.removeMembersSince(channelId, since: ChannelEngine.now() - 24 * 3600)
+                                members = ChannelCreator.own(channelId)?.members ?? []
+                            }
+                        } label: {
+                            Text("Remove everyone who joined in the last 24 h").font(roboto(15)).foregroundStyle(Palette.danger)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -313,12 +328,27 @@ struct ChannelMembersView: View {
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
-                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin")] + (admin ? [("rename", "Rename")] : []) + [("block", "Block")], danger: ["block"],
+                let dmBlocked = (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(pk)
+                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin")] + (admin ? [("rename", "Rename")] : [])
+                                 + [("dm", dmBlocked ? "Unblock private messages" : "Block private messages"), ("remove", "Remove from channel"), ("block", "Block")],
+                                 danger: ["block", "remove"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
-                    if id == "admin" { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
+                    if id == "admin" {
+                        if !admin && (c?.admins ?? []).filter({ $0.until == nil }).count >= 20 { Toast.shared.show("20 administrators at most") }
+                        else { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
+                    }
                     if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
+                    if id == "dm" { ChannelCreator.setDmBlocked(channelId, memberPk: pk, blocked: !dmBlocked) }
+                    if id == "remove" { removing = pk }
                     if id == "rename" { naming = pk }
+                }
+            }
+            if let pk = removing {
+                DeleteConfirmDialog(title: "Remove from channel", message: "The channel will disappear from their app and the channel's current links will refuse them.",
+                                    confirmLabel: "Remove from channel", onCancel: { removing = nil }) {
+                    removing = nil
+                    Task { await ChannelCreator.removeMember(channelId, memberPk: pk); members = ChannelCreator.own(channelId)?.members ?? [] }
                 }
             }
             if let pk = naming {
@@ -385,7 +415,7 @@ enum AdminLinks {
                       let sk = Data(hexString: skHex), let pk = try? couraChannelPublicKey(secret: sk),
                       !o.links.contains(where: { $0.invitePk == pk }),
                       let kind = item["kind"] as? String, kind == "timed" || kind == "single" else { continue }
-                o.links.append(OwnLink(inviteSk: sk, invitePk: pk, kind: kind, expiresAt: (item["expires_at"] as? NSNumber)?.int64Value ?? 0, closed: false))
+                o.links.append(OwnLink(inviteSk: sk, invitePk: pk, kind: kind, expiresAt: (item["expires_at"] as? NSNumber)?.int64Value ?? 0, closed: false, createdAt: ChannelEngine.now()))
                 changed = true
             }
         }

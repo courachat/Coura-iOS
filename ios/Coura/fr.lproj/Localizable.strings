@@ -1966,3 +1966,4 @@
 "Reason: %@" = "Raison : %@";
 "⚠ Server: %@" = "⚠ Serveur : %@";
 "Exported %@" = "Exporté le %@";
+"Block private messages" = "Bloquer ses messages privés";

@@ -16,8 +16,12 @@ struct ChannelOwn: Codable, Equatable {
     // Approval (§6): newcomers wait here until accepted or declined.
     var approve: Bool? = nil
     var pending: [OwnMember]? = nil
+    // Removed members and when (§7.3): a link made before that time refuses them.
+    var removed: [String: Int64]? = nil
+    // Members whose private messages are blocked (they stay in the channel); this device only.
+    var dmBlocked: [String]? = nil
 }
-struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil }
+struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil; var createdAt: Int64? = nil }
 struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
 
 @MainActor
@@ -69,7 +73,7 @@ enum ChannelCreator {
     static func createLink(_ id: String, kind: String, expiresAt: Int64) async -> String? {
         guard let c = ChannelStore.shared.channel(id), var o = own(id) else { return nil }
         let invite = couraChannelRandomKeypair()
-        o.links.append(OwnLink(inviteSk: invite.secret, invitePk: invite.publicHex, kind: kind, expiresAt: expiresAt, closed: false))
+        o.links.append(OwnLink(inviteSk: invite.secret, invitePk: invite.publicHex, kind: kind, expiresAt: expiresAt, closed: false, createdAt: ChannelEngine.now()))
         save(id, o)
         await publishLinkItem(id, invitePk: invite.publicHex, closed: false)
         return (try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: invite.publicHex, expiresAt: UInt64(expiresAt),
@@ -199,6 +203,8 @@ enum ChannelCreator {
                       let j = try? couraChannelOpenJoin(inviteSk: l.inviteSk, sealed: content),
                       !o.answered.contains(j.ephPubHex), !j.kemPk.isEmpty else { continue }
                 o.answered.append(j.ephPubHex)
+                if (c.blocked ?? []).contains(j.memberPkHex) { continue }
+                if let r = o.removed?[j.memberPkHex], (l.createdAt ?? 0) < r { continue }
                 // A single-use link admits one pseudonym, then says it is used (§3.4).
                 if l.kind == "single", let i = o.links.firstIndex(where: { $0.invitePk == l.invitePk }) {
                     if let used = o.links[i].usedBy, used != j.memberPkHex { continue }
@@ -267,6 +273,71 @@ enum ChannelCreator {
         save(id, o)
         for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) }
         if !on { for m in o.pending ?? [] { await approve(id, memberPk: m.pk) } }
+    }
+
+    // One item to one member, on its private conversation with the channel (§5.6).
+    @discardableResult
+    static func sendToMember(_ c: ChannelRec, _ o: ChannelOwn, memberPk: String, body: [String: Any]) async -> Bool {
+        guard let m = o.members.first(where: { $0.pk == memberPk }),
+              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: memberPk) else { return false }
+        let t = ChannelEngine.now()
+        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(body), createdAt: UInt64(t), publishedAt: UInt64(t),
+                                            convKey: m.pq, tag: tag, expiration: nil, kemCt: m.kemCt, staffTagKey: nil, powBits: 0) else { return false }
+        return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+    }
+
+    // A new content key (Android rotateKey): whoever left, was removed or blocked keeps only the
+    // old ones. The members still in get the keys; the open links and meta carry them.
+    static func rotateKey(_ id: String) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return }
+        let g = (c.keys.map(\.g).max() ?? -1) + 1
+        c.keys.append(ChannelKey(g: g, key: couraChannelRandomContentKey(), from: ChannelEngine.now()))
+        ChannelStore.shared.upsert(c)
+        let blocked = Set(c.blocked ?? [])
+        let body: [String: Any] = ["t": "keys", "keys": keysJson(c)]
+        for m in o.members where !blocked.contains(m.pk) { await sendToMember(c, o, memberPk: m.pk, body: body) }
+        for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) }
+        await publishMeta(id)
+        clog("CHANNEL", "key generation \(g)")
+    }
+
+    // Takes one member out (§7.3): the channel leaves its app, it gets no new key, and the links
+    // that exist now refuse it (a link made later lets it back in). Unlike blocking.
+    static func removeMember(_ id: String, memberPk: String) async {
+        guard var o = own(id), let c = ChannelStore.shared.channel(id) else { return }
+        await sendToMember(c, o, memberPk: memberPk, body: ["t": "removed"])
+        if (c.admins ?? []).contains(where: { $0.pk == memberPk && $0.until == nil }) { await setAdmin(id, member: memberPk, admin: false) }
+        o = own(id) ?? o
+        o.members.removeAll { $0.pk == memberPk }
+        var r = o.removed ?? [:]; r[memberPk] = ChannelEngine.now(); o.removed = r
+        save(id, o)
+        await rotateKey(id)
+    }
+
+    // Everyone who joined since then (a wave of newcomers), at once. How many went.
+    @discardableResult
+    static func removeMembersSince(_ id: String, since: Int64) async -> Int {
+        guard var o = own(id), let c = ChannelStore.shared.channel(id) else { return 0 }
+        let blocked = Set(c.blocked ?? [])
+        let gone = o.members.filter { $0.joinedAt >= since && !blocked.contains($0.pk) }
+        guard !gone.isEmpty else { return 0 }
+        let t = ChannelEngine.now()
+        var r = o.removed ?? [:]
+        for m in gone { r[m.pk] = t }
+        o.removed = r
+        o.members.removeAll { m in gone.contains { $0.pk == m.pk } }
+        save(id, o)
+        await rotateKey(id)
+        return gone.count
+    }
+
+    static func setDmBlocked(_ id: String, memberPk: String, blocked: Bool) {
+        guard var o = own(id) else { return }
+        var b = Set(o.dmBlocked ?? [])
+        if blocked { b.insert(memberPk) } else { b.remove(memberPk) }
+        o.dmBlocked = Array(b)
+        save(id, o)
     }
 
     private static func welcome(_ c: ChannelRec, _ o: ChannelOwn, memberPk: String) async {
