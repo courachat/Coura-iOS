@@ -80,6 +80,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var closedByMe: Bool? = nil
     // Posts in several languages (§5.1, meta "multilang").
     var multiLang: Bool? = nil
+    var dmVoice: Bool? = nil
+    var dmLabel: String? = nil
     var isRoom: Bool { endsAt != nil }
     func adminAt(_ pk: String, _ t: Int64) -> Bool { (admins ?? []).contains { $0.pk == pk && $0.from <= t && ($0.until.map { t < $0 } ?? true) } }
     var iAmAdmin: Bool { (admins ?? []).contains { $0.pk == memberPk && $0.until == nil } }
@@ -403,6 +405,8 @@ enum ChannelEngine {
                 if let b = item["blocked"] as? [String] { c.blocked = b }
                 c.protect = item["protect"] as? Bool ?? false
                 c.multiLang = item["multilang"] as? Bool ?? false
+                c.dmVoice = item["dm_voice"] as? Bool ?? false
+                c.dmLabel = (item["dm_label"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(32)) }
                 c.sign = item["sign"] as? Bool ?? false
                 c.allowDm = item["dm"] as? Bool ?? false
                 c.showSubs = item["show_subscribers"] as? Bool ?? false

@@ -92,7 +92,7 @@ struct ChannelInfoView: View {
                     }
                     if !room && c?.allowDm != false {
                         Button { page = mine ? "inbox" : "dm" } label: {
-                            Text(mine ? "Messages from subscribers" : "Write to the creator").font(roboto(15, .semibold)).foregroundStyle(.white)
+                            Text(mine ? "Messages from subscribers" : LocalizedStringKey(c?.dmLabel ?? "Write to the creator")).font(roboto(15, .semibold)).foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 46)
                                 .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
                         }
@@ -264,9 +264,7 @@ struct ChannelSettingsView: View {
                             Task { await ChannelCreator.update(channelId) { $0.showSubs = on } }
                         }
                         divider
-                        toggle("Allow subscribers’ messages", nil, c?.allowDm ?? true) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.allowDm = on } }
-                        }
+                        link("Messages from subscribers", (c?.allowDm ?? true) ? "On" : "Off") { ChannelDmSettingsView(channelId: channelId) }
                         divider
                         link("Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
                     }
@@ -687,5 +685,71 @@ struct PostLanguagesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Text("OK") } } }
         }
+    }
+}
+
+// Subscribers' private messages (Android ChannelDmSettingsPage): allowed or not, voice messages,
+// and the name of the button subscribers tap.
+struct ChannelDmSettingsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @State private var naming = false
+
+    var body: some View {
+        let c = store.channel(channelId)
+        VStack(spacing: 0) {
+            PageHeader(title: "Messages from subscribers")
+            ScrollView {
+                VStack(spacing: 0) {
+                    InfoCard {
+                        row("Allow subscribers’ messages", "Subscribers can write to you privately, under their pseudonym. Only you read these messages.", c?.allowDm ?? true) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.allowDm = on } }
+                        }
+                        Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 18)
+                        row("Allow voice messages from subscribers", "Subscribers can send you voice messages in private.", c?.dmVoice ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.dmVoice = on } }
+                        }
+                        Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 18)
+                        Button { naming = true } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Button name").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                Text((c?.dmLabel ?? "").isEmpty ? String(localized: "Write to the creator", bundle: AppLanguage.bundle) : (c?.dmLabel ?? ""))
+                                    .font(roboto(13)).foregroundStyle(Palette.textMuted)
+                                Text(String(format: String(localized: "The name of the button subscribers use to write to you in private. Leave empty for “%@”.", bundle: AppLanguage.bundle),
+                                            String(localized: "Write to the creator", bundle: AppLanguage.bundle)))
+                                    .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 16)
+                }
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if naming {
+                GroupTextDialog(title: "Button name", hint: "Write to the creator", initial: c?.dmLabel ?? "", maxLength: 32,
+                                onCancel: { naming = false }) { value in
+                    naming = false
+                    Task { await ChannelCreator.update(channelId) { $0.dmLabel = value.isEmpty ? nil : value } }
+                }
+            }
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, _ note: LocalizedStringKey, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                Text(note).font(roboto(12)).foregroundStyle(Palette.textMuted)
+            }
+            Spacer()
+            CouraSwitch(isOn: Binding(get: { on }, set: set))
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
     }
 }

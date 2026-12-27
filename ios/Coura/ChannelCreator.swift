@@ -116,6 +116,8 @@ enum ChannelCreator {
         if let set = c.reactionSet, !set.isEmpty { meta["reaction_set"] = set }
         if c.protect == true { meta["protect"] = true }
         if c.multiLang == true { meta["multilang"] = true }
+        if c.dmVoice == true { meta["dm_voice"] = true }
+        if let l = c.dmLabel, !l.isEmpty { meta["dm_label"] = l }
         if c.sign == true { meta["sign"] = true }
         if o.approve == true { meta["approve"] = true }
         if c.endsAt == nil {
