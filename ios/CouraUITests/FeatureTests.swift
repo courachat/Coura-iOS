@@ -72,6 +72,42 @@ final class FeatureTests: XCTestCase {
             }
         }
 
+        // An ephemeral room, shown as a group: a message, the attachment sheet, a poll.
+        if app.buttons["newConversation"].waitForExistence(timeout: 10) {
+            app.buttons["newConversation"].tap()
+            tap("feed-newroom")
+            let roomName = app.textFields.firstMatch
+            if roomName.waitForExistence(timeout: 10) {
+                roomName.tap()
+                roomName.typeText("UI test room")
+                tap("createRoom")
+                let message = app.textFields["messageField"]
+                if message.waitForExistence(timeout: 60) {
+                    message.tap()
+                    message.typeText("Hello room")
+                    tap("sendMessage")
+                    sleep(3)
+                    shot("128-room.png")
+                    tap("attachButton")
+                    shot("129-room-attach.png")
+                    let poll = app.staticTexts["Poll"].firstMatch
+                    if poll.waitForExistence(timeout: 5) {
+                        poll.tap(); sleep(1)
+                        let q = app.textFields["pollQuestion"]
+                        if q.waitForExistence(timeout: 5) {
+                            q.tap(); q.typeText("Room poll?")
+                            let a0 = app.textFields["pollAnswer0"]; a0.tap(); a0.typeText("Yes")
+                            let a1 = app.textFields["pollAnswer1"]; a1.tap(); a1.typeText("No")
+                            tap("pollSend")
+                            sleep(3)
+                            shot("130-room-poll.png")
+                        }
+                    }
+                    back()
+                }
+            }
+        }
+
         // Profile → one-time link tab → share a QR code: the name question first.
         tap("headerAvatar")
         tap("profileTab1")
