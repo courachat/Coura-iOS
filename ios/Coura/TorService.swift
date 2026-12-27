@@ -189,12 +189,14 @@ struct TorRow: View {
             IconToggleRow(icon: "coura_tor", iconSize: 22, gap: 20, title: "Tor",
                           note: "Route all app traffic through the Tor network to hide your IP address and strengthen your anonymity. Applies to every account on this phone.",
                           isOn: Binding(get: { on }, set: { v in on = v; tor.setEnabled(v) }))
+                .accessibilityIdentifier("torRow")
             if on {
                 HStack(spacing: 8) {
                     if case .starting(let p) = tor.status {
                         ProgressView(value: Double(p), total: 100).tint(Palette.appAccent).frame(width: 80)
                     }
                     Text(tor.label).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                        .accessibilityIdentifier("torStatus")
                 }
                 .padding(.leading, 60).padding(.bottom, 10)
             }
