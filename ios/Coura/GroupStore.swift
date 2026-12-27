@@ -118,12 +118,16 @@ final class GroupStore: ObservableObject {
         save()
     }
 
-    func applyEdit(_ mid: String, group id: String, text: String, at: Int64) -> Bool {
+    // poll: as ChatStore.applyEdit (Android applyGroupMessageEdit).
+    func applyEdit(_ mid: String, group id: String, text: String, at: Int64, poll: String? = nil) -> Bool {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               let j = groups[i].messages.firstIndex(where: { $0.id == mid }),
-              (groups[i].messages[j].editedAt ?? 0) < at else { return false }
+              (groups[i].messages[j].editedAt ?? 0) < at,
+              (poll != nil) == !(groups[i].messages[j].poll ?? "").isEmpty else { return false }
+        if poll != nil && PollStore.shared.votes("g:" + id, mid).contains(where: { !$0.choices.isEmpty || $0.other }) { return false }
         groups[i].messages[j].text = text
         groups[i].messages[j].editedAt = at
+        if let poll { groups[i].messages[j].poll = poll }
         save()
         return true
     }
@@ -133,6 +137,7 @@ final class GroupStore: ObservableObject {
               let j = groups[i].messages.firstIndex(where: { $0.id == original.id }) else { return }
         groups[i].messages[j].text = original.text
         groups[i].messages[j].editedAt = original.editedAt
+        groups[i].messages[j].poll = original.poll
         save()
     }
 

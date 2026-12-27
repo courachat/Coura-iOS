@@ -131,7 +131,7 @@ struct SessionRunner: ViewModifier {
             case "group_msg_edited":
                 if let text = c.body["text"] as? String, target.senderId == c.from, !target.sent,
                    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    groups.applyEdit(mid, group: gid, text: text, at: at)
+                    groups.applyEdit(mid, group: gid, text: text, at: at, poll: PollSpec.parse(c.body["poll"] as? [String: Any])?.json)
                 }
             case "group_msg_deleted":
                 if target.senderId == c.from, !target.sent { groups.deleteMessages([mid], group: gid) }
@@ -147,7 +147,7 @@ struct SessionRunner: ViewModifier {
             if let text = c.body["text"] as? String, !target.sent, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                // Within the edit window, with a margin for clocks (Android applyMessageEdit).
                at - target.ts < Reactions.editWindowMs + Reactions.editClockMarginMs {
-                chats.applyEdit(id, peer: c.from, text: text, at: at)
+                chats.applyEdit(id, peer: c.from, text: text, at: at, poll: PollSpec.parse(c.body["poll"] as? [String: Any])?.json)
             }
         case "pin":
             // Pinned or unpinned by the other side, for both; a pin leaves the neutral line.

@@ -123,6 +123,8 @@ final class PollStore: ObservableObject {
 // the last is filled), then the settings.
 struct NewPollView: View {
     let showHideNames: Bool
+    // The poll being edited (Android NewPollScreen initial): the screen filled with it, "Save".
+    var initial: PollSpec? = nil
     let onDismiss: () -> Void
     let onSend: (PollSpec) -> Void
     @State private var question = ""
@@ -138,6 +140,7 @@ struct NewPollView: View {
     @State private var hideNames = true
     @State private var endsAt: Date?
     @State private var pickingEnd = false
+    @State private var loaded = false
 
     private var filled: [String] { answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     private var ready: Bool {
@@ -151,10 +154,10 @@ struct NewPollView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
-                Text("New poll").font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
+                Text(LocalizedStringKey(initial != nil ? "Edit the poll" : "New poll")).font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
                 Spacer()
                 Button { if ready { onSend(build()) } } label: {
-                    Text("Send").font(roboto(16, .semibold)).foregroundStyle(ready ? Palette.appAccent : Palette.textMuted).padding(.horizontal, 12)
+                    Text(LocalizedStringKey(initial != nil ? "Save" : "Send")).font(roboto(16, .semibold)).foregroundStyle(ready ? Palette.appAccent : Palette.textMuted).padding(.horizontal, 12)
                 }
                 .disabled(!ready)
                 .accessibilityIdentifier("pollSend")
@@ -216,10 +219,22 @@ struct NewPollView: View {
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
+        .onAppear(perform: load)
         .sheet(isPresented: $pickingEnd) {
             PollEndPicker(initial: endsAt ?? Date().addingTimeInterval(86400)) { d in pickingEnd = false; if let d { endsAt = d } }
                 .presentationDetents([.medium])
         }
+    }
+
+    private func load() {
+        guard !loaded, let p = initial else { return }
+        loaded = true
+        question = p.question; description = p.description
+        answers = p.options.count < PollSpec.maxOptions ? p.options + [""] : p.options
+        multi = p.multi; revote = p.revote; shuffle = p.shuffle
+        quiz = p.quiz != nil; quizAnswer = p.quiz; explanation = p.explanation
+        other = p.other; hideNames = p.hideNames
+        endsAt = p.endsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 
     private func build() -> PollSpec {
@@ -232,7 +247,19 @@ struct NewPollView: View {
                         multi: multi && !quiz, revote: revote && !quiz, shuffle: shuffle, quiz: quiz ? idx : nil,
                         explanation: quiz ? explanation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                         other: other && !quiz, hideNames: !showHideNames || hideNames,
-                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) })
+                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) }, closedAt: initial?.closedAt, extra: keptExtra)
+    }
+
+    // What an edit keeps of the poll as received: its photo; the answers' photos and the other
+    // languages only while the texts they go with are unchanged.
+    private var keptExtra: [String: Any] {
+        guard let p = initial else { return [:] }
+        var e = [String: Any]()
+        if let m = p.extra["m"] { e["m"] = m }
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if filled == p.options, let om = p.extra["om"] { e["om"] = om }
+        if filled == p.options, q == p.question, let l = p.extra["langs"] { e["langs"] = l }
+        return e
     }
 
     private func section(_ t: LocalizedStringKey) -> some View {
@@ -302,6 +329,9 @@ struct PollCard: View {
     var voterName: (String) -> String = { roomPseudonym($0) }
     // A channel member admitted after this poll (§7.4): the results and one line, no vote.
     var laterMember = false
+    // Who opens the full results (Android canSeeVoters): everyone in a chat or a group, a channel's
+    // creator and administrators only.
+    var canSeeVoters = true
     let onVote: ([Int], Bool, String) -> Void
     @State private var seeVotes = false
     @State private var picked: Set<Int> = []
@@ -361,22 +391,25 @@ struct PollCard: View {
                 Text(total == 0 ? String(localized: "No votes yet", bundle: AppLanguage.bundle)
                      : total == 1 ? "1 vote" : String(format: String(localized: "%lld votes", bundle: AppLanguage.bundle), total))
                     .font(roboto(12)).foregroundStyle(inkMuted)
-                if showResults && total > 0 {
-                    Text("See votes").font(roboto(12, .semibold)).foregroundStyle(accent).padding(.leading, 8)
-                        .onTapGesture { seeVotes = true }
-                        .accessibilityIdentifier("pollSeeVotes")
-                }
                 Spacer()
                 Text(over ? String(localized: "Poll closed", bundle: AppLanguage.bundle)
                      : spec.endsAt.map { String(format: String(localized: "Ends %@", bundle: AppLanguage.bundle), pollTime($0)) } ?? "")
                     .font(roboto(12)).foregroundStyle(inkMuted)
             }
             .padding(.top, 6)
+            // "See results" alone, centered (Android).
+            if canSeeVoters && total > 0 {
+                Text("See results").font(roboto(13)).foregroundStyle(accent)
+                    .padding(.vertical, 8).frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { seeVotes = true }
+                    .accessibilityIdentifier("pollSeeVotes")
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .onAppear { if let mine, spec.multi { picked = Set(mine.choices); otherPicked = mine.other; otherDraft = mine.otherText ?? "" } }
         .sheet(isPresented: $seeVotes) {
-            PollResultsView(spec: spec, counted: votes.filter { !$0.choices.isEmpty || $0.other }, showVoters: !spec.hideNames, isAuthor: isAuthor, voterName: voterName)
+            PollResultsView(spec: spec, counted: votes.filter { !$0.choices.isEmpty || $0.other }, showVoters: canSeeVoters && !spec.hideNames, isAuthor: isAuthor, voterName: voterName)
         }
         .overlay {
             if askOther {

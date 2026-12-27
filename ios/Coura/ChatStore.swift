@@ -147,12 +147,17 @@ final class ChatStore: ObservableObject {
         save()
     }
 
-    func applyEdit(_ id: String, peer: String, text: String, at: Int64) -> Bool {
+    // poll: the poll's new JSON when a poll is edited. A poll is edited as a poll only, and only while
+    // nobody voted (Android applyMessageEdit).
+    func applyEdit(_ id: String, peer: String, text: String, at: Int64, poll: String? = nil) -> Bool {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }),
-              (conversations[i].messages[j].editedAt ?? 0) < at else { return false }
+              (conversations[i].messages[j].editedAt ?? 0) < at,
+              (poll != nil) == !(conversations[i].messages[j].poll ?? "").isEmpty else { return false }
+        if poll != nil && PollStore.shared.votes("c:" + peer, id).contains(where: { !$0.choices.isEmpty || $0.other }) { return false }
         conversations[i].messages[j].text = text
         conversations[i].messages[j].editedAt = at
+        if let poll { conversations[i].messages[j].poll = poll }
         save()
         return true
     }
@@ -185,6 +190,7 @@ final class ChatStore: ObservableObject {
               let j = conversations[i].messages.firstIndex(where: { $0.id == original.id }) else { return }
         conversations[i].messages[j].text = original.text
         conversations[i].messages[j].editedAt = original.editedAt
+        conversations[i].messages[j].poll = original.poll
         save()
     }
 

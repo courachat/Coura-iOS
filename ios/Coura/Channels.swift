@@ -893,8 +893,14 @@ struct ChannelView: View {
                 }
             }
         }
+        .fullScreenCover(item: Binding(get: { editingPost.flatMap { PollSpec.parse(json: $0.poll) == nil ? nil : $0 } }, set: { if $0 == nil { editingPost = nil } })) { p in
+            NewPollView(showHideNames: true, initial: PollSpec.parse(json: p.poll), onDismiss: { editingPost = nil }) { spec in
+                editingPost = nil
+                Task { if !(await ChannelCreator.editPoll(channelId, postId: p.id, spec: spec)) { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) } }
+            }
+        }
         .fullScreenCover(isPresented: $newPoll) {
-            NewPollView(showHideNames: false, onDismiss: { newPoll = false }) { spec in
+            NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in
                 newPoll = false
                 Task { if !(await ChannelCreator.publishItem(channelId, text: "", poll: spec)) { Toast.shared.show("⚠ Unstable connection — try again") } }
             }
@@ -935,7 +941,10 @@ struct ChannelView: View {
         }
         if let p = postMenu {
             let poll = PollSpec.parse(json: p.poll)
-            DropdownMenuView(items: (poll == nil && (p.author ?? channelId) == (c.map { ChannelSocial.me($0) } ?? channelId) ? [("edit", "Edit")] : []) + [("delete", "Delete")]
+            // A poll is edited on its own page, as long as nobody voted (iOS has no languages page to
+            // offer once votes are counted).
+            let pollEditable = poll != nil && !polls.votes("ch:" + channelId, p.id).contains(where: { !$0.choices.isEmpty || $0.other })
+            DropdownMenuView(items: ((poll == nil || pollEditable) && (p.author ?? channelId) == (c.map { ChannelSocial.me($0) } ?? channelId) ? [("edit", "Edit")] : []) + [("delete", "Delete")]
                              + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
                              + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : [])
                              + [("pin", (c?.pinnedIds ?? []).contains(p.id) ? "Unpin" : "Pin")],
@@ -981,7 +990,7 @@ struct ChannelView: View {
                 Task { await ChannelCreator.deletePost(channelId, postId: pid) }
             }
         }
-        if let p = editingPost {
+        if let p = editingPost, PollSpec.parse(json: p.poll) == nil {
             GroupTextDialog(title: "Edit", hint: "Post…", initial: p.text, maxLength: 4096, multiline: true, onCancel: { editingPost = nil }) { value in
                 editingPost = nil
                 Task { _ = await ChannelCreator.editPost(channelId, postId: p.id, text: value) }
@@ -1005,7 +1014,8 @@ struct ChannelView: View {
                 if let spec = PollSpec.parse(json: p.poll) {
                     PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
                              shuffleSeed: p.id + ChannelSocial.me(c),
-                             laterMember: !mine && c.pollsForEarlierMembers && (c.myJoinDay ?? 0) > p.ts) { choices, other, text in
+                             laterMember: !mine && c.pollsForEarlierMembers && (c.myJoinDay ?? 0) > p.ts,
+                             canSeeVoters: mine || c.iAmAdmin) { choices, other, text in
                         Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
                     }
                     .padding(12)

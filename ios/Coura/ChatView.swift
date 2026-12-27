@@ -44,6 +44,7 @@ struct ChatView: View {
     @State private var showCamera = false
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var newPoll = false
+    @State private var editingPoll: ChatStore.Message?
     @State private var pollCloseAsk: ChatStore.Message?
     // The link preview made while typing (Android pendingLinkPreview).
     @State private var pendingPreview: LinkPreview?
@@ -252,6 +253,12 @@ struct ChatView: View {
         .fullScreenCover(isPresented: $newPoll) {
             NewPollView(showHideNames: false, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }
+        .fullScreenCover(item: $editingPoll) { m in
+            NewPollView(showHideNames: false, initial: PollSpec.parse(json: m.poll), onDismiss: { editingPoll = nil }) { spec in
+                editingPoll = nil
+                submitPollEdit(m, spec)
+            }
+        }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
                 .ignoresSafeArea()
@@ -397,6 +404,15 @@ struct ChatView: View {
                     vote(m, choices: [], other: false, otherText: "")
                 })
             }
+            // Its author edits it as long as nobody voted, within the edit window of any message (Android).
+            if open && m.sent && !polls.votes("c:" + peerId, m.id).contains(where: { !$0.choices.isEmpty || $0.other })
+                && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < Reactions.editWindowMs
+                && ["sent", "delivered", "seen", "read"].contains(m.status) {
+                list.append(.init(id: "editPoll", label: "Edit", icon: "coura_edit", rank: 4) {
+                    selected = []
+                    editingPoll = m
+                })
+            }
             if open && m.sent {
                 list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 9) {
                     selected = []
@@ -478,6 +494,19 @@ struct ChatView: View {
         sendControl(["type": "edited", "id": t.id, "text": text, "at": at]) { ok in
             // Not delivered: the old text comes back, so both phones keep showing the same.
             if !ok { chats.revertEdit(t, peer: peerId) }
+        }
+    }
+
+    // A poll of mine changed before any vote: the same edit as a text, with the new poll (Android).
+    private func submitPollEdit(_ t: ChatStore.Message, _ spec: PollSpec) {
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let text = spec.fallbackText
+        guard chats.applyEdit(t.id, peer: peerId, text: text, at: at, poll: spec.json) else {
+            Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); return
+        }
+        sendControl(["type": "edited", "id": t.id, "text": text, "at": at, "poll": spec.dict]) { ok in
+            // Not delivered: the poll as it was comes back, so both sides keep showing the same.
+            if !ok { chats.revertEdit(t, peer: peerId); Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) }
         }
     }
 

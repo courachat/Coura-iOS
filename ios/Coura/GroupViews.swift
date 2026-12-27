@@ -32,6 +32,7 @@ struct GroupChatView: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var newPoll = false
+    @State private var editingPoll: GroupStore.Message?
     @State private var pollCloseAsk: GroupStore.Message?
     @State private var pendingPreview: LinkPreview?
     @State private var pendingImage: Data?
@@ -327,6 +328,12 @@ struct GroupChatView: View {
         .fullScreenCover(isPresented: $newPoll) {
             NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }
+        .fullScreenCover(item: $editingPoll) { m in
+            NewPollView(showHideNames: true, initial: PollSpec.parse(json: m.poll), onDismiss: { editingPoll = nil }) { spec in
+                editingPoll = nil
+                submitPollEdit(m, spec)
+            }
+        }
         .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
             if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
         }
@@ -398,7 +405,7 @@ struct GroupChatView: View {
                 if isPinned { setPin(m.id, pinned: false, dur: 0) } else { pinAsk = m.id }
             })
         }
-        if msgs.count == 1, let m = msgs.first,
+        if msgs.count == 1, let m = msgs.first, (m.poll ?? "").isEmpty,
            Reactions.isEditable(ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status)) {
             list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
                 selected = []; replyTarget = nil; editTarget = m; draft = m.text
@@ -411,6 +418,15 @@ struct GroupChatView: View {
                 list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
                     selected = []
                     vote(m, choices: [], other: false, otherText: "")
+                })
+            }
+            // Its author edits it as long as nobody voted, within the edit window of any message (Android).
+            if open && m.sent && !polls.votes("g:" + groupId, m.id).contains(where: { !$0.choices.isEmpty || $0.other })
+                && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < Reactions.editWindowMs
+                && ["sent", "delivered", "seen", "read"].contains(m.status) {
+                list.append(.init(id: "editPoll", label: "Edit", icon: "coura_edit", rank: 4) {
+                    selected = []
+                    editingPoll = m
                 })
             }
             if open && m.sent {
@@ -470,6 +486,18 @@ struct GroupChatView: View {
         guard forEveryone else { return }
         for m in targets where m.sent {
             sendToMembers(["type": "group_msg_deleted", "groupId": groupId, "deletedMsgId": m.id, "trace": false])
+        }
+    }
+
+    // A poll of mine changed before any vote (Android sendGroupMessageEdit with its poll).
+    private func submitPollEdit(_ t: GroupStore.Message, _ spec: PollSpec) {
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let text = spec.fallbackText
+        guard groups.applyEdit(t.id, group: groupId, text: text, at: at, poll: spec.json) else {
+            Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); return
+        }
+        sendToMembers(["type": "group_msg_edited", "groupId": groupId, "id": t.id, "text": text, "at": at, "poll": spec.dict]) { ok in
+            if !ok { groups.revertEdit(t, group: groupId); Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) }
         }
     }
 

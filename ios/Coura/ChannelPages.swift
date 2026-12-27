@@ -29,6 +29,26 @@ extension ChannelCreator {
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }
 
+    // A poll post changed before any vote (Android ChannelManager.editPoll): the same "edit" item,
+    // with the poll; it stays closed if it was.
+    static func editPoll(_ id: String, postId: String, spec given: PollSpec) async -> Bool {
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c),
+              let old = PollSpec.parse(json: c.posts[i].poll),
+              !PollStore.shared.votes("ch:" + id, postId).contains(where: { !$0.choices.isEmpty || $0.other }) else { return false }
+        var spec = given
+        spec.closedAt = old.closedAt
+        let text = spec.fallbackText
+        let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)
+        let item: [String: Any] = ["t": "edit", "target": postId, "text": text, "poll": spec.dict]
+        guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: c.endsAt ?? (c.posts[i].ts + (retentionSecs(c.retention) ?? keepLongest))) else { return false }
+        guard await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0 else { return false }
+        c = ChannelStore.shared.channel(id) ?? c
+        guard let j = c.posts.firstIndex(where: { $0.id == postId }) else { return true }
+        c.posts[j].text = text; c.posts[j].poll = spec.json; c.posts[j].editedAt = t
+        ChannelStore.shared.upsert(c)
+        return true
+    }
+
     // Deleting the channel for everyone (§10): meta and every link closed, each member told.
     static func closeChannel(_ id: String) async {
         guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return }
