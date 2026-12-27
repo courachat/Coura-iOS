@@ -108,6 +108,7 @@ func wipeEverything(account: Account, chats: ChatStore, groups: GroupStore) {
     CallLinks.shared.reset()
     LinkEngine.shared.reset()
     PollStore.shared.reset()
+    Drafts.shared.reset()
     ChannelStore.shared.reset()
     ChannelSocialStore.shared.reset()
     ProfilePhotos.shared.reset()

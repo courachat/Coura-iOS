@@ -149,9 +149,9 @@ struct ChatView: View {
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: peerId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId) }
+        .onAppear { chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
         // Keyed texts are read again only with the key, once the conversation is left.
-        .onDisappear { keyMode.decrypted = [:]; if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
+        .onDisappear { if editTarget == nil { Drafts.shared.set(draft, for: peerId) }; keyMode.decrypted = [:]; if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
         // A link typed or pasted: its preview, once the text rests a moment.
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)

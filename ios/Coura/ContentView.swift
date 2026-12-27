@@ -315,6 +315,7 @@ struct SessionRunner: ViewModifier {
                     }
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     GroupRecovery.shared.tick(inbox: inbox, groups: groups, me: me)
+                    Drafts.shared.purge()
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
                     for m in GroupRecovery.shared.takeReady(groups) + inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else {

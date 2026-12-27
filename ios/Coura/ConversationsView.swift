@@ -322,6 +322,7 @@ struct ConversationList: View {
     var onOpenGroup: (String) -> Void = { _ in }
     var onOpenChannel: (String) -> Void = { _ in }
     @ObservedObject private var channelStore = ChannelStore.shared
+    @ObservedObject private var drafts = Drafts.shared
     var query = ""
     // Long press selects (Android selectedIds); while something is selected a tap selects too.
     @Binding var selected: Set<String>
@@ -378,7 +379,10 @@ struct ConversationList: View {
         let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }
                               + (lockedView ? [] : channelStore.channels.map { Item.channel($0) }))
             .filter { lock.isLocked($0.id) == lockedView }
-            .sorted { $0.pinned != $1.pinned ? $0.pinned : $0.ts > $1.ts }
+            .sorted { a, b in
+                let ta = max(a.ts, drafts.at(a.id) ?? 0), tb = max(b.ts, drafts.at(b.id) ?? 0)
+                return a.pinned != b.pinned ? a.pinned : ta > tb
+            }
         let groupCount = all.filter { if case .group = $0 { return true } else { return false } }.count
         let channelCount = all.filter(\.isChannel).count
         let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } }
@@ -487,6 +491,7 @@ struct ConversationRow: View {
     var muted = false
     var pinned = false
     var isSelected = false
+    @ObservedObject private var drafts = Drafts.shared
     // A channel whose name imitates COURA (not the official one).
     var unofficial = false
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
@@ -520,10 +525,17 @@ struct ConversationRow: View {
                     }
                 }
                 if showPreviews {
-                    Text(preview ?? conv.lastText)
-                        .font(roboto(14))
-                        .foregroundStyle(Palette.textWhite.opacity(0.65))
-                        .lineLimit(1)
+                    // Only the "Draft:" prefix in blue, not the draft itself.
+                    let d = drafts.text(conv.id)
+                    if !d.isEmpty {
+                        (Text("Draft:").foregroundColor(Palette.accentBlue) + Text(" " + d.replacingOccurrences(of: "\n", with: " ")).foregroundColor(Palette.textWhite.opacity(0.65)))
+                            .font(roboto(14)).lineLimit(1)
+                    } else {
+                        Text(preview ?? conv.lastText)
+                            .font(roboto(14))
+                            .foregroundStyle(Palette.textWhite.opacity(0.65))
+                            .lineLimit(1)
+                    }
                 }
             }
             .padding(.leading, 14)
