@@ -22,6 +22,8 @@ final class ChatStore: ObservableObject {
         var expiresAt: Int64? = nil
         // A neutral line of the conversation ("You pinned a message"), not a bubble.
         var isSystem: Bool? = nil
+        // A file or a voice message (the text is then its caption).
+        var file: Attachment? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
@@ -40,13 +42,15 @@ final class ChatStore: ObservableObject {
         var pins: [String: Pin]? = nil
         // Pinned messages still pinned, newest pin first.
         func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
-            (pins ?? [:]).filter { $0.value.pinned && ($0.value.until ?? .max) > now && messages.contains { m in m.id == $0.key } }
+            (pins ?? [:]).filter { entry in entry.value.pinned && (entry.value.until ?? .max) > now && messages.contains { m in m.id == entry.key } }
                 .sorted { $0.value.at > $1.value.at }.map { $0.key }
         }
         var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
-        var lastText: String { messages.last { $0.isSystem != true }.map { ($0.sent ? "You: " : "") + $0.text } ?? "" }
+        var lastText: String {
+            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + (m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text) } ?? ""
+        }
     }
 
     @Published private(set) var conversations: [Conversation] = []
@@ -108,6 +112,14 @@ final class ChatStore: ObservableObject {
         conversations[i].messages[j].editedAt = at
         save()
         return true
+    }
+
+    // A file once downloaded (or sent): its local copy.
+    func setFile(_ file: Attachment, message id: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        conversations[i].messages[j].file = file
+        save()
     }
 
     // An edit that did not go out: the message as it was.

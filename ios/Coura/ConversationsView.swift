@@ -37,7 +37,7 @@ struct MainView: View {
                         }
                     }
                 } else {
-                    AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true })
+                    AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true }, onProfile: { path.append(.profile) })
                 }
                 if searching && tab == "chats" { SearchPill(text: $query) }
                 if searching && tab == "contacts" { SearchPill(text: $query, placeholder: "Search contacts…") }
@@ -202,26 +202,41 @@ struct AppHeader: View {
     var showSearch = true
     var onSearch: () -> Void = {}
     var onMenu: () -> Void = {}
+    var onProfile: () -> Void = {}
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
+    // Display mode (Appearance): compact puts my photo on the left instead of "COURA".
+    @AppStorage(DisplayMode.key) private var compact = false
 
     var body: some View {
         HStack(spacing: 0) {
-            Text("COURA")
-                .font(roboto(23, .heavy))
-                .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
-                .padding(.leading, 5)
+            if compact {
+                ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 36)
+                    .padding(.leading, 4)
+                    .onTapGesture(perform: onProfile)
+                    .accessibilityIdentifier("headerAvatar")
+            } else {
+                Text("COURA")
+                    .font(roboto(23, .heavy))
+                    .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
+                    .padding(.leading, 5)
+            }
             Spacer()
             if showSearch { IconButton(systemName: "magnifyingglass", action: onSearch).accessibilityIdentifier("search") }
-            // My avatar in normal display mode: initials in a thin ring, same weight as the icons.
-            ZStack {
-                Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
-                Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
-                    .font(roboto(28 / 2.4, .bold))
-                    .foregroundStyle(Palette.textWhite)
+            // My avatar in normal display mode: initials in a thin ring; a tap opens My profile.
+            if !compact {
+                ZStack {
+                    Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
+                    Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
+                        .font(roboto(28 / 2.4, .bold))
+                        .foregroundStyle(Palette.textWhite)
+                }
+                .frame(width: 28, height: 28)
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onProfile)
+                .accessibilityIdentifier("headerAvatar")
             }
-            .frame(width: 28, height: 28)
-            .frame(width: 48, height: 48)
             IconButton(systemName: "ellipsis", action: onMenu)
                 .rotationEffect(.degrees(90))
                 .accessibilityIdentifier("menu")
@@ -472,6 +487,7 @@ struct BottomNav: View {
     var unread: Int = 0
     let onTab: (String) -> Void
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(DisplayMode.key) private var compact = false
 
     private let tabs: [(id: String, label: String)] = [
         ("chats", "Chats"), ("calls", "Calls"), ("contacts", "Contacts"), ("coura", "Files"),
@@ -497,11 +513,14 @@ struct BottomNav: View {
                                 .offset(x: 6, y: -4)
                         }
                     }
-                    Text(LocalizedStringKey(t.label))
-                        .font(roboto(13, .medium))
-                        .foregroundStyle(tint)
+                    // Compact display mode: the icons only.
+                    if !compact {
+                        Text(LocalizedStringKey(t.label))
+                            .font(roboto(13, .medium))
+                            .foregroundStyle(tint)
+                    }
                 }
-                .padding(.vertical, 5)
+                .padding(.vertical, compact ? 4 : 5)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture { onTab(t.id) }

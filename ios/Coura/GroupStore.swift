@@ -30,7 +30,7 @@ final class GroupStore: ObservableObject {
         var isPinned: Bool { pinned ?? false }
         var pins: [String: ChatStore.Pin]? = nil
         func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
-            (pins ?? [:]).filter { $0.value.pinned && ($0.value.until ?? .max) > now && messages.contains { m in m.id == $0.key } }
+            (pins ?? [:]).filter { entry in entry.value.pinned && (entry.value.until ?? .max) > now && messages.contains { m in m.id == entry.key } }
                 .sorted { $0.value.at > $1.value.at }.map { $0.key }
         }
         var lastTs: Int64 { messages.last?.ts ?? 0 }

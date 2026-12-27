@@ -152,7 +152,8 @@ struct SessionRunner: ViewModifier {
                         // already past is dropped on arrival (Android ttlAndDeadline).
                         let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
                         if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline), peer: m.from) {
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file), peer: m.from) {
+                            if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }

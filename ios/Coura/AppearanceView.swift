@@ -7,8 +7,10 @@ struct AppearanceView: View {
     @EnvironmentObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var picker: Picker?
+    @AppStorage(BubbleShape.key) private var shapeId = "classic"
+    @AppStorage(DisplayMode.key) private var compact = false
 
-    enum Picker: Identifiable { case theme, fontSize, language; var id: Self { self } }
+    enum Picker: Identifiable { case theme, fontSize, language, shape, displayMode; var id: Self { self } }
 
     private var themeLabel: String {
         switch settings.themeMode {
@@ -52,14 +54,16 @@ struct AppearanceView: View {
                     InfoSectionTitle(text: "Chats")
                     InfoCard {
                         AppearanceRow(title: "Bubble color and wallpaper", value: "Default") {}
-                        AppearanceRow(title: "Bubble shape", value: "Classic") {}
+                        AppearanceRow(title: "Bubble shape", value: BubbleShape.label(shapeId)) { picker = .shape }
+                            .accessibilityIdentifier("appearance-shape")
                         AppearanceRow(title: "Message text size", value: MessageFontSize.label(settings.messageFontSize)) { picker = .fontSize }
                             .accessibilityIdentifier("appearance-fontsize")
                     }
                     InfoSectionTitle(text: "Home screen and navigation")
                     InfoCard {
                         AppearanceRow(title: "App icon", value: "Default") {}
-                        AppearanceRow(title: "Display mode", value: "Normal") {}
+                        AppearanceRow(title: "Display mode", value: compact ? "Compact" : "Normal") { picker = .displayMode }
+                            .accessibilityIdentifier("appearance-display")
                     }
                 }
                 .padding(.bottom, 28)
@@ -90,6 +94,8 @@ struct AppearanceView: View {
                     settings.language = code
                     picker = nil
                 }
+            case .shape: BubbleShapePicker { picker = nil }
+            case .displayMode: DisplayModePicker { picker = nil }
             case nil: EmptyView()
             }
         }

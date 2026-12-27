@@ -1,0 +1,462 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import QuickLook
+
+// Downloads of received files (Android auto-download policy): voice messages always, photos by
+// default, videos and documents when chosen in Settings → Chats → Automatic download; the rest
+// on a tap. One at a time per message.
+@MainActor
+final class MediaDownloads: ObservableObject {
+    static let shared = MediaDownloads()
+    @Published private(set) var running: Set<String> = []
+    @Published private(set) var failed: Set<String> = []
+
+    static func autoDownload(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
+        let d = UserDefaults.standard
+        let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
+        let wanted: Bool
+        switch f.kind {
+        case "audio": wanted = true
+        case "image": wanted = on("autoDlPhotos", true)
+        case "video": wanted = on("autoDlVideos", false)
+        default: wanted = on("autoDlDocs", false)
+        }
+        if wanted { shared.fetch(f, message: id, peer: peer, chats: chats) }
+    }
+
+    func fetch(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
+        guard f.local == nil, !running.contains(id), let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
+        running.insert(id); failed.remove(id)
+        Task {
+            var body: Data? = nil
+            if let url = f.url { body = await FileTransfer.download(url) }
+            if body == nil, let inline = f.inline { body = Data(base64Encoded: inline) }
+            let plain = body.flatMap { try? FileTransfer.open($0, key: key) }
+            running.remove(id)
+            guard let plain else { failed.insert(id); return }
+            let ext = (f.name as NSString).pathExtension
+            guard let name = FileTransfer.store(plain, id: id, ext: ext.isEmpty ? (f.isVoice ? "aac" : "") : ext) else { failed.insert(id); return }
+            var done = f
+            done.local = name
+            chats.setFile(done, message: id, peer: peer)
+        }
+    }
+}
+
+// The voice messages' player (Android VoicePlayerState): one at a time, its progress published.
+@MainActor
+final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    static let shared = VoicePlayer()
+    @Published private(set) var playingId: String?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var progress: Double = 0
+    @Published private(set) var current: Int = 0
+    @Published var speed: Float = 1
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+
+    func toggle(_ id: String, url: URL) {
+        if playingId == id, let p = player {
+            if p.isPlaying { p.pause(); isPlaying = false } else { p.play(); isPlaying = true }
+            return
+        }
+        stop()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        guard let p = try? AVAudioPlayer(contentsOf: url) else { Toast.shared.show("⚠ Couldn't play this voice message"); return }
+        p.delegate = self
+        p.enableRate = true
+        p.rate = speed
+        p.play()
+        player = p
+        playingId = id
+        isPlaying = true
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let p = self.player, p.duration > 0 else { return }
+                self.progress = p.currentTime / p.duration
+                self.current = Int(p.currentTime)
+            }
+        }
+    }
+
+    func seek(_ id: String, fraction: Double) {
+        guard playingId == id, let p = player else { return }
+        p.currentTime = fraction * p.duration
+        progress = fraction
+    }
+
+    // 1× → 1.5× → 2× (Android cycleSpeed).
+    func cycleSpeed() {
+        speed = speed == 1 ? 1.5 : speed == 1.5 ? 2 : 1
+        player?.rate = speed
+    }
+
+    func stop() {
+        player?.stop(); player = nil
+        timer?.invalidate(); timer = nil
+        playingId = nil; isPlaying = false; progress = 0; current = 0
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.stop() }
+    }
+}
+
+// The 50 bars of a voice message, its loudness read from the file (Android's waveform).
+enum Waveform {
+    private static var cache: [String: [Float]] = [:]
+    static func bars(for url: URL) -> [Float] {
+        if let c = cache[url.path] { return c }
+        guard let file = try? AVAudioFile(forReading: url),
+              let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buf)) != nil, let ch = buf.floatChannelData?[0] else { return Array(repeating: 0.15, count: 50) }
+        let n = Int(buf.frameLength), bins = 50, per = max(1, n / bins)
+        var bars: [Float] = (0..<bins).map { i in
+            var m: Float = 0
+            let start = i * per, end = min(n, start + per)
+            if start < end { for k in start..<end { m = max(m, abs(ch[k])) } }
+            return m
+        }
+        let mx = max(bars.max() ?? 0.001, 0.001)
+        bars = bars.map { min(max($0 / mx, 0.1), 1) }
+        cache[url.path] = bars
+        return bars
+    }
+}
+
+private func fmtTime(_ s: Int) -> String { "\(s / 60):" + String(format: "%02d", s % 60) }
+
+// A voice message (Android VoiceMessagePlayer): play/pause, the waveform with its dot, the time,
+// the sender's photo on its side, the speed while playing.
+struct VoiceBubble: View {
+    let message: ChatStore.Message
+    let file: Attachment
+    var avatarId: String
+    var avatarName: String
+    var onDownload: () -> Void
+    @ObservedObject private var player = VoicePlayer.shared
+    @ObservedObject private var downloads = MediaDownloads.shared
+    @State private var bars: [Float] = Array(repeating: 0.15, count: 50)
+
+    var body: some View {
+        let sent = message.sent
+        let live = player.playingId == message.id
+        let progress = live ? player.progress : 0
+        let fg: Color = sent ? .white : Palette.textWhite
+        ZStack(alignment: .bottom) {
+            HStack(spacing: 8) {
+                if sent { avatarOrSpeed(live: live, fg: fg) }
+                Button {
+                    if let url = file.localURL { player.toggle(message.id, url: url) } else { onDownload() }
+                } label: {
+                    ZStack {
+                        if downloads.running.contains(message.id) {
+                            ProgressView().tint(fg)
+                        } else {
+                            Image(live && player.isPlaying ? "mi_pause" : "mi_play_arrow").renderingMode(.template).resizable()
+                                .frame(width: 36, height: 36).foregroundStyle(fg)
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .accessibilityIdentifier("voicePlay")
+                GeometryReader { g in
+                    let n = bars.count, unit = g.size.width / CGFloat(n), w = max(unit * 0.65, 1.5)
+                    let played = Int(progress * Double(n))
+                    ZStack(alignment: .leading) {
+                        ForEach(0..<n, id: \.self) { i in
+                            let h = max(CGFloat(bars[i]) * g.size.height * 0.85, 3)
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(i < played ? fg.opacity(sent ? 0.95 : 0.85) : fg.opacity(sent ? 0.30 : 0.25))
+                                .frame(width: w, height: h)
+                                .offset(x: CGFloat(i) * unit)
+                        }
+                        Circle().fill(sent ? .white : Color(hex: live || message.status == "listened" ? 0x2196f3 : 0x4caf50))
+                            .frame(width: 11, height: 11)
+                            .offset(x: max(0, g.size.width * progress - 5.5))
+                    }
+                    .frame(height: g.size.height)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                        player.seek(message.id, fraction: min(max(v.location.x / g.size.width, 0), 1))
+                    })
+                }
+                .frame(height: 32)
+                if !sent { avatarOrSpeed(live: live, fg: fg) }
+            }
+            HStack {
+                Text(fmtTime(live ? player.current : (file.duration ?? 0)))
+                    .font(mono(10)).foregroundStyle(fg.opacity(0.65))
+                    .padding(.leading, sent ? 100 : 54)
+                Spacer()
+                HStack(spacing: 2) {
+                    Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55))
+                    if sent { Tick(status: message.status) }
+                }
+                .padding(.trailing, sent ? 0 : 50)
+            }
+            .offset(y: 4)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(minWidth: 240, maxWidth: 290)
+        .task(id: file.local) {
+            if let url = file.localURL { bars = await Task.detached { Waveform.bars(for: url) }.value }
+        }
+    }
+
+    @ViewBuilder private func avatarOrSpeed(live: Bool, fg: Color) -> some View {
+        if live {
+            Text(player.speed == 1 ? "1×" : player.speed == 1.5 ? "1.5×" : "2×").font(roboto(13, .semibold)).foregroundStyle(fg)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 12).fill(fg.opacity(0.18)))
+                .frame(width: 52, height: 52)
+                .onTapGesture { player.cycleSpeed() }
+        } else {
+            ProfileAvatar(id: avatarId, name: avatarName, size: 52)
+        }
+    }
+}
+
+// The colored type icon of a document (Android FileTypeIcon / getFileType).
+enum FileKind {
+    static func type(name: String, mime: String) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        if mime.hasPrefix("image/") || ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"].contains(ext) { return "image" }
+        if mime.hasPrefix("video/") || ["mp4", "mov", "webm", "avi", "mkv"].contains(ext) { return "video" }
+        if mime.hasPrefix("audio/") || ["mp3", "ogg", "wav", "flac", "aac", "m4a"].contains(ext) { return "audio" }
+        switch ext {
+        case "pdf": return "pdf"
+        case "coura": return "coura"
+        case "apk": return "apk"
+        case "epub": return "epub"
+        case "exe": return "exe"
+        case "sql": return "sql"
+        case "doc", "docx": return "word"
+        case "xls", "xlsx", "csv": return "excel"
+        case "ppt", "pptx": return "ppt"
+        case "zip", "rar", "tar", "gz", "7z": return "archive"
+        case "txt", "md", "log": return "text"
+        case "js", "py", "html", "css", "json", "ts", "jsx": return "code"
+        default: return "file"
+        }
+    }
+    static func color(_ t: String) -> Color {
+        let map: [String: UInt32] = ["word": 0x1e5db3, "pdf": 0xe53935, "coura": 0x2563eb, "apk": 0x3ddc84, "epub": 0x2e7d32, "exe": 0x455a64,
+                                     "sql": 0x01579b, "excel": 0x1b7b3a, "ppt": 0xc84b1e, "archive": 0x7b5ea7, "text": 0x1976d2, "code": 0x37474f]
+        return Color(hex: map[t] ?? 0x546e7a)
+    }
+}
+
+struct FileTypeIcon: View {
+    let type: String
+    var size: CGFloat = 36
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8).fill(FileKind.color(type))
+            switch type {
+            case "word": letter("W", 0.55)
+            case "excel": letter("X", 0.55)
+            case "ppt": letter("P", 0.55)
+            case "pdf": letter("PDF", 0.32)
+            case "coura": letter("C", 0.55)
+            case "apk": letter("APK", 0.30, Color(hex: 0x0d3d1f))
+            case "epub": letter("EPUB", 0.25)
+            case "exe": letter("EXE", 0.30)
+            case "sql": letter("SQL", 0.30)
+            default:
+                Image(["archive", "text", "code"].contains(type) ? "file_icon_" + type : "file_icon_file").renderingMode(.template).resizable()
+                    .frame(width: size * 0.6, height: size * 0.6).foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+    private func letter(_ s: String, _ k: CGFloat, _ c: Color = .white) -> some View {
+        Text(s).font(roboto(size * k, .black)).foregroundStyle(c)
+    }
+}
+
+// A document (Android DocumentBubbleContent): its icon, name, size and extension, the time; a tap
+// downloads it, then opens it.
+struct DocumentBubble: View {
+    let message: ChatStore.Message
+    let file: Attachment
+    var onOpen: () -> Void
+    @ObservedObject private var downloads = MediaDownloads.shared
+    var body: some View {
+        let sent = message.sent
+        let fg: Color = sent ? .white : Palette.textWhite
+        let type = FileKind.type(name: file.name, mime: file.mime)
+        let ext = (file.name as NSString).pathExtension.uppercased()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                ZStack {
+                    FileTypeIcon(type: type)
+                    if file.local == nil {
+                        Circle().fill(.black.opacity(0.35)).frame(width: 26, height: 26)
+                        if downloads.running.contains(message.id) { ProgressView().tint(.white).scaleEffect(0.7) }
+                        else { Image("mi_download").renderingMode(.template).resizable().frame(width: 16, height: 16).foregroundStyle(.white) }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(file.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : file.name)
+                        .font(roboto(13, .semibold)).foregroundStyle(fg).lineLimit(1)
+                    Text([file.size > 0 ? formatSize(file.size) : "", ext].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(roboto(11)).foregroundStyle(fg.opacity(0.6))
+                }
+                Spacer(minLength: 8)
+                if message.text.isEmpty { meta(fg) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            if !message.text.isEmpty {
+                Rectangle().fill(sent ? Color.white.opacity(0.12) : Palette.border).frame(height: 1).padding(.horizontal, 10)
+                HStack(alignment: .bottom) {
+                    Text(message.text).font(roboto(14)).foregroundStyle(fg.opacity(0.9))
+                    Spacer(minLength: 6)
+                    meta(fg)
+                }
+                .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 8)
+            }
+        }
+        .frame(minWidth: 160, maxWidth: 240)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
+    }
+    private func meta(_ fg: Color) -> some View {
+        HStack(spacing: 2) {
+            Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+            if message.sent { Tick(status: message.status) }
+        }
+    }
+}
+
+// An audio file (not a voice message; Android AudioFileBubbleContent): orange disc with headphones
+// and its length, play, the name.
+struct AudioFileBubble: View {
+    let message: ChatStore.Message
+    let file: Attachment
+    var onDownload: () -> Void
+    @ObservedObject private var player = VoicePlayer.shared
+    var body: some View {
+        let fg: Color = message.sent ? .white : Palette.textWhite
+        let live = player.playingId == message.id
+        HStack(spacing: 10) {
+            VStack(spacing: 1) {
+                Image("mi_headphones").renderingMode(.template).resizable().frame(width: 19, height: 19)
+                Text(fmtTime(file.duration ?? 0)).font(roboto(9, .bold))
+            }
+            .foregroundStyle(.white).frame(width: 52, height: 52).background(Circle().fill(Color(hex: 0xe67e22)))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    Button { if let u = file.localURL { player.toggle(message.id, url: u) } else { onDownload() } } label: {
+                        Image(live && player.isPlaying ? "mi_pause" : "mi_play_arrow").renderingMode(.template).resizable()
+                            .frame(width: 34, height: 34).foregroundStyle(fg)
+                    }
+                    ProgressView(value: live ? player.progress : 0).tint(fg).frame(height: 24)
+                }
+                Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
+                HStack(spacing: 2) {
+                    Spacer()
+                    Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                    if message.sent { Tick(status: message.status) }
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .frame(minWidth: 220, maxWidth: 270)
+    }
+}
+
+// A photo or a video: its picture (a placeholder with its size until downloaded), the time on it;
+// a tap opens it full screen.
+struct MediaBubble: View {
+    let message: ChatStore.Message
+    let file: Attachment
+    var onOpen: () -> Void
+    @ObservedObject private var downloads = MediaDownloads.shared
+    @State private var thumb: UIImage?
+
+    var body: some View {
+        let ratio: CGFloat = {
+            if let w = file.width, let h = file.height, w > 0, h > 0 { return min(max(CGFloat(h) / CGFloat(w), 0.5), 1.6) }
+            return 0.75
+        }()
+        let width: CGFloat = 250
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let thumb {
+                    Image(uiImage: thumb).resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(Palette.surfaceBg2)
+                        .overlay {
+                            VStack(spacing: 6) {
+                                if downloads.running.contains(message.id) { ProgressView().tint(Palette.textWhite) }
+                                else {
+                                    Image("mi_download").renderingMode(.template).resizable().frame(width: 26, height: 26)
+                                    if file.size > 0 { Text(formatSize(file.size)).font(roboto(12, .medium)) }
+                                }
+                            }
+                            .foregroundStyle(Palette.textWhite)
+                        }
+                }
+            }
+            .frame(width: width, height: width * ratio)
+            .clipped()
+            .overlay { if file.kind == "video" && thumb != nil {
+                Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: 36, height: 36).foregroundStyle(.white)
+                    .frame(width: 52, height: 52).background(Circle().fill(.black.opacity(0.45)))
+            } }
+            HStack(spacing: 2) {
+                if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
+                Text(formatTimestamp(message.ts)).font(roboto(11))
+                if message.sent { Tick(status: message.status) }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(.black.opacity(0.4)))
+            .padding(6)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
+        .task(id: file.local) {
+            guard let url = file.localURL else { return }
+            let isVideo = file.kind == "video"
+            thumb = await Task.detached { () -> UIImage? in
+                if isVideo {
+                    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                    gen.appliesPreferredTrackTransform = true
+                    gen.maximumSize = CGSize(width: 600, height: 600)
+                    return (try? gen.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
+                }
+                return UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 600, height: 600))
+            }.value
+        }
+    }
+}
+
+// Full screen photo or video (black, close at the top).
+struct MediaViewer: View {
+    let url: URL
+    let isVideo: Bool
+    let onClose: () -> Void
+    @State private var zoom: CGFloat = 1
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            if isVideo {
+                VideoPlayer(player: AVPlayer(url: url)).ignoresSafeArea()
+            } else if let img = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: img).resizable().scaledToFit().scaleEffect(zoom)
+                    .gesture(MagnificationGesture().onChanged { zoom = max(1, $0) }.onEnded { _ in withAnimation { if zoom < 1.1 { zoom = 1 } } })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Button(action: onClose) {
+                Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 48, height: 48)
+            }
+            .padding(8)
+            .accessibilityIdentifier("viewerClose")
+        }
+    }
+}

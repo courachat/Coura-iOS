@@ -288,6 +288,11 @@ final class SendTests: XCTestCase {
         }
         app.buttons["back"].firstMatch.tap()
         sleep(1)
+        // Back on Privacy (or, if the back went one step further, opened again).
+        if !app.descendants(matching: .any).matching(identifier: "privacy-applock").firstMatch.exists {
+            app.descendants(matching: .any).matching(identifier: "settings-privacy").firstMatch.tap()
+            sleep(1)
+        }
         app.swipeUp()
         app.descendants(matching: .any).matching(identifier: "privacy-chatlock").firstMatch.tap()
         sleep(1)

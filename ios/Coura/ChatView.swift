@@ -30,6 +30,8 @@ struct ChatView: View {
     @State private var jumpTo: String?
     // A message about to be pinned: its duration is asked first.
     @State private var pinAsk: String?
+    @State private var viewing: Attachment?
+    @State private var sharingFile: URL?
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -156,6 +158,12 @@ struct ChatView: View {
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
+            if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        }
     }
 
     // One message: selectable, swipe right to reply, its quote, its reactions under it.
@@ -185,7 +193,10 @@ struct ChatView: View {
                                   highlight = target!.id
                                   DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
                               },
-                              pinnedMark: chats.conversation(peerId)?.pinnedIds().contains(m.id) == true)
+                              pinnedMark: chats.conversation(peerId)?.pinnedIds().contains(m.id) == true,
+                              runStart: startsRun(m, all),
+                              onFile: selected.isEmpty ? { openFile(m) } : nil,
+                              myId: account.couraId, peerFallback: peerId)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
             }
@@ -204,6 +215,17 @@ struct ChatView: View {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             if selected.isEmpty { selected.insert(m.id) }
         }
+    }
+
+    // A file: fetched first; then a photo or a video opens here, anything else in another app
+    // (Android opens documents with the phone's viewer).
+    private func openFile(_ m: ChatStore.Message) {
+        guard let f = m.file else { return }
+        guard let url = f.localURL, FileManager.default.fileExists(atPath: url.path) else {
+            MediaDownloads.shared.fetch(f, message: m.id, peer: peerId, chats: chats); return
+        }
+        if f.kind == "image" || f.kind == "video" { viewing = f }
+        else if f.kind != "audio" { sharingFile = url }
     }
 
     // Android's rules for the bar: Copy for texts, Share and Forward too; Edit for one recent text
@@ -243,6 +265,16 @@ struct ChatView: View {
             })
         }
         return list
+    }
+
+    // A run: messages from the same side, the same day, under 10 minutes apart (Android runStarts).
+    private func startsRun(_ m: ChatStore.Message, _ all: [ChatStore.Message]) -> Bool {
+        guard let i = all.firstIndex(where: { $0.id == m.id }), i > 0 else { return true }
+        let above = all[i - 1]
+        if above.isSystem == true || above.sent != m.sent { return true }
+        let cal = Calendar.current
+        let d1 = Date(timeIntervalSince1970: TimeInterval(m.ts) / 1000), d2 = Date(timeIntervalSince1970: TimeInterval(above.ts) / 1000)
+        return !cal.isDate(d1, inSameDayAs: d2) || abs(m.ts - above.ts) > 10 * 60_000
     }
 
     // Pinned or unpinned here and on the other phone (Android sendPin); a pin leaves the notice.
@@ -467,7 +499,14 @@ struct MessageBubble: View {
     var onQuoteTap: (() -> Void)? = nil
     // "📌" before the time while the message is pinned.
     var pinnedMark = false
+    // The first bubble of a run (same side, same day, under 10 minutes apart).
+    var runStart = true
+    // A tap on a file: download it, or open it once here.
+    var onFile: (() -> Void)? = nil
+    var myId: String? = nil
+    var peerFallback = ""
     @EnvironmentObject var settings: AppSettings
+    @AppStorage(BubbleShape.key) private var shapeId = "classic"
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if message.sent { Spacer(minLength: 60) }
@@ -476,6 +515,10 @@ struct MessageBubble: View {
                     .opacity(showSender ? 1 : 0)
                     .padding(.top, 4).padding(.trailing, 6)
             }
+            Group {
+            if let f = message.file {
+                fileContent(f)
+            } else {
             BubbleLayout {
                 if let senderName, !message.sent, showSender {
                     Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
@@ -501,17 +544,53 @@ struct MessageBubble: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(UnevenRoundedRectangle(
-                topLeadingRadius: 8,
-                bottomLeadingRadius: message.sent ? 8 : 2,
-                bottomTrailingRadius: message.sent ? 2 : 8,
-                topTrailingRadius: 8
-            ).fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived))
+            }
+            }
+            // Appearance > Bubble shape; the pointed style's tail only on the first bubble of a run.
+            .background(BubbleShape.shape(shapeId, sent: message.sent, runStart: runStart)
+                .fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived))
+            .background(alignment: .topLeading) {
+                if shapeId == "tail" && runStart {
+                    GeometryReader { g in
+                        BubbleTail(sent: message.sent).fill(message.sent ? Palette.bubbleSent : Palette.bubbleReceived)
+                            .frame(width: g.size.width, height: g.size.height)
+                    }
+                }
+            }
             // Same maximum width as Android's bubbles (305 dp).
             .frame(maxWidth: 305, alignment: message.sent ? .trailing : .leading)
             if !message.sent { Spacer(minLength: 60) }
         }
         .padding(.horizontal, 12)
+    }
+
+    // A file or a voice message, with its sender (groups) and quote above it.
+    @ViewBuilder private func fileContent(_ f: Attachment) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let senderName, !message.sent, showSender {
+                Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
+                    .padding(.horizontal, 10).padding(.top, 6)
+            }
+            if let quote {
+                ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap).padding(.horizontal, 4).padding(.top, 4)
+            }
+            switch f.kind {
+            case "audio":
+                VoiceBubble(message: message, file: f, avatarId: message.sent ? (myId ?? "") : (avatarId ?? peerFallback),
+                            avatarName: message.sent ? "" : (senderName ?? ""), onDownload: { onFile?() })
+            case "image", "video":
+                MediaBubble(message: message, file: f, onOpen: { onFile?() }).padding(3)
+                if !message.text.isEmpty {
+                    Text(message.text).font(roboto(MessageFontSize.size(settings.messageFontSize)))
+                        .foregroundStyle(message.sent ? .white : Palette.textWhite)
+                        .padding(.horizontal, 10).padding(.bottom, 6)
+                }
+            case "audiofile":
+                AudioFileBubble(message: message, file: f, onDownload: { onFile?() })
+            default:
+                DocumentBubble(message: message, file: f, onOpen: { onFile?() })
+            }
+        }
     }
 }
 
