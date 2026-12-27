@@ -11,6 +11,8 @@ enum AppLanguage {
     ]
 
     static func locale(_ code: String) -> Locale { code.isEmpty ? .autoupdatingCurrent : Locale(identifier: code) }
+    // The chosen language's locale, for dates and times built outside a view.
+    static var locale: Locale { locale(UserDefaults.standard.string(forKey: "coura.language") ?? "") }
 
     // The string table of the chosen language, for texts built outside a view (stored notices,
     // shared text): the system's choice when none is set.

@@ -4,35 +4,6 @@ import SwiftUI
 // FilesScreen.kt): same rows, empty states, cards and floating buttons. Their actions come with the
 // features themselves (calls, contacts, .coura files).
 
-struct CallsTab: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    ZStack {
-                        Circle().fill(Palette.accentBlue.opacity(scheme == .dark ? 0.2 : 0.1))
-                        Image(systemName: "link").font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(Palette.accentBlue)
-                    }
-                    .frame(width: 52, height: 52)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Create a call link").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
-                        Text("Share a Coura call link").font(roboto(14)).foregroundStyle(Palette.textMuted)
-                    }
-                    .padding(.leading, 14)
-                    Spacer()
-                }
-                .padding(.horizontal, 18).padding(.vertical, 12)
-                Divider().overlay(Palette.border.opacity(0.5))
-                EmptyState(asset: "ic_calls", title: "No calls", message: "Your call history\nwill appear here")
-            }
-            SquareFab(asset: "ic_fab_call", original: false) {}
-                .padding(16)
-        }
-    }
-}
-
 struct ContactsTab: View {
     @EnvironmentObject var chats: ChatStore
     @ObservedObject var lock = ChatLock.shared

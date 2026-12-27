@@ -22,6 +22,7 @@ struct ContentView: View {
         if account.hasAccount && newCode == nil && !account.showRegeneratedCode && !showNamePrompt {
             // The app lock covers everything while locked (Android LockScreen).
             MainView().modifier(SessionRunner())
+                .overlay { CallOverlay() }
                 .overlay { if lock.locked { LockScreenView() } }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
@@ -132,6 +133,8 @@ struct SessionRunner: ViewModifier {
                 } catch let e {
                     publishStatus = "Publishing failed: \(e)"
                 }
+                CallEngine.shared.identity = (id, pub, sk, account.store)
+                CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
                 while !Task.isCancelled {
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
@@ -218,8 +221,10 @@ struct SessionRunner: ViewModifier {
                             chats.setStatus("delivered", message: mid, peer: c.id)
                         }
                     }
+                    // Call signals; during a call the relays are read more often.
+                    for s in inbox.takeCallSignals() { CallEngine.shared.handle(from: s.from, payload: s.payload) }
                     chats.sweepExpired()
-                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    try? await Task.sleep(nanoseconds: CallSession.shared.active ? 1_500_000_000 : 5_000_000_000)
                 }
             }
     }

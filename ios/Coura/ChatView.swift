@@ -32,6 +32,7 @@ struct ChatView: View {
     // A message about to be pinned: its duration is asked first.
     @State private var pinAsk: String?
     @State private var viewing: Attachment?
+    @State private var showCallMenu = false
     @State private var sharingFile: URL?
     // The "+" sheet and what it opens (Android attach sheet).
     @State private var showAttach = false
@@ -51,7 +52,7 @@ struct ChatView: View {
                               onClose: { searching = false; query = ""; highlight = nil })
             } else if selected.isEmpty {
                 ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
-                           onContactInfo: onContactInfo, onMenu: { showMenu = true })
+                           onContactInfo: onContactInfo, onMenu: { showMenu = true }, onCall: { showCallMenu = true })
                 Divider().overlay(Palette.border)
             } else {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
@@ -138,6 +139,12 @@ struct ChatView: View {
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
                     default: break
                     }
+                }
+            }
+            if showCallMenu {
+                CallTypeMenu(onClose: { showCallMenu = false }) { type in
+                    showCallMenu = false
+                    CallSession.shared.start(peer: peerId, type: type)
                 }
             }
             if showClear {
@@ -470,6 +477,7 @@ struct ChatHeader: View {
     let onBack: () -> Void
     var onContactInfo: () -> Void = {}
     var onMenu: () -> Void = {}
+    var onCall: () -> Void = {}
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onBack) {
@@ -487,8 +495,11 @@ struct ChatHeader: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: onContactInfo)
             .accessibilityIdentifier("chatTitle")
-            Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            Button(action: onCall) {
+                Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
+                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("chatCall")
             Button(action: onMenu) {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
@@ -905,5 +916,36 @@ struct ChatMenu: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chatMenu-" + id)
+    }
+}
+
+// The call button's menu (Android DropdownMenu): Voice call, Video call, under the button.
+struct CallTypeMenu: View {
+    let onClose: () -> Void
+    let onPick: (String) -> Void
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onClose)
+            VStack(alignment: .leading, spacing: 0) {
+                item("audio", "ic_calls", "Voice call")
+                item("video", "ic_videocam", "Video call")
+            }
+            .padding(.vertical, 8)
+            .fixedSize()
+            .background(RoundedRectangle(cornerRadius: 14).fill(Palette.dialogBg).shadow(color: .black.opacity(0.2), radius: 8, y: 2))
+            .padding(.top, 64).padding(.trailing, 48)
+        }
+    }
+    private func item(_ type: String, _ icon: String, _ label: LocalizedStringKey) -> some View {
+        Button { onPick(type) } label: {
+            HStack(spacing: 12) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
+                Text(label).font(roboto(16))
+            }
+            .foregroundStyle(Palette.textWhite)
+            .frame(minHeight: 48).padding(.horizontal, 12).padding(.trailing, 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("call-" + type)
     }
 }

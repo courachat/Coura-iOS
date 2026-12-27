@@ -5,6 +5,12 @@ options:
   bundleIdPrefix: org.courachat
   deploymentTarget:
     iOS: "17.0"
+# WebRTC for calls: LiveKit's build of Google's WebRTC, which has the frame cryptor Android uses
+# for the post-quantum media layer.
+packages:
+  LiveKitWebRTC:
+    url: https://github.com/livekit/webrtc-xcframework
+    exactVersion: 144.7559.11
 targets:
   Coura:
     type: application
@@ -14,6 +20,8 @@ targets:
       # Only the Swift side of the binding: its header and module map are found through
       # SWIFT_INCLUDE_PATHS below.
       - path: Generated/coura.swift
+    dependencies:
+      - package: LiveKitWebRTC
     # Roboto (Android's system font) and JetBrains Mono (IDs and codes, as on Android), bundled so
     # the letters are the same on both platforms.
     info:
@@ -23,6 +31,7 @@ targets:
         NSCameraUsageDescription: COURA uses the camera to scan QR codes, take photos and videos to send, and for video calls.
         NSFaceIDUsageDescription: COURA uses Face ID to unlock the app when you turn on the app lock.
         NSPhotoLibraryUsageDescription: COURA reads only the photos and videos you pick, to send them or to find a QR code in them.
+        UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: COURA uses the microphone for voice messages and calls.
     settings:
       base:

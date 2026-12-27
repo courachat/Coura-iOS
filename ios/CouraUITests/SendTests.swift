@@ -145,6 +145,19 @@ final class SendTests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
             sleep(1)
         }
+        // The call button: its menu, then a voice call screen, hung up.
+        let callButton = app.buttons["chatCall"]
+        if callButton.waitForExistence(timeout: 3) {
+            callButton.tap()
+            sleep(1)
+            shot("23c-call-menu.png")
+            app.descendants(matching: .any).matching(identifier: "call-audio").firstMatch.tap()
+            sleep(3)
+            shot("23d-call-screen.png")
+            let end = app.buttons["endCall"]
+            if end.waitForExistence(timeout: 3) { end.tap() }
+            sleep(2)
+        }
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")
@@ -161,6 +174,17 @@ final class SendTests: XCTestCase {
             app.descendants(matching: .any).matching(identifier: "tab-" + tab).firstMatch.tap()
             sleep(1)
             shot(name)
+            // The call link sheet, opened from the Calls tab, then closed.
+            if tab == "calls" {
+                let create = app.buttons["createCallLink"]
+                if create.waitForExistence(timeout: 3) {
+                    create.tap()
+                    sleep(4)
+                    shot("26-call-link-sheet.png")
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+                    sleep(1)
+                }
+            }
         }
         app.descendants(matching: .any).matching(identifier: "tab-chats").firstMatch.tap()
         sleep(1)
@@ -295,11 +319,16 @@ final class SendTests: XCTestCase {
                 typePin()
             }
         }
-        app.buttons["back"].firstMatch.tap()
+        shot("59lz-after-lock.png")
+        if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap() }
         sleep(1)
-        // Back on Privacy (or, if the back went one step further, opened again).
-        if !app.descendants(matching: .any).matching(identifier: "privacy-applock").firstMatch.exists {
-            app.descendants(matching: .any).matching(identifier: "settings-privacy").firstMatch.tap()
+        // Back on Privacy, whatever screen the lock steps left: open it again, or go back further.
+        for _ in 0..<4 {
+            if app.descendants(matching: .any).matching(identifier: "privacy-applock").firstMatch.exists { break }
+            let privacy = app.descendants(matching: .any).matching(identifier: "settings-privacy").firstMatch
+            if privacy.exists { privacy.tap() }
+            else if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap() }
+            else if app.buttons["alertDismiss"].exists { app.buttons["alertDismiss"].tap() }
             sleep(1)
         }
         app.swipeUp()

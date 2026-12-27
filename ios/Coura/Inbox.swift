@@ -34,6 +34,8 @@ final class Inbox: ObservableObject {
     private(set) var groupDelivered: [(String, String)] = []
     // Members who left a group: (groupId, memberId), the member being the authenticated sender.
     private(set) var membersLeft: [(String, String)] = []
+    private(set) var callSignals: [(from: String, payload: [String: Any])] = []
+    func takeCallSignals() -> [(from: String, payload: [String: Any])] { defer { callSignals = [] }; return callSignals }
     func takeMembersLeft() -> [(String, String)] { defer { membersLeft = [] }; return membersLeft }
     // Wraps already opened: a Signal message can be decrypted only once.
     private var handled = Set<String>()
@@ -133,6 +135,10 @@ final class Inbox: ObservableObject {
                 // A recovery spares the phone it was made on.
                 if let spare = env.payload["excludeDeviceId"] as? String, spare == DeviceId.current { continue }
                 wipeCommands.append((env.payload["ts"] as? NSNumber)?.int64Value ?? 0)
+            // Call signaling (Android CallSignalManager / CallLinkManager): handled by the call engine.
+            case "call-offer", "call-answer", "ice-candidate", "call-end", "call-reject", "call-timeout",
+                 "call-link-request", "call-link-approved", "call-link-denied", "call-link-cancel":
+                callSignals.append((env.from, env.payload))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:

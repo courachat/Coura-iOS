@@ -16,6 +16,9 @@ struct MainView: View {
     @State private var query = ""
     @State private var convSelected: Set<String> = []
     @State private var contactSelected: Set<String> = []
+    @State private var callSelected: Set<String> = []
+    @State private var showCallDelete = false
+    @ObservedObject private var calls = CallSession.shared
     @State private var showConvDelete = false
     @State private var lockAfterSetup: [String]? = nil
     @ObservedObject private var lock = ChatLock.shared
@@ -29,6 +32,10 @@ struct MainView: View {
             VStack(spacing: 0) {
                 if tab == "chats" && !convSelected.isEmpty {
                     convSelectionBar
+                } else if tab == "calls" && !callSelected.isEmpty {
+                    SelectionHeader(count: callSelected.count, onClose: { callSelected = [] }) {
+                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") { showCallDelete = true }
+                    }
                 } else if tab == "contacts" && !contactSelected.isEmpty {
                     SelectionHeader(count: contactSelected.count, onClose: { contactSelected = [] }) {
                         BarIcon(asset: "ic_delete_trash", id: "sel-delete") {
@@ -41,9 +48,13 @@ struct MainView: View {
                 }
                 if searching && tab == "chats" { SearchPill(text: $query) }
                 if searching && tab == "contacts" { SearchPill(text: $query, placeholder: "Search contacts…") }
+                if searching && tab == "calls" && callSelected.isEmpty { SearchPill(text: $query, placeholder: "Search calls…") }
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
-                    case "calls": CallsTab()
+                    case "calls": CallsTab(selected: $callSelected, query: query, searching: searching,
+                                           onStartCall: { id, type in calls.start(peer: id, type: type) },
+                                           onOpenChat: { path.append(.chat($0)) },
+                                           onNewConversation: { path.append(.newConversation) })
                     case "contacts": ContactsTab(onOpen: { path.append(.contactCard($0)) }, onAdd: { showAddContact = true },
                                                  selected: $contactSelected, query: query)
                     case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
@@ -64,7 +75,7 @@ struct MainView: View {
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count
                           + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count) {
                     tab = $0
-                    convSelected = []; contactSelected = []
+                    convSelected = []; contactSelected = []; callSelected = []
                 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
@@ -81,6 +92,14 @@ struct MainView: View {
                         for id in convSelected { if id.hasPrefix("GRP-") { groups.delete(id) } else { chats.delete(id) } }
                         convSelected = []
                         showConvDelete = false
+                    }
+                }
+                if showCallDelete {
+                    DeleteConfirmDialog(title: callSelected.count > 1 ? "Delete \(callSelected.count) calls?" : "Delete this call?",
+                                        onCancel: { showCallDelete = false }) {
+                        CallLog.shared.delete(callSelected)
+                        callSelected = []
+                        showCallDelete = false
                     }
                 }
                 if let ids = lockAfterSetup {
