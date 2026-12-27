@@ -31,6 +31,11 @@ struct GroupChatView: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var newPoll = false
+    @State private var pollCloseAsk: GroupStore.Message?
+    @State private var pendingPreview: LinkPreview?
+    @State private var pendingImage: Data?
+    @State private var previewLoading = false
+    @State private var dismissedPreviewUrl: String?
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var viewing: Attachment?
     @State private var sharingFile: URL?
@@ -143,6 +148,11 @@ struct GroupChatView: View {
             }
             if let t = replyTarget { ReplyComposerBar(author: author(t), preview: t.text) { replyTarget = nil } }
             if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
+            if editTarget == nil && (previewLoading || pendingPreview != nil) {
+                PendingPreviewRow(loading: previewLoading, preview: pendingPreview, image: pendingImage) {
+                    dismissedPreviewUrl = pendingPreview?.url; pendingPreview = nil; pendingImage = nil
+                }
+            }
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
                      onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
@@ -150,8 +160,34 @@ struct GroupChatView: View {
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
         .toolbar(.hidden, for: .navigationBar)
+        .task(id: LinkPreview.firstUrl(draft)) {
+            let url = LinkPreview.firstUrl(draft)
+            guard let url, url != pendingPreview?.url, url != dismissedPreviewUrl, LinkPreview.enabled, editTarget == nil,
+                  let sk = account.privateKey() else {
+                if url == nil { pendingPreview = nil; pendingImage = nil; previewLoading = false }
+                return
+            }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            previewLoading = true
+            let r = await LinkPreview.fetch(url, accountSk: sk)
+            guard !Task.isCancelled else { return }
+            previewLoading = false
+            pendingPreview = r?.0; pendingImage = r?.1
+        }
         .onAppear { groups.markRead(groupId) }
         .overlay {
+            if let m = pollCloseAsk {
+                DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
+                                    confirmLabel: "Close the poll", onCancel: { pollCloseAsk = nil }) {
+                    pollCloseAsk = nil
+                    guard m.sent, var spec = PollSpec.parse(json: m.poll) else { return }
+                    let at = Int64(Date().timeIntervalSince1970 * 1000)
+                    spec.closedAt = at / 1000
+                    groups.setPoll(spec.json, message: m.id, group: groupId)
+                    sendToMembers(["type": "group_poll_close", "groupId": groupId, "id": m.id, "at": at])
+                }
+            }
             if showAttach {
                 AttachSheet(onPick: { id in
                     showAttach = false
@@ -302,6 +338,22 @@ struct GroupChatView: View {
                 selected = []; replyTarget = nil; editTarget = m; draft = m.text
             })
         }
+        // A poll: take back my vote, or close it (its author).
+        if msgs.count == 1, let m = msgs.first, let spec = PollSpec.parse(json: m.poll), let me = account.couraId {
+            let open = spec.endTime.map { $0 > Int64(Date().timeIntervalSince1970) } ?? true
+            if open && spec.revote && polls.votes("g:" + groupId, m.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                    selected = []
+                    vote(m, choices: [], other: false, otherText: "")
+                })
+            }
+            if open && m.sent {
+                list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 9) {
+                    selected = []
+                    pollCloseAsk = m
+                })
+            }
+        }
         return list
     }
 
@@ -382,7 +434,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll),
+                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -471,14 +523,16 @@ struct GroupChatView: View {
         draft = ""
         let replyTo = replyTarget?.id
         replyTarget = nil
+        let preview = pendingPreview.flatMap { text.contains($0.url) ? $0 : nil }
+        pendingPreview = nil; pendingImage = nil; dismissedPreviewUrl = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo), group: groupId)
+        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo, preview: preview), group: groupId)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members
         Task {
             let ok = await GroupMessenger.sendText(text, groupId: groupId, members: members, messageId: msgId, ts: ts,
-                                                   me: me, relays: RelayPool(), replyTo: replyTo)
+                                                   me: me, relays: RelayPool(), replyTo: replyTo, preview: preview)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: groupId)
         }
     }

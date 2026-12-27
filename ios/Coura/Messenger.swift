@@ -123,11 +123,12 @@ enum Messenger {
     static func sendText(_ text: String, to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
                          store: FileKeyValueStore, relays: RelayPool,
                          messageId: String = UUID().uuidString.lowercased(), ts: Int64? = nil,
-                         replyTo: String? = nil, ttl: Int64? = nil, poll: [String: Any]? = nil) async throws -> Int {
+                         replyTo: String? = nil, ttl: Int64? = nil, poll: [String: Any]? = nil,
+                         preview: LinkPreview? = nil) async throws -> Int {
         // A link conversation: on its own channel (LinkMessenger.send).
         if LinkEngine.isLink(alias) {
             guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(Date().timeIntervalSince1970 * 1000),
-                                                   replyTo: replyTo, ttl: ttl, poll: poll) else { throw Failure.notPublished }
+                                                   replyTo: replyTo, ttl: ttl, poll: poll, preview: preview) else { throw Failure.notPublished }
             return 1
         }
         let encrypted = try await signalEncrypt(text, to: alias, myId: myId, store: store, relays: relays)
@@ -139,6 +140,7 @@ enum Messenger {
         if let replyTo { payload["replyTo"] = replyTo }
         if let ttl { payload["ttl"] = ttl }
         if let poll { payload["poll"] = poll }
+        if let preview { for (k, v) in preview.fields { payload[k] = v } }
         return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
     }
 

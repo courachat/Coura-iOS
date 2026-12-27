@@ -26,6 +26,8 @@ final class ChatStore: ObservableObject {
         var file: Attachment? = nil
         // A poll (PollSpec JSON), shown as its card.
         var poll: String? = nil
+        // The link preview the sender made (Android linkPreview*).
+        var preview: LinkPreview? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }

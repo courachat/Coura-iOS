@@ -196,7 +196,7 @@ struct SessionRunner: ViewModifier {
                         // already past is dropped on arrival (Android ttlAndDeadline).
                         let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
                         if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll), peer: m.from) {
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
@@ -248,7 +248,7 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file),
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview),
                                    group: m.groupId)
                         if let f = m.file {
                             let mid = m.id, gid = m.groupId

@@ -41,6 +41,12 @@ struct ChatView: View {
     @State private var showCamera = false
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var newPoll = false
+    @State private var pollCloseAsk: ChatStore.Message?
+    // The link preview made while typing (Android pendingLinkPreview).
+    @State private var pendingPreview: LinkPreview?
+    @State private var pendingImage: Data?
+    @State private var previewLoading = false
+    @State private var dismissedPreviewUrl: String?
     @ObservedObject private var polls = PollStore.shared
 
     var body: some View {
@@ -118,6 +124,11 @@ struct ChatView: View {
                 if let t = editTarget {
                     ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" }
                 }
+                if editTarget == nil && (previewLoading || pendingPreview != nil) {
+                    PendingPreviewRow(loading: previewLoading, preview: pendingPreview, image: pendingImage) {
+                        dismissedPreviewUrl = pendingPreview?.url; pendingPreview = nil; pendingImage = nil
+                    }
+                }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
                          onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
@@ -128,6 +139,22 @@ struct ChatView: View {
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId) }
+        // A link typed or pasted: its preview, once the text rests a moment.
+        .task(id: LinkPreview.firstUrl(draft)) {
+            let url = LinkPreview.firstUrl(draft)
+            guard let url, url != pendingPreview?.url, url != dismissedPreviewUrl, LinkPreview.enabled, editTarget == nil,
+                  let sk = account.privateKey() else {
+                if url == nil { pendingPreview = nil; pendingImage = nil; previewLoading = false }
+                return
+            }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            previewLoading = true
+            let r = await LinkPreview.fetch(url, accountSk: sk)
+            guard !Task.isCancelled else { return }
+            previewLoading = false
+            pendingPreview = r?.0; pendingImage = r?.1
+        }
         .overlay {
             if showMenu {
                 ChatMenu(known: (conv?.name ?? peerId) != peerId, muted: conv?.isMuted ?? false,
@@ -142,6 +169,13 @@ struct ChatView: View {
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
                     default: break
                     }
+                }
+            }
+            if let m = pollCloseAsk {
+                DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
+                                    confirmLabel: "Close the poll", onCancel: { pollCloseAsk = nil }) {
+                    pollCloseAsk = nil
+                    closePoll(m)
                 }
             }
             if showCallMenu {
@@ -310,6 +344,22 @@ struct ChatView: View {
                 if isPinned { setPin(m.id, pinned: false, dur: 0) } else { pinAsk = m.id }
             })
         }
+        // A poll: take back my vote, or close it (its author), in the ⋮ menu (Android).
+        if msgs.count == 1, let m = msgs.first, let spec = PollSpec.parse(json: m.poll), let me = account.couraId {
+            let open = spec.endTime.map { $0 > Int64(Date().timeIntervalSince1970) } ?? true
+            if open && spec.revote && polls.votes("c:" + peerId, m.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                    selected = []
+                    vote(m, choices: [], other: false, otherText: "")
+                })
+            }
+            if open && m.sent {
+                list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 9) {
+                    selected = []
+                    pollCloseAsk = m
+                })
+            }
+        }
         if msgs.count == 1, let m = msgs.first, Reactions.isEditable(m) {
             list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
                 selected = []
@@ -465,22 +515,35 @@ struct ChatView: View {
         sendControl(body)
     }
 
+    // My own poll closed for both sides (Android sendPollClose).
+    private func closePoll(_ m: ChatStore.Message) {
+        guard m.sent, var spec = PollSpec.parse(json: m.poll) else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        spec.closedAt = at / 1000
+        chats.setPoll(spec.json, message: m.id, peer: peerId)
+        sendControl(["type": "poll_close", "id": m.id, "at": at])
+    }
+
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         draft = ""
         let replyTo = replyTarget?.id
         replyTarget = nil
+        // The preview goes with the message only while its link is still in the text.
+        let preview = pendingPreview.flatMap { text.contains($0.url) ? $0 : nil }
+        pendingPreview = nil; pendingImage = nil; dismissedPreviewUrl = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         // Settings → Chats → Disappearing messages: the delay travels with the message.
         let ttl = ChatPrefs.defaultTtl
         chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo,
-                        expiresAt: ttl.map { ts + $0 * 1000 }), peer: peerId)
+                        expiresAt: ttl.map { ts + $0 * 1000 }, preview: preview), peer: peerId)
         Task {
             do {
                 _ = try await Messenger.sendText(text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
-                                                 store: account.store, relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl)
+                                                 store: account.store, relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl,
+                                                 preview: preview)
                 chats.setStatus("sent", message: msgId, peer: peerId)
             } catch {
                 chats.setStatus("error", message: msgId, peer: peerId)
@@ -664,6 +727,7 @@ struct MessageBubble: View {
                         .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                         .foregroundStyle(message.sent ? .white : Palette.textWhite)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let p = message.preview { LinkPreviewCard(preview: p, sent: message.sent).padding(.horizontal, -2).padding(.top, 4) }
                 }
                 HStack(spacing: 4) {
                     // "edited" before the time once its author changed the text.

@@ -271,8 +271,9 @@ final class LinkEngine: ObservableObject {
     }
 
     func sendText(_ convId: String, text: String, id: String, ts: Int64, replyTo: String? = nil, ttl: Int64? = nil,
-                  poll: [String: Any]? = nil) async -> Bool {
+                  poll: [String: Any]? = nil, preview: LinkPreview? = nil) async -> Bool {
         var inner: [String: Any] = ["id": id, "ts": ts, "text": text]
+        if let preview { for (k, v) in preview.fields { inner[k] = v } }
         if let poll { inner["poll"] = poll }
         if let replyTo { inner["replyTo"] = replyTo }
         if let ttl { inner["ttl"] = ttl }
@@ -372,6 +373,6 @@ final class LinkEngine: ObservableObject {
             if j["isReadReceipt"] != nil || j["isViewOnceOpenedReceipt"] != nil { return }
         }
         out.messages.append(Inbox.Message(id: msgId, from: convId, text: text, ts: ts, replyTo: inner["replyTo"] as? String, ttl: ttl,
-                                          poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json))
+                                          poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner)))
     }
 }

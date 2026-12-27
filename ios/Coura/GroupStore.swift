@@ -16,6 +16,7 @@ final class GroupStore: ObservableObject {
         var reactions: [String: ChatStore.Reaction]? = nil
         var poll: String? = nil
         var file: Attachment? = nil
+        var preview: LinkPreview? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
