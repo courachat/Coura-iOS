@@ -42,7 +42,10 @@ final class AppLock: ObservableObject {
     }
 
     // Face ID, Touch ID or the iPhone code are set up.
-    nonisolated static var hasDeviceSecurity: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+    // The UI tests cannot type the simulator's passcode: they take the COURA code path.
+    nonisolated static var hasDeviceSecurity: Bool {
+        !ProcessInfo.processInfo.arguments.contains("-uitestReset") && LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
 
     static func authenticate(reason: String) async -> Bool {
         (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
