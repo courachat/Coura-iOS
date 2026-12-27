@@ -640,11 +640,7 @@ struct AddOtherServerView: View {
             PageHeader(title: kind == .files ? "Add a file server" : "Add a call server")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(kind == .files ? "Address" : "ADDRESS (host:port)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
-                    TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "my-server.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
-                        .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .keyboardType(.URL).padding(.horizontal, 16).frame(height: 56)
-                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+                    if kind == .files { addressField }
                     if kind == .files {
                         Text("Name (optional)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6).padding(.top, 16)
                         TextField("", text: $name, prompt: Text("My server").foregroundColor(Palette.textWhite.opacity(0.35)))
@@ -726,6 +722,16 @@ struct AddOtherServerView: View {
         .onChange(of: text.wrappedValue) { _, _ in tested = nil }
     }
 
+    private var addressField: some View {
+        VStack(alignment: .leading, spacing: 0) {
+        Text(kind == .files ? "Address" : "ADDRESS (host:port)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
+        TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "my-server.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
+            .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .keyboardType(.URL).padding(.horizontal, 16).frame(height: 56)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+        }
+    }
+
     @ViewBuilder private var callForm: some View {
         HStack(spacing: 0) {
             ForEach([("TURN", true), ("STUN", false)], id: \.0) { name, isTurn in
@@ -741,6 +747,7 @@ struct AddOtherServerView: View {
         Text(turn ? "Relays the call when a direct connection is impossible. Required to use only your own servers."
                   : "Only helps discover your public address. Not enough on many mobile networks.")
             .font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.55)).lineSpacing(3).padding(.top, 8)
+        addressField.padding(.top, 20)
         if turn {
             label("USERNAME")
             field($username)
