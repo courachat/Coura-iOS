@@ -135,7 +135,7 @@ final class CallLinkSignals: ObservableObject {
             let r = await LinkEngine.shared.scan(link)
             let text: String
             switch r {
-            case .sent: text = "✓ Request sent, waiting for a reply"
+            case .sent(_, let published): text = published ? "✓ Request sent, waiting for a reply" : "✓ Request saved, it will be sent once you're back online"
             case .alreadyUsed: text = "You already used this invitation"
             case .own: text = "⚠ This is your own invitation QR code"
             case .invalid: text = "⚠ Invalid invitation link"

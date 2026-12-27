@@ -212,7 +212,8 @@ final class LinkEngine: ObservableObject {
 
     // MARK: scanner
 
-    enum ScanResult { case sent(String), alreadyUsed(String), own, invalid, failed }
+    // sent: published now, or kept to go once the network is back (published false).
+    enum ScanResult { case sent(String, published: Bool), alreadyUsed(String), own, invalid, failed }
 
     func scan(_ link: String) async -> ScanResult {
         guard let store else { return .failed }
@@ -237,7 +238,7 @@ final class LinkEngine: ObservableObject {
             convs.append(c)
             save()
             await flushOutbox(c)
-            return .sent(convId)
+            return .sent(convId, published: conv(convId)?.outboxContent == nil)
         } catch { return .failed }
     }
 
