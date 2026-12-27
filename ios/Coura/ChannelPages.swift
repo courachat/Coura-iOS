@@ -1,0 +1,486 @@
+import SwiftUI
+import PhotosUI
+
+// A channel's own pages (Android ChannelInfoOverlay, ChannelSettingsPage, ChannelFingerprintModal,
+// ChannelShareModal, ChannelStatsModal, EditPostDialog): what it is, how it is set, how to check it
+// is the right one, how to share it, and what it gets.
+
+extension ChannelCreator {
+    // Meta changed by its creator (name, description, the switches): saved here, republished.
+    static func update(_ id: String, _ change: (inout ChannelRec) -> Void) async {
+        guard var c = ChannelStore.shared.channel(id), isMine(id) else { return }
+        change(&c)
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+        if let o = own(id) { for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) } }
+    }
+
+    // A post's new text (§5.2b): its author only, within its retention.
+    static func editPost(_ id: String, postId: String, text: String) async -> Bool {
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c) else { return false }
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4096))
+        guard !clean.isEmpty else { return false }
+        let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)
+        var item: [String: Any] = ["t": "edit", "target": postId, "text": clean]
+        if !c.posts[i].files.isEmpty { item["files"] = c.posts[i].files.map(fileRef) }
+        guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: c.endsAt ?? (c.posts[i].ts + (retentionSecs(c.retention) ?? keepLongest))) else { return false }
+        c.posts[i].text = clean; c.posts[i].editedAt = t
+        ChannelStore.shared.upsert(c)
+        return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
+    }
+
+    // Deleting the channel for everyone (§10): meta and every link closed, each member told.
+    static func closeChannel(_ id: String) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return }
+        c.closedByMe = true
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+        for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: true) }
+        let pool = RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays)
+        for m in o.members {
+            let t = UInt64(ChannelEngine.now())
+            guard let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: m.pk),
+                  let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: t)),
+                  let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(["t": "closed"]), createdAt: t, publishedAt: t,
+                                                convKey: m.pq, tag: tag, expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { continue }
+            _ = await pool.publish(Publisher.eventJson(w.outer))
+        }
+        ChannelStore.shared.remove(id)
+        ChannelSocialStore.shared.forget(id)
+    }
+}
+
+// Channel info (Android ChannelInfoOverlay).
+struct ChannelInfoView: View {
+    let channelId: String
+    let onRemoved: () -> Void
+    @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var page: String?
+    @State private var confirmRemove = false
+    @State private var confirmClear = false
+    @State private var showPicture = false
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let mine = ChannelCreator.isMine(channelId)
+        let room = c?.isRoom ?? false
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text(room ? "Room info" : "Channel info").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+                if mine && !room {
+                    Button { page = "settings" } label: {
+                        Image("coura_edit").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 4)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)
+                        .onTapGesture { if ChannelPictures.image(c) != nil { showPicture = true } }
+                    Text(c?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 10)
+                    if room, let end = c?.endsAt { RoomCountdownLine(endsAt: end).padding(.top, 4) }
+                    if let about = c?.about, !about.isEmpty {
+                        Text(about).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6).padding(.horizontal, 20)
+                    }
+                    if !room && c?.allowDm != false {
+                        Button { page = mine ? "inbox" : "dm" } label: {
+                            Text(mine ? "Messages from subscribers" : "Write to the creator").font(roboto(15, .semibold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+                        }
+                        .padding(.horizontal, 20).padding(.top, 16)
+                    }
+                    if mine {
+                        InfoSectionTitle(text: "Management")
+                        InfoCard {
+                            row("mo_group", room ? "Members" : "Subscribers", value: "\(ChannelCreator.own(channelId)?.members.count ?? 0)") { page = "members" }
+                            if !room {
+                                divider
+                                row("mi_settings", "Channel settings") { page = "settings" }
+                                divider
+                                row("mi_bar_chart", "Statistics") { page = "stats" }
+                            }
+                        }
+                    }
+                    InfoSectionTitle(text: "Tools")
+                    InfoCard {
+                        if mine || c?.adminLink != nil || c?.share == true {
+                            row("coura_share", room ? "Share room" : "Share channel") { page = "share" }
+                            divider
+                        }
+                        row(c?.muted == true ? "ic_bell_off" : "ic_bell", c?.muted == true ? "Unmute" : "Mute") {
+                            if var ch = c { ch.muted.toggle(); store.upsert(ch) }
+                        }
+                        divider
+                        row("mo_gpp_good", room ? "Room fingerprint" : "Channel fingerprint") { page = "fingerprint" }
+                        divider
+                        row("mo_record_voice_over", "Disguise my voice") { page = "voice" }
+                    }
+                    InfoSectionTitle(text: "Sensitive actions")
+                    InfoCard {
+                        row("coura_trash_sweep", "Clear content", danger: true) { confirmClear = true }
+                        divider
+                        if mine {
+                            row("ic_delete_trash", room ? "Destroy the room now" : "Delete channel", danger: true) { confirmRemove = true }
+                        } else {
+                            row("mo_logout", room ? "Leave the room" : "Leave channel", danger: true) { confirmRemove = true }
+                        }
+                    }
+                }
+                .padding(.top, 8).padding(.bottom, 32)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(item: $page) { p in
+            switch p {
+            case "settings": ChannelSettingsView(channelId: channelId)
+            case "members": ChannelMembersView(channelId: channelId)
+            case "inbox": ChannelInboxView(channelId: channelId)
+            case "dm": TeamChatView(channelId: channelId)
+            case "stats": ChannelStatsView(channelId: channelId)
+            case "share": ChannelShareView(channelId: channelId)
+            case "fingerprint": ChannelFingerprintView(channelId: channelId)
+            default: VoiceDisguiseView(convId: channelId)
+            }
+        }
+        .fullScreenCover(isPresented: $showPicture) {
+            if let img = ChannelPictures.image(c) { ProfilePhotoFullscreen(image: img, title: "Channel info", onDismiss: { showPicture = false }) }
+        }
+        .overlay {
+            if confirmClear {
+                DeleteConfirmDialog(title: "Clear content", confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
+                    confirmClear = false
+                    if var ch = c { ch.posts = ch.posts.map { var p = $0; p.deleted = true; p.text = ""; p.files = []; return p }; store.upsert(ch) }
+                    ChannelSocialStore.shared.forget(channelId)
+                }
+            }
+            if confirmRemove {
+                DeleteConfirmDialog(title: mine ? (room ? "Destroy the room now" : "Delete channel") : (room ? "Leave the room" : "Leave channel"),
+                                    confirmLabel: mine ? "Delete" : "Leave", onCancel: { confirmRemove = false }) {
+                    confirmRemove = false
+                    Task {
+                        if mine { await ChannelCreator.closeChannel(channelId) } else { await ChannelEngine.leave(channelId) }
+                        ChannelSocialStore.shared.forget(channelId)
+                        onRemoved()
+                    }
+                }
+            }
+        }
+    }
+
+    private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58) }
+
+    private func row(_ icon: String, _ label: LocalizedStringKey, value: String? = nil, danger: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 18) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
+                    .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
+                Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
+                Spacer()
+                if let value { Text(value).font(roboto(14)).foregroundStyle(Palette.textMuted) }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// Channel settings (Android ChannelSettingsPage): its profile, its posts, its subscribers.
+struct ChannelSettingsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing: String?
+    @State private var pickingPicture = false
+    @State private var pictureItem: PhotosPickerItem?
+    @State private var crop: UIImage?
+    @State private var durations = false
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let o = ChannelCreator.own(channelId)
+        VStack(spacing: 0) {
+            PageHeader(title: "Channel settings")
+            ScrollView {
+                VStack(spacing: 0) {
+                    ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "camera.fill").font(.system(size: 12)).foregroundStyle(.white)
+                                .frame(width: 26, height: 26).background(Circle().fill(Palette.accentBlue))
+                        }
+                        .onTapGesture { pickingPicture = true }
+                        .padding(.top, 20)
+                    InfoCard {
+                        textRow("Channel name", c?.name ?? "") { editing = "name" }
+                        divider
+                        textRow("Description", (c?.about ?? "").isEmpty ? "Description (optional)" : (c?.about ?? "")) { editing = "about" }
+                    }
+                    .padding(.top, 16)
+                    InfoSectionTitle(text: "Posts")
+                    InfoCard {
+                        textRow("Post duration", retentionLabel(c?.retention ?? 3)) { durations = true }
+                        divider
+                        toggle("Allow comments", nil, o?.commentsOpen ?? true) { on in Task { await ChannelCreator.setComments(channelId, open: on) } }
+                        divider
+                        toggle("Allow emoji reactions", nil, c?.reactionsOpen ?? true) { on in Task { await ChannelCreator.setReactions(channelId, open: on) } }
+                        divider
+                        toggle("Protect content", "Subscribers can no longer copy, save, share or forward posts. Screenshots are already blocked in COURA.", c?.protect ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.protect = on } }
+                        }
+                        divider
+                        toggle("Sign administrators’ posts", "Each administrator’s posts show the name you gave them. Otherwise they appear as the channel’s.", c?.sign ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.sign = on } }
+                        }
+                    }
+                    InfoSectionTitle(text: "Subscribers")
+                    InfoCard {
+                        toggle("Approve new subscribers", "People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.", o?.approve ?? false) { on in
+                            Task { await ChannelCreator.setApproval(channelId, on: on) }
+                        }
+                        divider
+                        toggle("Allow subscribers to share the channel", "Subscribers can share the permanent link, with its QR code. Combined with approval, everyone can invite and you choose who comes in.", c?.share ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.share = on } }
+                        }
+                        divider
+                        toggle("Show the number of subscribers", "Subscribers see it under the channel name, and so does anyone opening a link to it.", c?.showSubs ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.showSubs = on } }
+                        }
+                        divider
+                        toggle("Allow subscribers’ messages", nil, c?.allowDm ?? true) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.allowDm = on } }
+                        }
+                    }
+                    InfoSectionTitle(text: "Administrators")
+                    InfoCard {
+                        NavigationLink { ChannelMembersView(channelId: channelId) } label: {
+                            HStack {
+                                Text("Administrators").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                                Text("\((c?.admins ?? []).filter { $0.until == nil }.count)").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                            }
+                            .padding(.horizontal, 18).padding(.vertical, 14)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 32)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .photosPicker(isPresented: $pickingPicture, selection: $pictureItem, matching: .images)
+        .onChange(of: pictureItem) { _, item in
+            guard let item else { return }
+            pictureItem = nil
+            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { crop = img } }
+        }
+        .fullScreenCover(isPresented: Binding(get: { crop != nil }, set: { if !$0 { crop = nil } })) {
+            if let src = crop {
+                ProfilePhotoCropView(source: src, onCancel: { crop = nil }) { cropped in
+                    crop = nil
+                    guard let sk = account.privateKey() else { return }
+                    Task { _ = await ChannelPictures.set(channelId, image: cropped, accountSk: sk) }
+                }
+            }
+        }
+        .overlay {
+            if let field = editing, let c {
+                GroupTextDialog(title: field == "name" ? "Channel name" : "Description",
+                                hint: field == "name" ? "Channel name" : "Description (optional)",
+                                initial: field == "name" ? c.name : c.about, maxLength: field == "name" ? 64 : 512,
+                                multiline: field != "name", onCancel: { editing = nil }) { value in
+                    editing = nil
+                    if field == "name" { if !value.isEmpty { Task { await ChannelCreator.update(channelId) { $0.name = value } } } }
+                    else { Task { await ChannelCreator.update(channelId) { $0.about = value } } }
+                }
+            }
+            if durations {
+                DropdownMenuView(items: [("5", "24 hours"), ("4", "7 days"), ("1", "30 days"), ("2", "6 months"), ("3", "1 year"), ("0", "As long as possible")],
+                                 onClose: { durations = false }) { id in
+                    durations = false
+                    if let code = Int(id) { Task { await ChannelCreator.update(channelId) { $0.retention = code } } }
+                }
+            }
+        }
+    }
+
+    private func retentionLabel(_ code: Int) -> String {
+        switch code { case 5: return "24 hours"; case 4: return "7 days"; case 1: return "30 days"; case 2: return "6 months"; case 3: return "1 year"; default: return "As long as possible" }
+    }
+
+    private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 18) }
+
+    private func textRow(_ title: LocalizedStringKey, _ value: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                Text(LocalizedStringKey(value)).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggle(_ title: LocalizedStringKey, _ note: LocalizedStringKey?, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                if let note { Text(note).font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(2) }
+            }
+            Spacer()
+            CouraSwitch(isOn: Binding(get: { on }, set: set))
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+    }
+}
+
+// The channel's fingerprint (Android ChannelFingerprintModal): the same for every subscriber, to
+// compare with the one the creator published elsewhere; a scan compares it with another phone's.
+struct ChannelFingerprintView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @State private var scanning = false
+    private static let prefix = "coura://channel-fingerprint/"
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let room = c?.isRoom ?? false
+        let fp = (try? couraChannelFingerprint(channelPkHex: channelId)) ?? ""
+        let blocks = fp.split(separator: " ").map(String.init)
+        let teal = Color(hex: 0x00a884)
+        VStack(spacing: 0) {
+            PageHeader(title: room ? "Room fingerprint" : "Channel fingerprint")
+            ScrollView {
+                VStack(spacing: 14) {
+                    Text(c?.name ?? "").font(roboto(15, .semibold)).foregroundStyle(teal)
+                    Text(ChannelCreator.isMine(channelId)
+                         ? (room ? "Anyone can create a room with the same name and picture as yours, but not with this fingerprint. Give it to your participants outside the room (in person, by phone or in another conversation): by comparing it, they know they are in the right room."
+                                 : "Anyone can create a channel with the same name and picture as yours, but not with this fingerprint. Publish it where your subscribers know you (website, social networks): by comparing it, they know they are on the right channel.")
+                         : (room ? "Anyone can create a room with the same name and picture, but not with this fingerprint. To check you are in the right room, compare it with the one the creator gives you outside the room (in person, by phone or in another conversation)."
+                                 : "Anyone can create a channel with the same name and picture. The fingerprint cannot be copied: it is the same for every subscriber of this channel. Compare it with the one the creator published elsewhere (website, social networks)."))
+                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(4)
+                    QrBox(link: Self.prefix + blocks.joined()).onTapGesture { scanning = true }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                        ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
+                            Text(b).font(mono(14, .bold)).kerning(1).foregroundStyle(teal)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(teal.opacity(0.12)))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(teal.opacity(0.5), lineWidth: 1))
+                        }
+                    }
+                    Button { UIPasteboard.general.string = fp; Toast.shared.show("Code copied!") } label: {
+                        Label("Copy the code", systemImage: "doc.on.doc").font(roboto(13, .medium)).foregroundStyle(teal)
+                    }
+                    if ChannelCreator.isMine(channelId) {
+                        ShareLink(item: String(format: String(localized: room ? "Fingerprint of the room “%@” on COURA: %@" : "Fingerprint of the channel “%@” on COURA: %@",
+                                                              bundle: AppLanguage.bundle), c?.name ?? "", fp)) {
+                            Text("Share the fingerprint").font(roboto(14, .semibold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+                        }
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $scanning) {
+            QrScannerView(onResult: { raw in
+                scanning = false
+                let ok = raw.replacingOccurrences(of: Self.prefix, with: "").trimmingCharacters(in: .whitespaces) == blocks.joined()
+                Toast.shared.show(ok ? (room ? "✓ Fingerprint verified — this is the right room" : "✓ Fingerprint verified — this is the right channel")
+                                     : (room ? "⚠ This QR code does not match this room" : "⚠ This QR code does not match this channel"))
+            }, onDismiss: { scanning = false })
+        }
+    }
+}
+
+// Sharing the channel (Android ChannelShareModal): its permanent link and QR code.
+struct ChannelShareView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @State private var items: [Any]?
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let link = ChannelCreator.permanentLink(channelId) ?? c?.adminLink
+        VStack(spacing: 0) {
+            PageHeader(title: c?.isRoom == true ? "Share room" : "Share channel")
+            ScrollView {
+                VStack(spacing: 14) {
+                    QrBox(link: link)
+                    Text(link ?? "").font(roboto(11)).foregroundStyle(Palette.textMuted).lineLimit(2).truncationMode(.middle).padding(.horizontal, 20)
+                    HStack(spacing: 10) {
+                        Button { if let link { UIPasteboard.general.string = link; Toast.shared.show("Link copied!") } } label: {
+                            Text("Copy").font(roboto(14, .semibold)).foregroundStyle(Palette.textWhite)
+                                .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+                        }
+                        Button { if let link { items = [link] } } label: {
+                            Text("Share link").font(roboto(14, .semibold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+                        }
+                    }
+                    Button { if let link, let img = renderQr(link) { items = [img] } } label: {
+                        Text("Share QR").font(roboto(14)).foregroundStyle(Palette.textWhite)
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: Binding(get: { items != nil }, set: { if !$0 { items = nil } })) {
+            ActivityView(items: items ?? []).presentationDetents([.medium, .large])
+        }
+    }
+}
+
+// What the channel gets (Android ChannelStatsModal): subscribers, posts, comments, reactions.
+struct ChannelStatsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @ObservedObject var social = ChannelSocialStore.shared
+
+    var body: some View {
+        let c = store.channel(channelId)
+        let posts = (c?.posts ?? []).filter { !$0.deleted }
+        let s = social.byChannel[channelId]
+        let comments = (s?.comments ?? []).filter { !$0.deleted }.count
+        let reactions = (s?.reactions ?? [:]).values.reduce(0) { $0 + $1.values.filter { !$0.e.isEmpty }.count }
+        VStack(spacing: 0) {
+            PageHeader(title: "Statistics")
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    tile("Subscribers", ChannelCreator.own(channelId)?.members.count ?? 0)
+                    tile("Posts", posts.count)
+                    tile("Comments", comments)
+                    tile("Reactions", reactions)
+                }
+                .padding(20)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func tile(_ label: LocalizedStringKey, _ n: Int) -> some View {
+        VStack(spacing: 6) {
+            Text("\(n)").font(roboto(26, .bold)).foregroundStyle(Palette.textWhite)
+            Text(label).font(roboto(13)).foregroundStyle(Palette.textMuted)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 20)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.bgDark2))
+    }
+}

@@ -114,6 +114,15 @@ enum ChannelCreator {
         if !c.relays.isEmpty { meta["relays"] = c.relays }
         if let pic = c.picture, pic.url != nil { meta["picture"] = fileRef(pic) }
         if let set = c.reactionSet, !set.isEmpty { meta["reaction_set"] = set }
+        if c.protect == true { meta["protect"] = true }
+        if c.sign == true { meta["sign"] = true }
+        if o.approve == true { meta["approve"] = true }
+        if c.endsAt == nil {
+            if c.allowDm ?? true { meta["dm"] = true }
+            if c.share == true { meta["share"] = true; if let l = permanentLink(id) { meta["link"] = l } }
+            if c.showSubs == true { meta["show_subscribers"] = true; meta["subscribers"] = o.members.count }
+        }
+        if c.closedByMe == true { meta["closed"] = true }
         if let end = c.endsAt {
             meta["room"] = true; meta["ends_at"] = end; meta["protect"] = true; meta["comments"] = false
             meta["staff_sk"] = o.staffSk.map { String(format: "%02x", $0) }.joined()

@@ -61,6 +61,15 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var blocked: [String]? = nil
     // The permanent link the creator gave this member as an administrator.
     var adminLink: String? = nil
+    // Meta switches (§5.3): protected content, signed admin posts, subscribers' messages allowed,
+    // the subscriber count shown (and the count), the permanent link members may share.
+    var protect: Bool? = nil
+    var sign: Bool? = nil
+    var allowDm: Bool? = nil
+    var showSubs: Bool? = nil
+    var subscribers: Int? = nil
+    var shareLink: String? = nil
+    var closedByMe: Bool? = nil
     var isRoom: Bool { endsAt != nil }
     func adminAt(_ pk: String, _ t: Int64) -> Bool { (admins ?? []).contains { $0.pk == pk && $0.from <= t && ($0.until.map { t < $0 } ?? true) } }
     var iAmAdmin: Bool { (admins ?? []).contains { $0.pk == memberPk && $0.until == nil } }
@@ -382,6 +391,12 @@ enum ChannelEngine {
                                         name: (a["name"] as? String).map { String($0.prefix(32)) })
                 }
                 if let b = item["blocked"] as? [String] { c.blocked = b }
+                c.protect = item["protect"] as? Bool ?? false
+                c.sign = item["sign"] as? Bool ?? false
+                c.allowDm = item["dm"] as? Bool ?? false
+                c.showSubs = item["show_subscribers"] as? Bool ?? false
+                c.subscribers = (item["subscribers"] as? NSNumber)?.intValue
+                if item["room"] as? Bool != true { c.share = item["share"] as? Bool ?? false; c.shareLink = item["link"] as? String }
                 if let pic = item["picture"] as? [String: Any] {
                     if let a = attachment(pic), a.url != c.picture?.url { c.picture = a }
                 } else { c.picture = nil }
@@ -574,6 +589,8 @@ struct ChannelView: View {
     // The creator or a current administrator: writes, manages posts (§5.7).
     private var staff: Bool { store.channel(channelId).map(ChannelCreator.isStaff) ?? false }
     @State private var showMembers = false
+    @State private var showInfo = false
+    @State private var editingPost: ChannelPost?
 
     var body: some View {
         decorated(main)
@@ -586,7 +603,7 @@ struct ChannelView: View {
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
         let commentsOn = c?.commentsOpen ?? true
         var items: [(String, String)] = []
-        if mine || c?.adminLink != nil { items.append(("share", "Share the link")) }
+        if mine || c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
         if staff { items.append(("file", "Files")) }
         if mine && c?.isRoom != true { items += [("inbox", "Messages"), ("members", "Members")] }
         items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
@@ -607,9 +624,19 @@ struct ChannelView: View {
                     .onTapGesture { if mine { pickingPicture = true } }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(c?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                    Text(c?.joinState == "pending" ? "Waiting for approval…" : "Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    if c?.joinState == "pending" {
+                        Text("Waiting for approval…").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    } else if c?.showSubs == true, let n = c?.subscribers {
+                        Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
+                            .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    } else {
+                        Text("Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    }
                 }
                 .padding(.leading, 12)
+                .contentShape(Rectangle())
+                .onTapGesture { showInfo = true }
+                .accessibilityIdentifier("channelTitle")
                 Spacer()
                 Button { menu = true } label: {
                     Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
@@ -682,6 +709,7 @@ struct ChannelView: View {
         .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
+        .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }
@@ -726,7 +754,7 @@ struct ChannelView: View {
             DropdownMenuView(items: menuItems(c),
                              danger: ["leave"], onClose: { menu = false }) { id in
                 menu = false
-                if id == "share" { sharing = ChannelCreator.permanentLink(channelId) ?? c?.adminLink }
+                if id == "share" { sharing = ChannelCreator.permanentLink(channelId) ?? c?.adminLink ?? c?.shareLink }
                 if id == "members" { showMembers = true }
                 if id == "file" { importing = true }
                 if id == "inbox" { showInbox = true }
@@ -738,12 +766,13 @@ struct ChannelView: View {
         }
         if let p = postMenu {
             let poll = PollSpec.parse(json: p.poll)
-            DropdownMenuView(items: [("delete", "Delete")]
+            DropdownMenuView(items: (poll == nil && (p.author ?? channelId) == (c.map { ChannelSocial.me($0) } ?? channelId) ? [("edit", "Edit")] : []) + [("delete", "Delete")]
                              + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
                              + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : []),
                              danger: ["delete"], onClose: { postMenu = nil }) { id in
                 postMenu = nil
                 if id == "delete" { deleteAsk = p.id }
+                if id == "edit" { editingPost = p }
                 if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
                 if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
             }
@@ -770,6 +799,12 @@ struct ChannelView: View {
             DeleteConfirmDialog(title: "Delete this post?", onCancel: { deleteAsk = nil }) {
                 deleteAsk = nil
                 Task { await ChannelCreator.deletePost(channelId, postId: pid) }
+            }
+        }
+        if let p = editingPost {
+            GroupTextDialog(title: "Edit", hint: "Post…", initial: p.text, maxLength: 4096, multiline: true, onCancel: { editingPost = nil }) { value in
+                editingPost = nil
+                Task { _ = await ChannelCreator.editPost(channelId, postId: p.id, text: value) }
             }
         }
         if confirmLeave {
