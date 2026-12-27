@@ -90,6 +90,8 @@ final class GroupRecovery: ObservableObject {
     // A group's info refused by Privacy → Groups. One I asked for after a recovery is offered;
     // otherwise its sender and administrator are told (they undo the add).
     func refused(_ g: Inbox.GroupInvite, me: GroupMessenger.Identity) {
+        // UI tests that are not about this offer launch with -uitestNoOffers: declined at once.
+        if requested.contains(g.id) && Self.recentlyRestored && ProcessInfo.processInfo.arguments.contains("-uitestNoOffers") { return }
         if requested.contains(g.id) && Self.recentlyRestored {
             guard offers[g.id] == nil else { return }
             offers[g.id] = g

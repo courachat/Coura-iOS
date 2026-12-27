@@ -13,7 +13,7 @@ final class SendTests: XCTestCase {
 
     func testSendsATextToAndroid() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uitestReset"]
+        app.launchArguments = ["-uitestReset", "-uitestNoOffers"]
         app.launch()
         app.buttons["haveAccount"].tap()
         let field = app.textFields["codeField"]

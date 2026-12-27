@@ -34,7 +34,7 @@ final class ScreensTests: XCTestCase {
 
     func testProtectionScreens() throws {
         app = XCUIApplication()
-        app.launchArguments = ["-uitestReset"]
+        app.launchArguments = ["-uitestReset", "-uitestNoOffers"]
         app.launch()
         app.buttons["haveAccount"].tap()
         let field = app.textFields["codeField"]
