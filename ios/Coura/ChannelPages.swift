@@ -351,7 +351,7 @@ struct ChannelSettingsView: View {
                     }
                     InfoSectionTitle(text: "Administrators")
                     InfoCard {
-                        NavigationLink { ChannelMembersView(channelId: channelId) } label: {
+                        NavigationLink { ChannelAdminsView(channelId: channelId) } label: {
                             HStack {
                                 Text("Administrators").font(roboto(16)).foregroundStyle(Palette.textWhite)
                                 Spacer()
@@ -658,6 +658,40 @@ struct ChannelReactionsView: View {
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chosen = c.map { ChannelSocial.reactions($0) } ?? ChannelSocial.defaultReactions }
+    }
+}
+
+// Creator: the current administrators (Android ChannelAdminsPage), named from the subscriber list.
+struct ChannelAdminsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    var body: some View {
+        let admins = (store.channel(channelId)?.admins ?? []).filter { $0.until == nil }
+        VStack(spacing: 0) {
+            PageHeader(title: String(localized: "Administrators", bundle: AppLanguage.bundle) + " (\(admins.count))")
+            ScrollView {
+                VStack(spacing: 0) {
+                    if admins.isEmpty {
+                        Text("No administrators yet. Name one from the subscriber list.").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                            .lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    }
+                    ForEach(admins, id: \.pk) { a in
+                        HStack(spacing: 12) {
+                            ProfileAvatar(id: a.pk, name: channelPseudonym(a.pk, channelId: channelId), size: 40, fontSize: 14)
+                            Text((a.name ?? "").isEmpty ? channelPseudonym(a.pk, channelId: channelId) : a.name!)
+                                .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                            Spacer()
+                            Button { Task { await ChannelCreator.setAdmin(channelId, member: a.pk, admin: false) } } label: {
+                                Text("Remove administrator").font(roboto(13, .semibold)).foregroundStyle(Palette.danger)
+                            }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 6)
+                    }
+                }
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
