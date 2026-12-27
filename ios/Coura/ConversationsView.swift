@@ -12,6 +12,8 @@ struct MainView: View {
     @State private var tab = "chats"
     @State private var showMenu = false
     @State private var showAddContact = false
+    @State private var searching = false
+    @State private var query = ""
     // Screens on top of the main one, as Android's navigation back stack.
     enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile }
     @State private var path: [Route] = []
@@ -19,14 +21,15 @@ struct MainView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                AppHeader(showSearch: tab != "coura", onMenu: { showMenu = true })
+                AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true })
+                if searching && tab == "chats" { SearchPill(text: $query) }
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab()
                     case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) }, onAdd: { showAddContact = true })
                     case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
                     default:
-                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
+                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) }, query: query)
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
                         FabButton { path.append(.newConversation) }
                             .padding(16)
@@ -103,6 +106,7 @@ struct MainView: View {
 
 struct AppHeader: View {
     var showSearch = true
+    var onSearch: () -> Void = {}
     var onMenu: () -> Void = {}
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
@@ -114,7 +118,7 @@ struct AppHeader: View {
                 .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
                 .padding(.leading, 5)
             Spacer()
-            if showSearch { IconButton(systemName: "magnifyingglass") {} }
+            if showSearch { IconButton(systemName: "magnifyingglass", action: onSearch).accessibilityIdentifier("search") }
             // My avatar in normal display mode: initials in a thin ring, same weight as the icons.
             ZStack {
                 Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
@@ -153,7 +157,21 @@ struct ConversationList: View {
     @EnvironmentObject var groups: GroupStore
     let onOpen: (String) -> Void
     var onOpenGroup: (String) -> Void = { _ in }
+    var query = ""
     @State private var filter = "all"
+
+    // Search: the name, the ID or any message of the conversation (as Android).
+    private func matches(_ item: Item) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        switch item {
+        case .chat(let c):
+            return c.name.localizedCaseInsensitiveContains(q) || c.id.localizedCaseInsensitiveContains(q)
+                || c.messages.contains { $0.text.localizedCaseInsensitiveContains(q) }
+        case .group(let g):
+            return g.name.localizedCaseInsensitiveContains(q) || g.messages.contains { $0.text.localizedCaseInsensitiveContains(q) }
+        }
+    }
 
     private enum Item: Identifiable {
         case chat(ChatStore.Conversation), group(GroupStore.Group)
@@ -171,7 +189,7 @@ struct ConversationList: View {
 
     var body: some View {
         let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }).sorted { $0.ts > $1.ts }
-        let shown = filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all
+        let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all).filter(matches)
         if all.isEmpty {
             VStack(spacing: 0) {
                 Image("ic_chats").renderingMode(.template)
@@ -184,16 +202,17 @@ struct ConversationList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
-                    if !groups.groups.isEmpty {
+                // The chips only once there is something to sort: a group (Android hides the row otherwise).
+                if !groups.groups.isEmpty {
+                    HStack(spacing: 8) {
+                        FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
                         FilterChip(label: "Groups", count: groups.groups.count, selected: filter == "groups")
                             .onTapGesture { filter = "groups" }
                             .accessibilityIdentifier("chip-groups")
+                        Spacer()
                     }
-                    Spacer()
+                    .padding(.horizontal, 16).padding(.vertical, 6)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 6)
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { item in
@@ -361,5 +380,25 @@ struct TabIcon: View {
                 .renderingMode(.template).resizable()
                 .frame(width: 24, height: 24).foregroundStyle(tint)
         }
+    }
+}
+
+// The search pill of Android (SearchBarPill): a rounded field under the header, the search icon in
+// blue-grey, 13 pt text.
+struct SearchPill: View {
+    @Binding var text: String
+    @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Color(hex: 0x6b8aaa))
+            TextField("", text: $text, prompt: Text("Search…").foregroundColor(Palette.textMuted.opacity(0.6)))
+                .font(roboto(13)).foregroundStyle(Palette.textWhite).focused($focused)
+                .accessibilityIdentifier("searchField")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 22).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.surfaceBg))
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .onAppear { focused = true }
     }
 }

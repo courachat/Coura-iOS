@@ -57,6 +57,15 @@ final class SendTests: XCTestCase {
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")
+        app.buttons["search"].tap()
+        let search = app.textFields["searchField"]
+        if search.waitForExistence(timeout: 5) {
+            search.typeText("Hello")
+            sleep(1)
+            shot("25b-search.png")
+        }
+        app.buttons["search"].tap()
+        sleep(1)
         for (tab, name) in [("calls", "26-calls.png"), ("contacts", "27-contacts.png"), ("coura", "28-files.png")] {
             app.descendants(matching: .any).matching(identifier: "tab-" + tab).firstMatch.tap()
             sleep(1)
