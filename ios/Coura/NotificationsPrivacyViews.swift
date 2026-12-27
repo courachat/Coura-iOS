@@ -117,6 +117,7 @@ struct PrivacyView: View {
                           isOn: Binding(get: { disguise }, set: { on in
                               if on { chooseDisguise = true } else { Disguise.shared.disable(); disguise = false }
                           }))
+                    .accessibilityIdentifier("privacy-disguise")
             }
             InfoSectionTitle(text: "Conversations")
             InfoCard {
