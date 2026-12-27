@@ -55,6 +55,23 @@ final class FeatureTests: XCTestCase {
         shot("123-add-file-server.png")
         back(); back(); back(); back()
 
+        // A draft: typed in a conversation, not sent; back in the list it shows "Draft: …".
+        app.buttons["newConversation"].tap()
+        let idField = app.textFields["newConvId"]
+        if idField.waitForExistence(timeout: 10) {
+            idField.tap()
+            idField.typeText(SendTests.androidId)
+            app.buttons["newConvOpen"].tap()
+            let message = app.textFields["messageField"]
+            if message.waitForExistence(timeout: 60) {
+                message.tap()
+                message.typeText("Draft kept, not sent")
+                back()
+                sleep(1)
+                shot("127-draft-in-list.png")
+            }
+        }
+
         // Profile → one-time link tab → share a QR code: the name question first.
         tap("headerAvatar")
         tap("profileTab1")
