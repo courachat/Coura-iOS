@@ -168,11 +168,25 @@ enum FileTransfer {
     }
 
     // Downloads a file from a received message (https only).
-    static func download(_ url: String) async -> Data? {
+    // progress: the share received (0...1), as it arrives (the percentage under a download).
+    static func download(_ url: String, progress: (@Sendable (Double) -> Void)? = nil) async -> Data? {
         guard !Net.blocked, let u = URL(string: url), u.scheme == "https" else { return nil }
-        guard let (data, resp) = try? await Net.session.data(from: u),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
-        return data
+        guard let progress else {
+            guard let (data, resp) = try? await Net.session.data(from: u),
+                  (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
+            return data
+        }
+        final class Watch: @unchecked Sendable { var observation: NSKeyValueObservation? }
+        let watch = Watch()
+        return await withCheckedContinuation { cont in
+            let task = Net.session.dataTask(with: u) { data, resp, _ in
+                watch.observation?.invalidate()
+                let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
+                cont.resume(returning: ok ? data : nil)
+            }
+            watch.observation = task.progress.observe(\.fractionCompleted) { p, _ in progress(p.fractionCompleted) }
+            task.resume()
+        }
     }
 
     // Where the files of conversations are kept, out of backups' reach of other apps.

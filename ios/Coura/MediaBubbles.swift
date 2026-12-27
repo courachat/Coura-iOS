@@ -11,6 +11,14 @@ final class MediaDownloads: ObservableObject {
     static let shared = MediaDownloads()
     @Published private(set) var running: Set<String> = []
     @Published private(set) var failed: Set<String> = []
+    // Share received of each running download, by whole percent (Android's "42%").
+    @Published private(set) var percent: [String: Int] = [:]
+
+    // "Starting…" until the first bytes, then "42%".
+    func progressText(_ id: String) -> String {
+        guard let p = percent[id], p > 0 else { return String(localized: "Starting…", bundle: AppLanguage.bundle) }
+        return "\(p)%"
+    }
 
     static func autoDownload(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
         autoDownload(f, message: id) { done in chats.setFile(done, message: id, peer: peer) }
@@ -36,10 +44,16 @@ final class MediaDownloads: ObservableObject {
     // Downloads, opens and keeps a file; save stores it on its message (chat or group).
     func fetch(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
         guard f.local == nil, !running.contains(id), let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
-        running.insert(id); failed.remove(id)
+        running.insert(id); failed.remove(id); percent[id] = nil
         Task {
             var body: Data? = nil
-            if let url = f.url { body = await FileTransfer.download(url) }
+            if let url = f.url {
+                body = await FileTransfer.download(url) { share in
+                    let p = Int(share * 100)
+                    Task { @MainActor in if MediaDownloads.shared.percent[id] != p { MediaDownloads.shared.percent[id] = p } }
+                }
+            }
+            percent[id] = nil
             if body == nil, let inline = f.inline { body = Data(base64Encoded: inline) }
             let plain = body.flatMap { try? FileTransfer.open($0, key: key) }
             running.remove(id)
@@ -312,8 +326,11 @@ struct DocumentBubble: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : file.name)
                         .font(roboto(13, .semibold)).foregroundStyle(fg).lineLimit(1)
-                    Text([file.size > 0 ? formatSize(file.size) : "", ext].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(roboto(11)).foregroundStyle(fg.opacity(0.6))
+                    // While it downloads: "Starting…", then the percentage (Android).
+                    Text(downloads.running.contains(message.id) ? downloads.progressText(message.id)
+                         : downloads.failed.contains(message.id) ? String(localized: "Failed — tap to retry", bundle: AppLanguage.bundle)
+                         : [file.size > 0 ? formatSize(file.size) : "", ext].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(roboto(11)).foregroundStyle(downloads.failed.contains(message.id) ? Color(hex: 0xff8a80) : fg.opacity(0.6))
                 }
                 Spacer(minLength: 8)
                 if message.text.isEmpty { meta(fg) }
@@ -401,7 +418,10 @@ struct MediaBubble: View {
                     Rectangle().fill(Palette.surfaceBg2)
                         .overlay {
                             VStack(spacing: 6) {
-                                if downloads.running.contains(message.id) { ProgressView().tint(Palette.textWhite) }
+                                if downloads.running.contains(message.id) {
+                                    ProgressView().tint(Palette.textWhite)
+                                    Text(downloads.progressText(message.id)).font(roboto(12, .medium))
+                                }
                                 else if downloads.failed.contains(message.id) {
                                     // Android download_failed_retry: the same tap fetches it again.
                                     Image(systemName: "arrow.clockwise").font(.system(size: 22))
