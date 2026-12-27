@@ -144,10 +144,12 @@ struct MyProfileView: View {
         if id == account.couraId { Toast.shared.show("⚠ This is your own QR code, not a contact's"); return }
         Task {
             do {
-                _ = try await Messenger.fetchPeer(id, relays: RelayPool())
+                _ = try await Messenger.fetchPeer(id, relays: RelayPool(), strict: true)
                 Toast.shared.show(String(format: String(localized: "✓ Contact scanned: %@", bundle: AppLanguage.bundle), id))
                 dismiss()
                 CallLinkSignals.shared.openChat = id
+            } catch Messenger.Failure.ambiguous {
+                Toast.shared.show(String(localized: "⚠ Several accounts match this ID — check the security fingerprint or the QR code before going on", bundle: AppLanguage.bundle))
             } catch {
                 Toast.shared.show(String(localized: "✗ ID not found", bundle: AppLanguage.bundle))
             }
