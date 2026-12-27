@@ -116,6 +116,8 @@ func wipeEverything(account: Account, chats: ChatStore, groups: GroupStore) {
     for key in AppLock.allDefaultsKeys + PrivacyPrefs.allKeys + RelaySettings.allKeys + ServerList.files.keys + ServerList.calls.keys { UserDefaults.standard.removeObject(forKey: key) }
     AppLock.shared.setEnabled(false)
     AppLock.shared.locked = false
+    // Another account put away comes back in place of the destroyed one.
+    if !AccountVault.stored.isEmpty { AccountVault.bringBackAfterWipe(); exit(0) }
 }
 
 // The dot row grows with what is typed (no fixed length to show).

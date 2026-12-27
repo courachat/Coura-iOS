@@ -23,19 +23,19 @@ struct SettingsView: View {
     }
 
     // A single account: "Add an account" (Android shows "Switch account" once a second one exists).
-    private let groups: [[Section]] = [
+    private var groups: [[Section]] { [
         [.init(id: "appearance", label: "Appearance", icon: "ic_set_appearance"),
          .init(id: "notifications", label: "Notifications", icon: "ic_bell_settings"),
          .init(id: "privacy", label: "Privacy", icon: "ic_set_privacy"),
          .init(id: "chats", label: "Chats", icon: "ic_set_chats")],
         [.init(id: "network", label: "Network and servers", icon: "ic_set_network"),
-         .init(id: "account", label: "Add an account", icon: "ic_set_account"),
+         .init(id: "account", label: AccountVault.stored.isEmpty ? "Add an account" : "Switch account", icon: "ic_set_account"),
          .init(id: "recovery", label: "Backup and recovery", icon: "ic_set_recovery")],
         [.init(id: "invite", label: "Invite a friend", icon: "ic_set_invite"),
          .init(id: "help", label: "Help", icon: "ic_set_help")],
         [.init(id: "regenerate", label: "Generate a new ID", icon: "ic_set_regenerate", danger: true),
          .init(id: "destroy", label: "Destroy account", icon: "ic_set_destroy", danger: true)],
-    ]
+    ] }
 
     var body: some View {
         VStack(spacing: 0) {
