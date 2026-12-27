@@ -271,6 +271,15 @@ struct SessionRunner: ViewModifier {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
+                    // Profile photos, and group photos from the group's administrator only.
+                    let photoNotices = inbox.takePhotos()
+                    let groupPhotoNotices = photoNotices.groups.filter { groups.group($0.groupId)?.adminId == $0.from }
+                    if !photoNotices.contacts.isEmpty || !groupPhotoNotices.isEmpty {
+                        Task {
+                            for p in photoNotices.contacts { await ProfilePhotos.shared.received(from: p.from, text: p.text, ts: p.ts) }
+                            for p in groupPhotoNotices { await ProfilePhotos.shared.receivedGroup(p.groupId, text: p.text, ts: p.ts) }
+                        }
+                    }
                     // Added by the administrator: the roster grows, the new member gets my sender key,
                     // and the "joined" line shows (Android isMemberJoined).
                     for j in inbox.takeMembersJoined() where groups.group(j.groupId)?.adminId == j.by {
@@ -297,6 +306,10 @@ struct SessionRunner: ViewModifier {
                     }
                     chats.sweepExpired()
                     // Channels: read again every minute or so (Android keeps a live subscription).
+                    // A photo change that could not reach everyone: tried again every few minutes.
+                    if Int(Date().timeIntervalSince1970) % 300 < 6 {
+                        await ProfilePhotos.shared.retryPending(account: account, chats: chats, groups: groups)
+                    }
                     if Int(Date().timeIntervalSince1970) % 60 < 6 {
                         ChannelStore.shared.sweepRooms()
                         for c in ChannelStore.shared.channels {

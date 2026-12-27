@@ -109,6 +109,7 @@ func wipeEverything(account: Account, chats: ChatStore, groups: GroupStore) {
     LinkEngine.shared.reset()
     PollStore.shared.reset()
     ChannelStore.shared.reset()
+    ProfilePhotos.shared.reset()
     AppLock.eraseSecrets()
     for key in AppLock.allDefaultsKeys + PrivacyPrefs.allKeys + RelaySettings.allKeys + ServerList.files.keys + ServerList.calls.keys { UserDefaults.standard.removeObject(forKey: key) }
     AppLock.shared.setEnabled(false)

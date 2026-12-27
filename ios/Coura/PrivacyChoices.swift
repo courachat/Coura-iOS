@@ -121,6 +121,8 @@ struct PrivacyChoiceView: View {
 struct PhotoPrivacyView: View {
     @AppStorage(PrivacyPrefs.photoKey) private var selected = "contacts"
     @AppStorage(PrivacyPrefs.photosHiddenKey) private var hidden = false
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
 
     var body: some View {
         VStack(spacing: 0) {
@@ -135,7 +137,12 @@ struct PhotoPrivacyView: View {
                             Spacer()
                         }
                         .padding(.vertical, 14).contentShape(Rectangle())
-                        .onTapGesture { selected = option; hidden = false }
+                        .onTapGesture {
+                            let prev = selected
+                            selected = option
+                            if hidden { hidden = false; ProfilePhotos.shared.hiddenChanged(false, account: account, chats: chats) }
+                            ProfilePhotos.shared.privacyChanged(from: prev, to: option, account: account, chats: chats)
+                        }
                         .accessibilityIdentifier("privacy-" + option)
                     }
                     Rectangle().fill(Palette.border).frame(height: 1).padding(.vertical, 8)
@@ -147,6 +154,7 @@ struct PhotoPrivacyView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         CouraSwitch(isOn: Binding(get: { hidden }, set: { v in
                             hidden = v
+                            ProfilePhotos.shared.hiddenChanged(v, account: account, chats: chats)
                             Toast.shared.show(v ? "✓ Profile photos hidden" : "✓ Profile photos shown again")
                         }))
                     }

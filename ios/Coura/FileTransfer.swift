@@ -72,7 +72,7 @@ enum FileTransfer {
     }
 
     // Uploads to the first file server that takes it (Settings → Network → Files); its URL.
-    static func upload(_ body: Data, accountSk: Data) async -> String? {
+    static func upload(_ body: Data, accountSk: Data, contentType: String = "application/octet-stream") async -> String? {
         guard !AppSettings.airplaneOn else { return nil }
         let hashHex = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
         let list = ServerList.files
@@ -82,7 +82,7 @@ enum FileTransfer {
             var req = URLRequest(url: url, timeoutInterval: 120)
             req.httpMethod = "PUT"
             req.setValue(auth, forHTTPHeaderField: "Authorization")
-            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             guard let (data, resp) = try? await URLSession.shared.upload(for: req, from: body),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -90,6 +90,44 @@ enum FileTransfer {
             return link
         }
         return nil
+    }
+
+    // Whether a received file may be fetched with nothing tapped (Android isAutoDownloadHost): the
+    // sender picks the server, which sees who downloads and when, so only COURA's built-in servers
+    // and this user's own fetch by themselves.
+    static func isAutoDownloadHost(_ url: String) -> Bool {
+        guard let host = URL(string: url)?.host?.lowercased() else { return false }
+        let list = ServerList.files
+        let hosts = list.defaults.compactMap { URL(string: $0)?.host?.lowercased() }
+            + list.custom.compactMap { URL(string: $0.address)?.host?.lowercased() }
+        return hosts.contains(host)
+    }
+
+    // Deletes a file this account uploaded (BUD-02 DELETE, signed with the file's own key). A file
+    // on a built-in server goes from all of them; a server without it answers 404.
+    static func delete(_ blobUrl: String, accountSk: Data) async {
+        guard !AppSettings.airplaneOn, let u = URL(string: blobUrl), let host = u.host, let scheme = u.scheme else { return }
+        let hash = (u.lastPathComponent as NSString).deletingPathExtension
+        guard hash.count == 64 else { return }
+        let defaultHosts = ServerList.files.defaults.compactMap { URL(string: $0)?.host }
+        var servers = [scheme + "://" + host]
+        if defaultHosts.contains(host) { servers += defaultHosts.filter { $0 != host }.map { "https://" + $0 } }
+        await withTaskGroup(of: Void.self) { group in
+            for server in servers { group.addTask { await deleteOn(server, hash: hash, accountSk: accountSk) } }
+        }
+    }
+
+    private static func deleteOn(_ server: String, hash: String, accountSk: Data) async {
+        guard let url = URL(string: server + "/" + hash), let domain = url.host,
+              let (sk, pub) = blobKey(accountSk, hash) else { return }
+        let now = UInt64(Date().timeIntervalSince1970)
+        let params = FileAuthorizationParams(content: "Delete COURA", blobHashesHex: [hash], serverDomains: [domain])
+        guard let value = try? couraBlossomBuildAuthorization(action: .delete, params: params, authorPubkeyHex: pub, authorPrivkey: sk,
+                                                             createdAtSecs: now, expirationSecs: now + 3600) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "DELETE"
+        req.setValue("Nostr " + value, forHTTPHeaderField: "Authorization")
+        _ = try? await URLSession.shared.data(for: req)
     }
 
     // Downloads a file from a received message (https only).

@@ -41,13 +41,18 @@ struct ProfileAvatar: View {
     var size: CGFloat = 52
     var fontSize: CGFloat? = nil
     var isGroup = false
+    // The stored photo to show instead of the initials (my own under ProfilePhotos.myKey).
+    var photoKey: String? = nil
+    @ObservedObject private var photos = ProfilePhotos.shared
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let isDark = scheme == .dark
         ZStack {
             Circle().fill(AvatarColors.background(id, dark: isDark))
-            if isGroup {
+            if let img = photos.image(photoKey ?? id) {
+                Image(uiImage: img).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else if isGroup {
                 Image(systemName: "person.2.fill")
                     .font(roboto(size * 0.42))
                     .foregroundStyle(AvatarColors.text(id, dark: isDark))

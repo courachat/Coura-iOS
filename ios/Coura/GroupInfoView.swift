@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // "Group info", as Android's GroupInfoScreen: the group avatar, name, creation date and size, the
 // Members / Settings tabs, the members (the administrator marked), then Mute, and the sensitive
@@ -14,6 +15,12 @@ struct GroupInfoView: View {
     @State private var confirmLeave = false
     @State private var confirmClear = false
     @State private var adding = false
+    // Group photo (administrator): picker, crop, fullscreen.
+    @ObservedObject private var photos = ProfilePhotos.shared
+    @State private var picking = false
+    @State private var picked: PhotosPickerItem?
+    @State private var cropSource: UIImage?
+    @State private var fullscreen = false
 
     private func name(_ id: String) -> String {
         if let c = chats.conversation(id), c.name != id { return c.name }
@@ -30,12 +37,30 @@ struct GroupInfoView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        ZStack {
-                            Circle().fill(AvatarColors.background(groupId, dark: scheme == .dark))
-                            Image("mo_group").renderingMode(.template).resizable().frame(width: 44, height: 44)
-                                .foregroundStyle(AvatarColors.text(groupId, dark: scheme == .dark))
+                        let isAdmin = group?.adminId == account.couraId
+                        let photo = photos.image(groupId)
+                        ZStack(alignment: .bottomTrailing) {
+                            ZStack {
+                                Circle().fill(AvatarColors.background(groupId, dark: scheme == .dark))
+                                if let photo {
+                                    Image(uiImage: photo).resizable().scaledToFill().frame(width: 96, height: 96).clipShape(Circle())
+                                } else {
+                                    Image("mo_group").renderingMode(.template).resizable().frame(width: 44, height: 44)
+                                        .foregroundStyle(AvatarColors.text(groupId, dark: scheme == .dark))
+                                }
+                            }
+                            .frame(width: 96, height: 96)
+                            .contentShape(Circle())
+                            .onTapGesture { if photo != nil { fullscreen = true } else if isAdmin { picking = true } }
+                            if isAdmin {
+                                ZStack {
+                                    Circle().fill(Palette.accentBlue)
+                                    Image(systemName: "camera.fill").font(.system(size: 13)).foregroundStyle(.white)
+                                }
+                                .frame(width: 28, height: 28)
+                                .onTapGesture { picking = true }
+                            }
                         }
-                        .frame(width: 96, height: 96)
                         Text(group?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
                         Text(createdLine(group, count: members.count)).font(roboto(13)).foregroundStyle(Palette.textMuted)
                             .padding(.top, 6)
@@ -91,6 +116,34 @@ struct GroupInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            picked = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) { cropSource = img }
+                else { Toast.shared.show("⛔ Could not load the photo") }
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { cropSource != nil }, set: { if !$0 { cropSource = nil } })) {
+            if let src = cropSource {
+                ProfilePhotoCropView(source: src, onCancel: { cropSource = nil }) { cropped in
+                    cropSource = nil
+                    photos.setGroup(groupId, image: cropped, account: account, members: groups.group(groupId)?.members ?? [])
+                    Toast.shared.show("✓ Group photo updated")
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $fullscreen) {
+            if let img = photos.image(groupId) {
+                ProfilePhotoFullscreen(image: img, editable: groups.group(groupId)?.adminId == account.couraId,
+                                       onDismiss: { fullscreen = false }, onEdit: { fullscreen = false; picking = true }, onDelete: {
+                    fullscreen = false
+                    photos.deleteGroup(groupId, account: account, members: groups.group(groupId)?.members ?? [])
+                    Toast.shared.show("✓ Group photo removed")
+                })
+            }
+        }
         .sheet(isPresented: $adding) {
             AddMembersView(exclude: Set(members), onDone: { ids in adding = false; addMembers(ids) })
                 .presentationDetents([.large])

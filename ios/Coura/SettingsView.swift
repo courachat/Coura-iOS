@@ -79,7 +79,7 @@ struct SettingsView: View {
                     InfoCard {
                         Button { onOpen("profile") } label: {
                             HStack(spacing: 14) {
-                                ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 48)
+                                ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 48, photoKey: ProfilePhotos.myKey)
                                 Text("My profile").font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
                                 Spacer()
                             }

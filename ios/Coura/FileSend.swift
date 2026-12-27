@@ -81,8 +81,8 @@ enum FileSender {
     // The video re-wrapped without its metadata (location, device, dates), streams untouched.
     static func stripVideo(_ data: Data) async -> Data? {
         let dir = FileManager.default.temporaryDirectory
-        let inURL = dir.appendingPathComponent("strip_in_(UUID().uuidString).mov")
-        let outURL = dir.appendingPathComponent("strip_out_(UUID().uuidString).mp4")
+        let inURL = dir.appendingPathComponent("strip_in_" + UUID().uuidString + ".mov")
+        let outURL = dir.appendingPathComponent("strip_out_" + UUID().uuidString + ".mp4")
         defer { try? FileManager.default.removeItem(at: inURL); try? FileManager.default.removeItem(at: outURL) }
         guard (try? data.write(to: inURL)) != nil,
               let export = AVAssetExportSession(asset: AVURLAsset(url: inURL), presetName: AVAssetExportPresetPassthrough) else { return nil }

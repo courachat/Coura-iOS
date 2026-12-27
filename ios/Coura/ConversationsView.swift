@@ -260,7 +260,7 @@ struct AppHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             if compact {
-                ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 36)
+                ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 36, photoKey: ProfilePhotos.myKey)
                     .padding(.leading, 4)
                     .onTapGesture(perform: onProfile)
                     .accessibilityIdentifier("headerAvatar")

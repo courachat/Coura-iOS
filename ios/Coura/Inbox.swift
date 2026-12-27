@@ -46,6 +46,13 @@ final class Inbox: ObservableObject {
     private(set) var membersJoined: [(groupId: String, by: String, member: String)] = []
     func takeMembersJoined() -> [(groupId: String, by: String, member: String)] { defer { membersJoined = [] }; return membersJoined }
     private(set) var callSignals: [(from: String, payload: [String: Any])] = []
+    // Profile photos of contacts ("PROFILE_PHOTO:…") and group photos from their administrator.
+    private(set) var photos: [(from: String, text: String, ts: Int64)] = []
+    private(set) var groupPhotos: [(groupId: String, from: String, text: String, ts: Int64)] = []
+    func takePhotos() -> (contacts: [(from: String, text: String, ts: Int64)], groups: [(groupId: String, from: String, text: String, ts: Int64)]) {
+        defer { photos = []; groupPhotos = [] }
+        return (photos, groupPhotos)
+    }
     func takeCallSignals() -> [(from: String, payload: [String: Any])] { defer { callSignals = [] }; return callSignals }
     func takeMembersLeft() -> [(String, String)] { defer { membersLeft = [] }; return membersLeft }
     // Wraps already opened: a Signal message can be decrypted only once.
@@ -87,7 +94,8 @@ final class Inbox: ObservableObject {
                 guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
                 // Control texts Android sends inside the session are not messages: receipts (JSON),
                 // profile and group photo notices, group invites (CouraInitializer.handleIncomingMessage).
-                if text.hasPrefix("PROFILE_PHOTO:") || text.hasPrefix("GRP_PHOTO:") || text.hasPrefix("GROUP_INVITE:") { continue }
+                if text.hasPrefix("PROFILE_PHOTO:") { photos.append((env.from, text, ts)); continue }
+                if text.hasPrefix("GRP_PHOTO:") || text.hasPrefix("GROUP_INVITE:") { continue }
                 if let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
                     if obj["isDeliveryReceipt"] as? Bool == true {
                         if let mid = obj["messageId"] as? String { delivered.insert(mid) }
@@ -138,6 +146,12 @@ final class Inbox: ObservableObject {
                 guard allowed(gid, env.from) else { continue }
                 if (try? couraLsGroupProcessDistribution(store: store, ns: Publisher.ns, groupId: gid, sender: env.from, skdm: dist)) != nil {
                     newKeys = true
+                }
+            // A group photo: a plain system notice (nokey), applied only from the administrator.
+            case "group_message" where env.payload["grpSystem"] as? Bool == true:
+                if env.payload["grpEvent"] as? String == "group_photo", let gid = env.payload["groupId"] as? String,
+                   let text = env.payload["encrypted"] as? String, !text.isEmpty {
+                    groupPhotos.append((gid, env.from, text, ts))
                 }
             case "group_message":
                 // The sender is the envelope's authenticated author, never a claimed field.

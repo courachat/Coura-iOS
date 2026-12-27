@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import CoreImage.CIFilterBuiltins
 
 // "My profile", as Android's MyProfileScreen: the header with the scanner, the "My ID" and
@@ -6,7 +7,15 @@ import CoreImage.CIFilterBuiltins
 // copy), the QR code in its blue frame, and the share buttons.
 struct MyProfileView: View {
     @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
+    @ObservedObject private var photos = ProfilePhotos.shared
     @Environment(\.dismiss) private var dismiss
+    // Photo: the picker (for the ID tab or the link tab), the photo to crop, the fullscreen view.
+    @State private var picking = false
+    @State private var pickingLink = false
+    @State private var picked: PhotosPickerItem?
+    @State private var cropSource: UIImage?
+    @State private var fullscreen = false
     @Environment(\.colorScheme) private var scheme
     @State private var tab = 0
     @State private var qrShare: UIImage?
@@ -62,9 +71,44 @@ struct MyProfileView: View {
         .sheet(isPresented: Binding(get: { qrShare != nil }, set: { if !$0 { qrShare = nil } })) {
             if let qrShare { ActivityView(items: [qrShare]).presentationDetents([.medium, .large]) }
         }
+        .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            picked = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) { cropSource = img }
+                else { Toast.shared.show("⛔ Could not load the photo") }
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { cropSource != nil }, set: { if !$0 { cropSource = nil } })) {
+            if let src = cropSource {
+                ProfilePhotoCropView(source: src, onCancel: { cropSource = nil }) { cropped in
+                    cropSource = nil
+                    if pickingLink { photos.setLinkPhoto(cropped) } else { photos.setMine(cropped, account: account, chats: chats) }
+                    Toast.shared.show("✓ Profile photo updated")
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $fullscreen) {
+            if let img = photos.image(pickingLink ? ProfilePhotos.myLinkKey : ProfilePhotos.myKey) {
+                ProfilePhotoFullscreen(image: img, editable: true, onDismiss: { fullscreen = false }, onEdit: {
+                    fullscreen = false; picking = true
+                }, onDelete: {
+                    fullscreen = false
+                    if pickingLink { photos.deleteLinkPhoto() } else { photos.deleteMine(account: account, chats: chats) }
+                    Toast.shared.show("✓ Profile photo removed")
+                })
+            }
+        }
     }
 
     private var myId: String { account.couraId ?? "" }
+
+    // No photo yet: the picker; otherwise the photo fullscreen, with change and delete.
+    private func avatarTapped(link: Bool) {
+        pickingLink = link
+        if photos.image(link ? ProfilePhotos.myLinkKey : ProfilePhotos.myKey) != nil { fullscreen = true } else { picking = true }
+    }
     // My ID, then my exact key: whoever scans or taps it reaches this account (CouraLink.build).
     private var addLink: String {
         "https://link.courachat.org/add/" + (account.pubkeyHex.map { "\(myId)/\($0)" } ?? myId)
@@ -72,9 +116,12 @@ struct MyProfileView: View {
 
     @ViewBuilder private var myIdTab: some View {
         ZStack(alignment: .bottomTrailing) {
-            ProfileAvatar(id: myId, name: account.displayName, size: 72, fontSize: 24)
-            CameraBadge()
+            ProfileAvatar(id: myId, name: account.displayName, size: 72, fontSize: 24, photoKey: ProfilePhotos.myKey)
+            if photos.image(ProfilePhotos.myKey) == nil { CameraBadge() }
         }
+        .contentShape(Circle())
+        .onTapGesture { avatarTapped(link: false) }
+        .accessibilityIdentifier("myAvatar")
         EditableName(name: $account.displayName).padding(.top, 6)
         IdCopyRow(id: myId).padding(.top, 10)
         QrBox(link: addLink).padding(.top, 18)
@@ -91,11 +138,17 @@ struct MyProfileView: View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
                 Circle().fill(Palette.accentBlue.opacity(0.15))
-                Image(systemName: "link").font(.system(size: 26, weight: .medium)).foregroundStyle(Palette.accentBlue)
+                if let img = photos.image(ProfilePhotos.myLinkKey) {
+                    Image(uiImage: img).resizable().scaledToFill().frame(width: 72, height: 72).clipShape(Circle())
+                } else {
+                    Image(systemName: "link").font(.system(size: 26, weight: .medium)).foregroundStyle(Palette.accentBlue)
+                }
             }
             .frame(width: 72, height: 72)
-            CameraBadge()
+            if photos.image(ProfilePhotos.myLinkKey) == nil { CameraBadge() }
         }
+        .contentShape(Circle())
+        .onTapGesture { avatarTapped(link: true) }
         EditableName(name: .constant("")).padding(.top, 6)
         QrBox(link: screenLink).padding(.top, 18)
             .task {

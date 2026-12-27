@@ -492,6 +492,7 @@ struct ChatView: View {
         let ttl = ChatPrefs.defaultTtl
         let peer = peerId
         let store = account.store
+        ProfilePhotos.shared.sendTo(peer, account: account, chats: chats)
         Task {
             guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
             chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,
@@ -594,6 +595,8 @@ struct ChatView: View {
         let ttl = ChatPrefs.defaultTtl
         chats.add(.init(id: msgId, text: keyed == nil ? text : "", ts: ts, sent: true, status: "sending", replyTo: replyTo,
                         expiresAt: ttl.map { ts + $0 * 1000 }, preview: keyed == nil ? preview : nil, keyed: keyed), peer: peerId)
+        // My profile photo goes along (or its removal), as the privacy setting says.
+        ProfilePhotos.shared.sendTo(peerId, account: account, chats: chats)
         Task {
             do {
                 _ = try await Messenger.sendText(keyed ?? text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
