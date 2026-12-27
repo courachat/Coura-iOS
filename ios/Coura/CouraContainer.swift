@@ -21,14 +21,21 @@ enum CouraContainer {
     // Seals `input` (its name and type in front) into `output`, one chunk in memory at a time.
     static func encrypt(password: String, input: URL, name: String, mime: String, output: URL,
                         progress: (Double) -> Void = { _ in }) throws {
+        guard let reader = try? FileHandle(forReadingFrom: input) else { throw Failure.unreadable }
+        defer { try? reader.close() }
+        let total = (try? FileManager.default.attributesOfItem(atPath: input.path)[.size] as? Int) ?? 0
+        try encrypt(password: password, source: { try reader.read(upToCount: $0) }, total: total, name: name, mime: mime,
+                    output: output, progress: progress)
+    }
+
+    // Seals a stream (`source` gives up to n bytes, nil or empty at the end): a folder is zipped
+    // on the fly into this, never written out in clear.
+    static func encrypt(password: String, source: (Int) throws -> Data?, total: Int, name: String, mime: String, output: URL,
+                        progress: (Double) -> Void = { _ in }) throws {
         let meta = Data(jsonString(["name": name, "mime": mime]).utf8)
         var prefix = Data()
         prefix.append(contentsOf: withUnsafeBytes(of: UInt32(meta.count).bigEndian, Array.init))
         prefix.append(meta)
-
-        guard let reader = try? FileHandle(forReadingFrom: input) else { throw Failure.unreadable }
-        defer { try? reader.close() }
-        let total = (try? FileManager.default.attributesOfItem(atPath: input.path)[.size] as? Int) ?? 0
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let writer = try FileHandle(forWritingTo: output)
         defer { try? writer.close() }
@@ -41,7 +48,7 @@ enum CouraContainer {
         var pending = prefix
         var read = 0
         func nextChunk() throws -> Data {
-            while pending.count < chunkSize, let more = try reader.read(upToCount: chunkSize), !more.isEmpty {
+            while pending.count < chunkSize, let more = try source(chunkSize), !more.isEmpty {
                 pending.append(more)
                 read += more.count
                 if total > 0 { progress(Double(read) / Double(total)) }

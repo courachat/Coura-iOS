@@ -6,23 +6,23 @@ import QuickLook
 // or share) and "Decrypt a .coura" (the file opens in COURA). Everything happens on the phone; the
 // files made here wait in a private temporary folder and go when the page closes.
 
-private struct PickedFile { let url: URL; let name: String; let size: Int; let mime: String }
+struct PickedFile { let url: URL; let name: String; let size: Int; let mime: String }
 
-private func describe(_ url: URL) -> PickedFile {
+func describe(_ url: URL) -> PickedFile {
     let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
     return PickedFile(url: url, name: url.lastPathComponent, size: values?.fileSize ?? -1,
                       mime: values?.contentType?.preferredMIMEType ?? "application/octet-stream")
 }
 
 // A private working folder for this page, emptied when it closes.
-private func workDir() -> URL {
+func workDir() -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("coura-files-" + UUID().uuidString)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }
 
 // Copies a picked file (security-scoped) into the working folder, so it can be read at leisure.
-private func importPicked(_ url: URL, into dir: URL) -> PickedFile? {
+func importPicked(_ url: URL, into dir: URL) -> PickedFile? {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let copy = dir.appendingPathComponent(url.lastPathComponent)
@@ -33,7 +33,7 @@ private func importPicked(_ url: URL, into dir: URL) -> PickedFile? {
     return p
 }
 
-private func sizeText(_ size: Int) -> String {
+func sizeText(_ size: Int) -> String {
     size < 0 ? "" : ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
 }
 
@@ -58,7 +58,7 @@ struct FilesPageHeader: View {
     }
 }
 
-private struct FilesSectionTitle: View {
+struct FilesSectionTitle: View {
     let text: String
     var body: some View {
         Text(LocalizedStringKey(text)).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent)
@@ -66,7 +66,7 @@ private struct FilesSectionTitle: View {
     }
 }
 
-private struct PickButton: View {
+struct PickButton: View {
     let label: String
     let action: () -> Void
     var body: some View {
@@ -84,7 +84,7 @@ private struct PickButton: View {
     }
 }
 
-private struct FileCard: View {
+struct FileCard: View {
     let file: PickedFile
     let onChange: (() -> Void)?
     var body: some View {
@@ -116,7 +116,7 @@ private struct FileCard: View {
 }
 
 // The key bar: the field with its eye, a new strong key, copy (Android KeyBar).
-private struct KeyBar: View {
+struct KeyBar: View {
     @Binding var key: String
     let enabled: Bool
     @State private var show = false
@@ -170,7 +170,7 @@ private struct KeyBar: View {
 }
 
 // What the key is worth, no rule imposed: weak, strong, very strong (Android StrengthMeter).
-private struct StrengthMeter: View {
+struct StrengthMeter: View {
     let key: String
     var body: some View {
         let classes = [key.contains { $0.isLowercase }, key.contains { $0.isUppercase }, key.contains { $0.isNumber },
@@ -188,7 +188,7 @@ private struct StrengthMeter: View {
     }
 }
 
-private struct PrimaryButton: View {
+struct PrimaryButton: View {
     let title: String
     let enabled: Bool
     let action: () -> Void
@@ -212,6 +212,8 @@ struct EncryptFileView: View {
     @State private var result: URL?
     @State private var error = ""
     @State private var exporting = false
+    @State private var original: URL?
+    @State private var saved = false
 
     private var outName: String {
         let base = file.map { ($0.name as NSString).deletingPathExtension } ?? ""
@@ -231,11 +233,11 @@ struct EncryptFileView: View {
         .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in
-            if case .success(let url) = r, let p = importPicked(url, into: dir) { file = p; error = "" }
+            if case .success(let url) = r, let p = importPicked(url, into: dir) { file = p; original = url; error = "" }
         }
         .fileExporter(isPresented: $exporting, document: result.map { FileDoc(url: $0) }, contentType: .data,
                       defaultFilename: outName) { r in
-            if case .success = r { Toast.shared.show(".coura file saved.") }
+            if case .success = r { saved = true; Toast.shared.show(".coura file saved.") }
         }
         .onDisappear { try? FileManager.default.removeItem(at: dir) }
     }
@@ -290,6 +292,17 @@ struct EncryptFileView: View {
         KeyBar(key: $key, enabled: false)
         Text("Keep your key safe: without it, nobody can open this file, not even you.")
             .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.top, 10)
+        if let orig = original {
+            DestroyOriginal(saved: saved, folder: false) {
+                let k = key
+                return await Task.detached { () -> Int in
+                    guard CouraContainer.verify(password: k, input: done) else { return 1 }
+                    let scoped = orig.startAccessingSecurityScopedResource()
+                    defer { if scoped { orig.stopAccessingSecurityScopedResource() } }
+                    return destroyFile(orig) ? 0 : 2
+                }.value
+            }
+        }
         Button { reset() } label: {
             Text("Encrypt another file").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent)
         }
@@ -314,7 +327,7 @@ struct EncryptFileView: View {
 
     private func reset() {
         if let r = result { try? FileManager.default.removeItem(at: r) }
-        result = nil; file = nil; key = ""
+        result = nil; file = nil; key = ""; original = nil; saved = false
     }
 }
 
@@ -327,8 +340,22 @@ struct DecryptFileView: View {
     @State private var busy = false
     @State private var error = ""
     @State private var preview: URL?
+    @State private var archive: (url: URL, name: String)?
 
+    // The decrypted files (a folder too, shown by ArchiveView) go when the page closes; not on the
+    // form, which disappears when the archive page takes its place.
     var body: some View {
+        ZStack { content }.onDisappear { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let a = archive {
+            ArchiveView(zip: a.url, name: a.name) { archive = nil }
+                .toolbar(.hidden, for: .navigationBar)
+        } else { form }
+    }
+
+    private var form: some View {
         VStack(spacing: 0) {
             FilesPageHeader(title: "Decrypt a .coura") { dismiss() }
             ScrollView {
@@ -370,7 +397,6 @@ struct DecryptFileView: View {
         }
         // The system viewer: images, videos, PDFs, documents; its share button saves the original.
         .quickLookPreview($preview)
-        .onDisappear { try? FileManager.default.removeItem(at: dir) }
     }
 
     private func decrypt() {
@@ -382,7 +408,8 @@ struct DecryptFileView: View {
             let r = try? CouraContainer.decrypt(password: k, input: f.url, outputDir: out)
             await MainActor.run {
                 busy = false
-                if let r { preview = r.url } else { error = "Wrong key or corrupted file." }
+                if let r, r.mime == "application/zip", r.name.lowercased().hasSuffix(".zip") { archive = (r.url, r.name) }
+                else if let r { preview = r.url } else { error = "Wrong key or corrupted file." }
             }
         }
     }

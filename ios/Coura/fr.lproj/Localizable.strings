@@ -1952,3 +1952,8 @@
 "🎥 %lld videos" = "🎥 %1$lld vidéos";
 /* iOS-only texts (where Android's own text names Android), appended by tools/strings.js. */
 "You'll need your iPhone's unlock method to unlock COURA when you leave the app or switch between apps." = "Vous devrez utiliser la méthode de déverrouillage de votre iPhone pour déverrouiller COURA lorsque vous quittez l'appli ou passez d'une appli à l'autre.";
+"The access to this folder is used for this encryption only and not kept." = "L'accès à ce dossier sert uniquement à ce chiffrement et n'est pas conservé.";
+"iOS did not allow destroying the whole original." = "iOS n'a pas permis de détruire tout l'original.";
+"Folder saved." = "Dossier enregistré.";
+"%lld files · %lld sub-folders · %@" = "%lld fichiers · %lld sous-dossiers · %@";
+"%lld files · %@" = "%lld fichiers · %@";

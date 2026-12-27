@@ -107,7 +107,7 @@ struct FilesTab: View {
                     }
                     Rectangle().fill(scheme == .dark ? Palette.border : Color(hex: 0xEDEFF2)).frame(height: 0.8)
                         .padding(.horizontal, 72)
-                    HomeRow(title: "Encrypt a folder", desc: "The whole folder, sub-folders included, in a single .coura file.") {
+                    HomeRow(title: "Encrypt a folder", desc: "The whole folder, sub-folders included, in a single .coura file.", action: { onOpen("folder") }) {
                         LockedIcon(systemName: "folder")
                     }
                 }

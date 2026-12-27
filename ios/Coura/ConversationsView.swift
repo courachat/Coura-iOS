@@ -25,7 +25,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, backup, accounts, channel(String), newChannel, newRoom }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, encryptFolder, decryptFile, lockedChats, recoveryHub, recoveryCode, backup, accounts, channel(String), newChannel, newRoom }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -63,7 +63,7 @@ struct MainView: View {
                                            onNewConversation: { path.append(.newConversation) })
                     case "contacts": ContactsTab(onOpen: { path.append(.contactCard($0)) }, onAdd: { showAddContact = true },
                                                  selected: $contactSelected, query: query)
-                    case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
+                    case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : $0 == "folder" ? .encryptFolder : .decryptFile) })
                     default:
                         ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) },
                                          onOpenChannel: { path.append(.channel($0)) }, query: query,
@@ -149,6 +149,7 @@ struct MainView: View {
                 case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) }, onLeft: { path = [] })
                 // Leaving the group goes back to the list.
                 case .encryptFile: EncryptFileView()
+                case .encryptFolder: EncryptFolderView()
                 case .decryptFile: DecryptFileView()
                 case .groupInfo(let id): GroupInfoView(groupId: id, onLeft: { path = [] })
                 // The new group replaces its creation screen: back goes to the list.
