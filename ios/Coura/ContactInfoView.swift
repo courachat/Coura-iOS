@@ -11,6 +11,7 @@ struct ContactInfoView: View {
     @EnvironmentObject var chats: ChatStore
     @Environment(\.dismiss) private var dismiss
     @State private var showClear = false
+    @State private var showLinkDelete = false
     @State private var showLooks = false
     @State private var showVoice = false
     @State private var showTtl = false
@@ -75,6 +76,19 @@ struct ContactInfoView: View {
         }
         .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .overlay {
+            if showLinkDelete {
+                LinkDeleteDialog(onConversation: {
+                    showLinkDelete = false
+                    chats.delete(peerId)
+                    Toast.shared.show("Conversation deleted")
+                    onDeleted()
+                }, onContact: {
+                    showLinkDelete = false
+                    chats.deleteLinkContact(peerId)
+                    Toast.shared.show("Contact deleted")
+                    onDeleted()
+                }, onCancel: { showLinkDelete = false })
+            }
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
             if showBlock { BlockDialog(peerId: peerId, name: name, onClose: { showBlock = false }) }
             if showRename { ContactDialog(prefillId: peerId, existingName: name, onClose: { showRename = false }) }
@@ -155,6 +169,8 @@ struct ContactInfoView: View {
                         InfoRowDivider()
                         // From an open chat, only the conversation goes, never a saved contact.
                         ActionRow(icon: "ic_delete_trash", label: "Delete", danger: true) {
+                            // A link contact: the conversation only, or the contact with its session.
+                            if LinkEngine.isLink(peerId) { showLinkDelete = true; return }
                             chats.delete(peerId)
                             onDeleted()
                         }
@@ -276,5 +292,38 @@ struct ClearContentDialog: View {
             .background(RoundedRectangle(cornerRadius: 18).fill(Palette.dialogBg))
             .padding(.horizontal, 24)
         }
+    }
+}
+
+// Deleting a link contact (Android ContactInfoScreen): the conversation alone (the contact stays
+// saved), or the contact (its secure session erased, a new link needed).
+struct LinkDeleteDialog: View {
+    let onConversation: () -> Void
+    let onContact: () -> Void
+    let onCancel: () -> Void
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture(perform: onCancel)
+            VStack(spacing: 8) {
+                Text("Delete?").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 12)
+                choice("Delete the conversation", "The contact stays saved: you can write to them again without a new link.", danger: false, onConversation)
+                choice("Delete the contact", "Also erases the secure session: you will need a new link to reconnect.", danger: true, onContact)
+                Button(action: onCancel) { Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 36) }
+            }
+            .padding(20)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Palette.bgDark2))
+            .padding(.horizontal, 36)
+        }
+    }
+    private func choice(_ title: LocalizedStringKey, _ body: LocalizedStringKey, danger: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(title).font(roboto(13, .semibold)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
+                Text(body).font(roboto(11)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 10).padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+        }
+        .buttonStyle(.plain)
     }
 }

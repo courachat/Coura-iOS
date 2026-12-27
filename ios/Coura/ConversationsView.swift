@@ -18,6 +18,7 @@ struct MainView: View {
     @State private var contactSelected: Set<String> = []
     @State private var callSelected: Set<String> = []
     @State private var showCallDelete = false
+    @State private var confirmContactDelete = false
     @ObservedObject private var calls = CallSession.shared
     @ObservedObject private var linkSignals = CallLinkSignals.shared
     @State private var showConvDelete = false
@@ -39,10 +40,7 @@ struct MainView: View {
                     }
                 } else if tab == "contacts" && !contactSelected.isEmpty {
                     SelectionHeader(count: contactSelected.count, onClose: { contactSelected = [] }) {
-                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") {
-                            for id in contactSelected { chats.deleteContact(id) }
-                            contactSelected = []
-                        }
+                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") { confirmContactDelete = true }
                     }
                 } else {
                     AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true }, onProfile: { path.append(.profile) })
@@ -99,6 +97,15 @@ struct MainView: View {
                         for id in convSelected { if id.hasPrefix("GRP-") { groups.delete(id) } else { chats.delete(id) } }
                         convSelected = []
                         showConvDelete = false
+                    }
+                }
+                if confirmContactDelete {
+                    DeleteConfirmDialog(title: "Delete?", message: "Also erases the secure session: you will need a new link to reconnect.",
+                                        confirmLabel: "Delete the contact", onCancel: { confirmContactDelete = false }) {
+                        for id in contactSelected { if LinkEngine.isLink(id) { chats.deleteLinkContact(id) } else { chats.deleteContact(id) } }
+                        contactSelected = []
+                        confirmContactDelete = false
+                        Toast.shared.show("Contact deleted")
                     }
                 }
                 if showCallDelete {

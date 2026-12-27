@@ -272,6 +272,13 @@ final class ChatStore: ObservableObject {
         save()
     }
 
+    // A link contact: the conversation and its secure session go; a new link is needed to talk again.
+    func deleteLinkContact(_ id: String) {
+        conversations.removeAll { $0.id == id }
+        save()
+        LinkEngine.shared.remove(id)
+    }
+
     // A saved contact goes back to a bare ID; one with no conversation leaves the phone.
     func deleteContact(_ id: String) {
         guard let i = conversations.firstIndex(where: { $0.id == id }) else { return }

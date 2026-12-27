@@ -85,6 +85,8 @@ final class LinkEngine: ObservableObject {
         }
     }
     func reset() { convs = []; invites = []; save() }
+    // A link contact deleted (Android deleteLinkContact): its secure session goes with it.
+    func remove(_ id: String) { convs.removeAll { $0.id == id }; save() }
 
     func conv(_ id: String) -> LinkConv? { convs.first { $0.id == id } }
     // Names a link contact announced: (conversation, previous name, new name).
