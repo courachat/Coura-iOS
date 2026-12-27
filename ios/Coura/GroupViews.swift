@@ -485,6 +485,18 @@ struct GroupChatView: View {
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
     private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        if let secs = voiceSeconds, VoiceDisguise.mode(for: groupId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
+            let mode = VoiceDisguise.mode(for: groupId)
+            Task.detached {
+                let out = VoiceDisguise.apply(data, mode: mode)
+                await MainActor.run {
+                    guard let out else { Toast.shared.show(String(localized: "Couldn't disguise the voice: the message was not sent.", bundle: AppLanguage.bundle)); return }
+                    sendFile(out, name: "disguised_voice.aac", mime: mime, voiceSeconds: secs)
+                }
+            }
+            return
+        }
+        let name = name.hasPrefix("disguised_") ? "voice.aac" : name
         let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if !caption.isEmpty { draft = "" }
         let msgId = UUID().uuidString.lowercased()

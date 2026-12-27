@@ -12,6 +12,12 @@ struct ContactInfoView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showClear = false
     @State private var showLooks = false
+    @State private var showVoice = false
+    // The voice in force here: its own, else the general one.
+    private var voiceLabel: String {
+        switch VoiceDisguise.mode(for: peerId) { case VoiceDisguise.low: return "Low voice"; case VoiceDisguise.high: return "High voice"
+                                                 case VoiceDisguise.whisper: return "Whispered voice"; default: return "Off" }
+    }
     @State private var showBlock = false
     @State private var showRename = false
     @State private var showFingerprint = false
@@ -56,6 +62,7 @@ struct ContactInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .navigationDestination(isPresented: $showLooks) { BubbleWallpaperView(convId: peerId) }
+        .navigationDestination(isPresented: $showVoice) { VoiceDisguiseView(convId: peerId) }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $forwardCard) {
             ForwardView(texts: [shareCardText], onDismiss: { forwardCard = false })
@@ -106,8 +113,9 @@ struct ContactInfoView: View {
                         InfoRowDivider()
                         ValueActionRow(icon: "mo_timer", label: "Disappearing messages", value: "Off", labelSize: 16, valueSize: 13,
                                        valueColor: Palette.textMuted)
-                        ValueActionRow(icon: "mo_record_voice_over", label: "Disguise my voice", value: "Off", labelSize: 17, valueSize: 15,
+                        ValueActionRow(icon: "mo_record_voice_over", label: "Disguise my voice", value: voiceLabel, labelSize: 17, valueSize: 15,
                                        valueColor: Palette.settingsSubText)
+                            .onTapGesture { showVoice = true }
                         InfoRowDivider()
                         ActionRow(icon: "mo_palette", label: "Bubble color and wallpaper") { showLooks = true }
                     }

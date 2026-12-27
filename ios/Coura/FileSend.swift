@@ -34,6 +34,17 @@ enum FileSender {
     // A picked file as an attachment, its local copy kept under the message id: kind, size and,
     // for a photo or a video, its dimensions (and a video's or an audio file's duration).
     static func prepare(_ data: Data, name: String, mime: String, id: String, voiceSeconds: Int? = nil) async -> Attachment? {
+        // Privacy → Remove metadata: location, date, phone model go before anything leaves.
+        var data = data, name = name, mime = mime
+        if voiceSeconds == nil, UserDefaults.standard.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true {
+            if mime.hasPrefix("image/"), mime != "image/gif", let clean = stripImage(data) {
+                data = clean; mime = "image/jpeg"
+                name = ((name as NSString).deletingPathExtension) + ".jpg"
+            } else if mime.hasPrefix("video/"), let clean = await stripVideo(data) {
+                data = clean; mime = "video/mp4"
+                name = ((name as NSString).deletingPathExtension) + ".mp4"
+            }
+        }
         let ext = (name as NSString).pathExtension
         guard let local = FileTransfer.store(data, id: id, ext: ext) else { return nil }
         var a = Attachment(kind: voiceSeconds != nil ? "audio" : Attachment.kindOf(mime: mime), name: name, mime: mime,
@@ -55,6 +66,33 @@ enum FileSender {
         default: break
         }
         return a
+    }
+
+    // The photo redrawn: only its pixels remain (no EXIF, GPS or maker notes), orientation applied.
+    static func stripImage(_ data: Data) -> Data? {
+        guard let img = UIImage(data: data) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: img.size.width * img.scale, height: img.size.height * img.scale)
+        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        return drawn.jpegData(compressionQuality: 0.92)
+    }
+
+    // The video re-wrapped without its metadata (location, device, dates), streams untouched.
+    static func stripVideo(_ data: Data) async -> Data? {
+        let dir = FileManager.default.temporaryDirectory
+        let inURL = dir.appendingPathComponent("strip_in_(UUID().uuidString).mov")
+        let outURL = dir.appendingPathComponent("strip_out_(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: inURL); try? FileManager.default.removeItem(at: outURL) }
+        guard (try? data.write(to: inURL)) != nil,
+              let export = AVAssetExportSession(asset: AVURLAsset(url: inURL), presetName: AVAssetExportPresetPassthrough) else { return nil }
+        export.outputURL = outURL
+        export.outputFileType = .mp4
+        export.metadata = []
+        export.metadataItemFilter = .forSharing()
+        await export.export()
+        guard export.status == .completed else { return nil }
+        return try? Data(contentsOf: outURL)
     }
 
     // Encrypts and uploads; the attachment with its address and key, nil when no server took it.

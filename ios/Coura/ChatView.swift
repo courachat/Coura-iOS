@@ -465,6 +465,19 @@ struct ChatView: View {
     // and sent (Android sendMsg with attachments / sendVoiceMessage).
     private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        // A voice message: disguised first when asked; if that fails nothing is sent (Android sendDisguised).
+        if let secs = voiceSeconds, VoiceDisguise.mode(for: peerId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
+            let mode = VoiceDisguise.mode(for: peerId)
+            Task.detached {
+                let out = VoiceDisguise.apply(data, mode: mode)
+                await MainActor.run {
+                    guard let out else { Toast.shared.show(String(localized: "Couldn't disguise the voice: the message was not sent.", bundle: AppLanguage.bundle)); return }
+                    sendFile(out, name: "disguised_voice.aac", mime: mime, voiceSeconds: secs)
+                }
+            }
+            return
+        }
+        let name = name.hasPrefix("disguised_") ? "voice.aac" : name
         if keyMode.enabled {
             guard !keyMode.key.isEmpty else { Toast.shared.show("Enter a key, or turn key mode off."); return }
             sendKeyedFile(data, name: name, mime: mime, id: id, pub: pub, sk: sk)
@@ -544,6 +557,10 @@ struct ChatView: View {
         let ttl = ChatPrefs.defaultTtl
         let key = keyMode.key, peer = peerId, store = account.store
         Task {
+            // Same metadata removal as any photo sent.
+            var data = data
+            if mime.hasPrefix("image/"), mime != "image/gif", UserDefaults.standard.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true,
+               let clean = FileSender.stripImage(data) { data = clean }
             guard let sealed = try? FileTransfer.seal(data) else { return }
             var descriptor: [String: Any] = ["k": sealed.key.base64EncodedString(), "iv": "", "fileName": name,
                                              "fileSize": data.count, "fileMime": mime]

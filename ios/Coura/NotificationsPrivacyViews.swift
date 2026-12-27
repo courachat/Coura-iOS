@@ -80,9 +80,14 @@ struct PrivacyView: View {
     @State private var sub: Sub?
     @State private var showChatLockCode = false
     @ObservedObject private var appLock = AppLock.shared
+    @AppStorage(VoiceDisguise.key) private var voiceMode = VoiceDisguise.off
+    private var voiceLabel: String {
+        switch voiceMode { case VoiceDisguise.low: return "Low voice"; case VoiceDisguise.high: return "High voice"
+                           case VoiceDisguise.whisper: return "Whispered voice"; default: return "Off" }
+    }
 
     enum Sub: Hashable, Identifiable {
-        case photo, groups, messages, calls, blocked, appLock, remoteWipe
+        case photo, groups, messages, calls, blocked, appLock, remoteWipe, voice
         var id: Self { self }
     }
 
@@ -124,7 +129,8 @@ struct PrivacyView: View {
                 ToggleRow(title: "Remove metadata from photos and videos",
                           note: "Location, date, phone model and other hidden information are removed before sending. Turn off only to send an original, for example as evidence.",
                           isOn: $stripMetadata)
-                NavRow(title: "Disguise my voice", value: "Off")
+                NavRow(title: "Disguise my voice", value: voiceLabel) { sub = .voice }
+                    .accessibilityIdentifier("privacy-voice")
                 NavRow(title: "Blocked contacts") { sub = .blocked }
                     .accessibilityIdentifier("privacy-blocked")
                 NavRow(title: "Chats secret code") { showChatLockCode = true }
@@ -146,6 +152,7 @@ struct PrivacyView: View {
             case .blocked: BlockedContactsView()
             case .appLock: AppLockSettingsView()
             case .remoteWipe: RemoteWipeView()
+            case .voice: VoiceDisguiseView()
             }
         }
         .overlay { if showChatLockCode { ChatLockCodeDialog(onDismiss: { showChatLockCode = false }) } }

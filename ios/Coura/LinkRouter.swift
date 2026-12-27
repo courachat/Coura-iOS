@@ -200,6 +200,7 @@ final class CallLinkSignals: ObservableObject {
 // The link dialogs above everything: "Join this call?", waiting for the host, a join request.
 struct LinkOverlays: View {
     @ObservedObject var links = CallLinkSignals.shared
+    @ObservedObject var linkEngine = LinkEngine.shared
     var body: some View {
         ZStack {
             if let d = links.confirm {
@@ -207,6 +208,14 @@ struct LinkOverlays: View {
                               onConfirm: { links.join(d) }) {
                     Text(d.callType == "video" ? "This link opens a video call. Your microphone and camera turn on as soon as you join."
                          : "This link opens an audio call. Your microphone turns on as soon as you join.")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(4)
+                }
+            }
+            if let r = linkEngine.requests.first {
+                MaterialAlert(title: "Connection request", confirm: "Accept", dismiss: "Decline", titleSize: 17,
+                              onDismiss: { linkEngine.decline(r.tag) }, onConfirm: { linkEngine.approve(r.tag) }) {
+                    Text(String(format: String(localized: "\"%@\" used your QR code or invitation link and wants to connect with you.\n\nThis is the name the person chose: it does not prove who they are.", bundle: AppLanguage.bundle),
+                                r.name.isEmpty ? "?" : r.name))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(4)
                 }
             }

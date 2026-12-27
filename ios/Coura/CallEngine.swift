@@ -356,7 +356,7 @@ extension CallEngine: LKRTCPeerConnectionDelegate {
 // Default call servers (Android IceServerConfig): COURA's two coturn machines for STUN, and TURN
 // with short-lived credentials from coura-notif (pinned certificates), requested before a call.
 enum IceServers {
-    static let hideIpKey = "coura.pref.callHideIp"
+    static let hideIpKey = "coura.pref.hideCallIp"
     static let couraServers = ["turn.courachat.org:3478", "turn2.courachat.org:3478"]
     static let credentialServers = ["https://notif.courachat.org:3000", "https://turn2.courachat.org:3000"]
 

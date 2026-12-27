@@ -61,6 +61,8 @@ final class LinkEngine: ObservableObject {
 
     @Published private(set) var convs: [LinkConv] = []
     @Published private(set) var invites: [PendingInvite] = []
+    // Privacy → Ask for my approval: requests waiting (link tag, the name they gave).
+    @Published private(set) var requests: [(tag: String, name: String)] = []
     var store: FileKeyValueStore?
     private var handled = Set<String>()
 
@@ -187,6 +189,20 @@ final class LinkEngine: ObservableObject {
             established.append(c)
             await flushOutbox(c)
         } catch { }
+    }
+
+    // Accepted: the conversation opens on both sides; declined: the link is destroyed and the other
+    // side learns nothing (Android approve / decline).
+    func approve(_ tag: String) {
+        requests.removeAll { $0.tag == tag }
+        guard let inv = invites.first(where: { $0.channelTag == tag }) else { return }
+        Task { await acceptPacket(inv) }
+    }
+
+    func decline(_ tag: String) {
+        requests.removeAll { $0.tag == tag }
+        invites.removeAll { $0.channelTag == tag }
+        save()
     }
 
     // MARK: scanner
@@ -326,7 +342,14 @@ final class LinkEngine: ObservableObject {
                 guard createdMs <= inv.expiresAt, (try? couraInviteOpen(ephPriv: inv.ephPriv, sealed: content)) != nil else { continue }
                 var r = inv; r.status = "received"; r.sealedPacket = content
                 if let i = invites.firstIndex(where: { $0.channelTag == tag }) { invites[i] = r; save() }
-                await acceptPacket(r)
+                if UserDefaults.standard.bool(forKey: "coura.pref.linkApproval") {
+                    let name = (try? couraInviteOpen(ephPriv: r.ephPriv, sealed: content)).flatMap {
+                        (try? JSONSerialization.jsonObject(with: $0.payload) as? [String: Any])?["name"] as? String
+                    } ?? ""
+                    requests.append((tag, Self.sanitize(name)))
+                } else {
+                    await acceptPacket(r)
+                }
             } else if let c = convs.first(where: { $0.state == "awaiting" && $0.replyTag == tag }) {
                 handleReply(c, content: content)
             } else if let convId = tagToConv[tag] {
