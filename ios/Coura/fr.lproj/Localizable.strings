@@ -1957,3 +1957,7 @@
 "Folder saved." = "Dossier enregistré.";
 "Kept only on this phone, in COURA's private storage." = "Conservé uniquement sur ce téléphone, dans le stockage privé de COURA.";
 "Save the file" = "Enregistrer le fichier";
+"Last backup: %lld day ago" = "Dernière sauvegarde : il y a %lld jour";
+"1 subscriber" = "1 abonné";
+"1 member" = "1 membre";
+"⚠ Couldn't play this voice message" = "⚠ Impossible de lire ce message vocal";

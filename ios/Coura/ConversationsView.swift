@@ -412,9 +412,12 @@ struct ConversationList: View {
                 Image("ic_chats").renderingMode(.template)
                     .resizable().frame(width: 52, height: 52)
                     .foregroundStyle(Color(hex: 0xD1D5DB))
-                Text("No conversations yet")
+                Text("No chats")
                     .font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e))
                     .padding(.top, 16)
+                Text("Tap + to start\na secure conversation")
+                    .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(6)
+                    .padding(.top, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

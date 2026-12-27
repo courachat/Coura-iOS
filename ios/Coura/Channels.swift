@@ -962,7 +962,7 @@ struct ChannelView: View {
             }
         }
         if let pid = deleteAsk {
-            DeleteConfirmDialog(title: "Delete this post?", onCancel: { deleteAsk = nil }) {
+            DeleteConfirmDialog(title: "Delete?", onCancel: { deleteAsk = nil }) {
                 deleteAsk = nil
                 Task { await ChannelCreator.deletePost(channelId, postId: pid) }
             }

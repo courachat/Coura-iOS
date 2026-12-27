@@ -108,7 +108,7 @@ struct GroupCallScreen: View {
     // A call link's own link; a group's is shared from its info page.
     private func shareLink() {
         guard let gid = engine.roomId, let r = CallLinks.shared.link(gid), let me = engine.identity?.id else {
-            Toast.shared.show(String(localized: "Couldn't create the link", bundle: AppLanguage.bundle)); return
+            Toast.shared.show(String(localized: "✗ Failed to create the link", bundle: AppLanguage.bundle)); return
         }
         let link = CallLinks.fullLink(CallLinks.code(host: me, r))
         sharing = String(format: String(localized: "Join my Coura call: %@", bundle: AppLanguage.bundle), link)
