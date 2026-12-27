@@ -218,13 +218,13 @@ struct ConversationList: View {
                         ForEach(shown) { item in
                             switch item {
                             case .chat(let c):
-                                Button { onOpen(c.id) } label: { ConversationRow(conv: c) }
+                                Button { onOpen(c.id) } label: { ConversationRow(conv: c, muted: c.isMuted) }
                                     .buttonStyle(.plain)
                                     .accessibilityIdentifier("conv-\(c.id)")
                             case .group(let g):
                                 Button { onOpenGroup(g.id) } label: {
                                     ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
-                                                    isGroup: true, preview: preview(g), ts: g.lastTs)
+                                                    isGroup: true, preview: preview(g), ts: g.lastTs, muted: g.isMuted)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("group-\(g.name)")
@@ -261,19 +261,30 @@ struct ConversationRow: View {
     var isGroup = false
     var preview: String? = nil
     var ts: Int64? = nil
+    var muted = false
+    // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
+    @AppStorage("coura.pref.chatPreviews") private var showPreviews = true
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
             ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup)
             VStack(alignment: .leading, spacing: 3) {
-                Text(conv.name)
-                    .font(roboto(17, .bold))
-                    .foregroundStyle(Palette.textWhite)
-                    .lineLimit(1)
-                Text(preview ?? conv.lastText)
-                    .font(roboto(14))
-                    .foregroundStyle(Palette.textWhite.opacity(0.65))
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(conv.name)
+                        .font(roboto(17, .bold))
+                        .foregroundStyle(Palette.textWhite)
+                        .lineLimit(1)
+                    if muted {
+                        Image("ic_bell_off").renderingMode(.template).resizable().frame(width: 14, height: 14)
+                            .foregroundStyle(Palette.textMuted)
+                    }
+                }
+                if showPreviews {
+                    Text(preview ?? conv.lastText)
+                        .font(roboto(14))
+                        .foregroundStyle(Palette.textWhite.opacity(0.65))
+                        .lineLimit(1)
+                }
             }
             .padding(.leading, 14)
             Spacer(minLength: 8)
