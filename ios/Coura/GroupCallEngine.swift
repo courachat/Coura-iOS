@@ -60,6 +60,19 @@ final class GroupCallEngine: NSObject, ObservableObject {
     private var pendingIce: [String: [LKRTCIceCandidate]] = [:]
     private var earlyIce: [String: [LKRTCIceCandidate]] = [:]
     private var pendingOffer: [String: (String, String, String)] = [:]
+    // The post-quantum media layer (CallMediaKey): one key of mine per call, one layer per peer.
+    var store: FileKeyValueStore?
+    private var myMediaKey: Data?
+    private var pendingOfferMk: [String: String] = [:]
+    private var media: [String: MediaLayer] = [:]
+    private var keyIdentity: (id: String, pub: String, sk: Data, store: FileKeyValueStore)? {
+        guard let i = identity, let store else { return nil }
+        return (i.id, i.pub, i.sk, store)
+    }
+    private func mediaKey() -> Data {
+        if let k = myMediaKey { return k }
+        let k = CallMediaKey.newKey(); myMediaKey = k; return k
+    }
     private var lastArrival: [String: Int64] = [:]
     private var meshMembers: [String] = []
     private var meshInvited: [String]?
@@ -96,7 +109,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
             for p in list { _ = await self.signal(p, joinBody) }
             for p in self.meshMembers {
                 if let w = self.pendingOffer.removeValue(forKey: p) {
-                    await self.handleOffer(from: p, groupId: w.0, sdp: w.1, callType: w.2)
+                    await self.handleOffer(from: p, groupId: w.0, sdp: w.1, callType: w.2, mk: self.pendingOfferMk.removeValue(forKey: p))
                     self.meshMembers.removeAll { $0 == p }
                 }
             }
@@ -117,6 +130,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         for pc in pcs.values { pc.close() }
         pcs.removeAll(); audioTracks.removeAll(); videoTracks.removeAll(); remoteDescSet.removeAll()
         pendingIce.removeAll(); pendingOffer.removeAll(); remoteViews.removeAll()
+        media.removeAll(); pendingOfferMk.removeAll(); myMediaKey = nil
         capturer?.stopCapture(); capturer = nil; videoSource = nil; audioSource = nil; localView = nil
         roomId = nil; meshMembers.removeAll(); meshInvited = nil; joinedAt = nil; participants = []
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -140,10 +154,18 @@ final class GroupCallEngine: NSObject, ObservableObject {
         case "group-offer":
             guard now - ts <= 30_000, let sdp = (p["sdp"] as? [String: Any])?["sdp"] as? String else { return }
             lastArrival[key] = max(ts, lastArrival[key] ?? 0)
-            Task { await handleOffer(from: from, groupId: gid, sdp: sdp, callType: p["callType"] as? String ?? "audio") }
+            Task { await handleOffer(from: from, groupId: gid, sdp: sdp, callType: p["callType"] as? String ?? "audio", mk: p["mk"] as? String) }
         case "group-answer":
             guard now - ts <= 30_000, let sdp = (p["sdp"] as? [String: Any])?["sdp"] as? String,
                   roomId == gid, let pc = pcs[from], remoteDescSet[from] != true else { return }
+            // They turned the layer on with their key: the same here before the description;
+            // unreadable, that participant is dropped rather than left silent.
+            if let mk = p["mk"] as? String {
+                guard let ident = keyIdentity, let factory, let theirs = CallMediaKey.open(mk, from: from, identity: ident) else { removePeer(from); return }
+                let layer = MediaLayer(factory: factory, sendKey: mediaKey(), receiveKey: theirs)
+                layer.attach(pc)
+                media[from] = layer
+            }
             remoteDescSet[from] = true
             pc.setRemoteDescription(LKRTCSessionDescription(type: .answer, sdp: sdp)) { _ in
                 Task { @MainActor in self.flushIce(from) }
@@ -184,9 +206,9 @@ final class GroupCallEngine: NSObject, ObservableObject {
         if roomId == groupId, !meshMembers.contains(from) { meshMembers.append(from) }
     }
 
-    private func handleOffer(from: String, groupId: String, sdp: String, callType: String) async {
+    private func handleOffer(from: String, groupId: String, sdp: String, callType: String, mk: String? = nil) async {
         guard members(groupId).contains(from), let me = identity else { return }
-        if roomId != groupId { pendingOffer[from] = (groupId, sdp, callType); return }
+        if roomId != groupId { pendingOffer[from] = (groupId, sdp, callType); if let mk { pendingOfferMk[from] = mk }; return }
         if pcs[from] != nil, remoteDescSet[from] != true {
             // Glare: the smaller ID keeps its own offer.
             if me.id < from { return }
@@ -194,6 +216,17 @@ final class GroupCallEngine: NSObject, ObservableObject {
         }
         if pcs[from] == nil { connect(from, initiator: false, groupId: groupId, type: callType) }
         guard let pc = pcs[from] else { return }
+        // Their media key, then mine for them: the layer is on before media flows.
+        var answerKey: String?
+        if let mk, let ident = keyIdentity, let factory, let theirs = CallMediaKey.open(mk, from: from, identity: ident) {
+            answerKey = await CallMediaKey.seal(mediaKey(), to: from, identity: ident)
+            if answerKey != nil {
+                let layer = MediaLayer(factory: factory, sendKey: mediaKey(), receiveKey: theirs)
+                layer.attach(pc)
+                media[from] = layer
+            }
+        }
+        let sentKey = answerKey
         remoteDescSet[from] = true
         pc.setRemoteDescription(LKRTCSessionDescription(type: .offer, sdp: sdp)) { _ in
             Task { @MainActor in
@@ -202,7 +235,11 @@ final class GroupCallEngine: NSObject, ObservableObject {
                     guard let answer else { return }
                     pc.setLocalDescription(answer) { _ in }
                     let clean = CallEngine.sanitize(answer.sdp)
-                    Task { @MainActor in _ = await self.signal(from, ["type": "group-answer", "groupId": groupId, "sdp": ["type": "answer", "sdp": clean]]) }
+                    Task { @MainActor in
+                        var body: [String: Any] = ["type": "group-answer", "groupId": groupId, "sdp": ["type": "answer", "sdp": clean]]
+                        if let sentKey { body["mk"] = sentKey }
+                        _ = await self.signal(from, body)
+                    }
                 }
             }
         }
@@ -268,13 +305,16 @@ final class GroupCallEngine: NSObject, ObservableObject {
                 self.videoTracks[peer] = v
             }
             guard initiator else { return }
+            let sealed: String? = self.keyIdentity != nil ? await CallMediaKey.seal(self.mediaKey(), to: peer, identity: self.keyIdentity!) : nil
             let c = LKRTCMediaConstraints(mandatoryConstraints: ["OfferToReceiveAudio": "true", "OfferToReceiveVideo": type == "video" ? "true" : "false"], optionalConstraints: nil)
             pc.offer(for: c) { sdp, _ in
                 guard let sdp else { return }
                 pc.setLocalDescription(sdp) { _ in }
                 let clean = CallEngine.sanitize(sdp.sdp)
                 Task { @MainActor in
-                    _ = await self.signal(peer, ["type": "group-offer", "groupId": groupId, "callType": type, "sdp": ["type": "offer", "sdp": clean]])
+                    var body: [String: Any] = ["type": "group-offer", "groupId": groupId, "callType": type, "sdp": ["type": "offer", "sdp": clean]]
+                    if let sealed { body["mk"] = sealed }
+                    _ = await self.signal(peer, body)
                 }
             }
         }
@@ -297,7 +337,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
 
     fileprivate func removePeer(_ peer: String) {
         pcs[peer]?.close()
-        pcs[peer] = nil; audioTracks[peer] = nil; videoTracks[peer] = nil
+        pcs[peer] = nil; audioTracks[peer] = nil; videoTracks[peer] = nil; media[peer] = nil
         pendingIce[peer] = nil; remoteDescSet[peer] = nil; remoteViews[peer] = nil
         participants.removeAll { $0.peerId == peer }
     }

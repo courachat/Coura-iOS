@@ -38,6 +38,10 @@ final class CallEngine: NSObject, ObservableObject {
     private var remoteSet = false
     private var pendingIce: [(String, LKRTCIceCandidate)] = []
     private var timer: Task<Void, Never>?
+    // The post-quantum media layer (CallMediaKey): my key, the caller's sealed one, the cryptors.
+    private var myMediaKey: Data?
+    private var pendingOfferMk: String?
+    private var media: MediaLayer?
 
     private var session: CallSession { CallSession.shared }
 
@@ -57,6 +61,9 @@ final class CallEngine: NSObject, ObservableObject {
             guard await self.requestMedia(video: type == "video") else { self.session.end(); return }
             await self.setUp(peer: peer, video: type == "video")
             guard let pc = self.pc else { self.session.end(); return }
+            let key = CallMediaKey.newKey()
+            self.myMediaKey = key
+            let sealedKey = self.identity != nil ? await CallMediaKey.seal(key, to: peer, identity: self.identity!) : nil
             let c = LKRTCMediaConstraints(mandatoryConstraints: ["OfferToReceiveAudio": "true", "OfferToReceiveVideo": type == "video" ? "true" : "false"],
                                           optionalConstraints: nil)
             pc.offer(for: c) { sdp, _ in
@@ -64,7 +71,9 @@ final class CallEngine: NSObject, ObservableObject {
                 pc.setLocalDescription(sdp) { _ in }
                 let clean = Self.sanitize(sdp.sdp)
                 Task { @MainActor in
-                    _ = await self.signal(peer, ["type": "call-offer", "offer": ["type": "offer", "sdp": clean], "callType": type])
+                    var body: [String: Any] = ["type": "call-offer", "offer": ["type": "offer", "sdp": clean], "callType": type]
+                    if let sealedKey { body["mk"] = sealedKey }
+                    _ = await self.signal(peer, body)
                 }
             }
         }
@@ -79,10 +88,21 @@ final class CallEngine: NSObject, ObservableObject {
         switch type {
         case "call-offer":
             guard ts > 0, now - ts <= Self.maxOfferAgeMs, let offer = p["offer"] as? [String: Any], let sdp = offer["sdp"] as? String else { return }
-            incomingOffer(from: from, sdp: sdp, callType: p["callType"] as? String ?? "audio")
+            incomingOffer(from: from, sdp: sdp, callType: p["callType"] as? String ?? "audio", mk: p["mk"] as? String)
         case "call-answer":
             guard let answer = p["answer"] as? [String: Any], let sdp = answer["sdp"] as? String else { return }
             guard session.status == .calling || session.status == .connecting, peer == from, !remoteSet, let pc else { return }
+            // The answerer turned the media layer on: the same here before its description; an
+            // unreadable key would leave the call silent, so the call stops.
+            if let mk = p["mk"] as? String {
+                guard let identity, let mine = myMediaKey, let theirs = CallMediaKey.open(mk, from: from, identity: identity), let factory else {
+                    Toast.shared.show(String(localized: "Couldn't connect the call", bundle: AppLanguage.bundle))
+                    hangUp(); session.end(); return
+                }
+                let layer = MediaLayer(factory: factory, sendKey: mine, receiveKey: theirs)
+                layer.attach(pc)
+                media = layer
+            }
             remoteSet = true
             pc.setRemoteDescription(LKRTCSessionDescription(type: .answer, sdp: sdp)) { _ in
                 Task { @MainActor in self.flushIce() }
@@ -109,7 +129,7 @@ final class CallEngine: NSObject, ObservableObject {
         }
     }
 
-    private func incomingOffer(from: String, sdp: String, callType: String) {
+    private func incomingOffer(from: String, sdp: String, callType: String, mk: String? = nil) {
         // Privacy → Who can call me (default "My contacts"): refused with a known reject.
         let allowed: Bool
         switch PrivacyPrefs.callPrivacy {
@@ -131,6 +151,7 @@ final class CallEngine: NSObject, ObservableObject {
         pendingIce.removeAll { $0.0 != from }
         pendingOffer = sdp
         currentOffer = sdp
+        pendingOfferMk = mk
         session.incoming(peer: from, type: callType)
         armTimer(Self.ringTimeout) { [weak self] in
             guard let self, self.session.status == .ringing, self.peer == from else { return }
@@ -157,11 +178,29 @@ final class CallEngine: NSObject, ObservableObject {
                 Task { @MainActor in
                     self.remoteSet = true
                     self.flushIce()
+                    // The caller's media key, then mine for it: the layer is on before media flows.
+                    var answerKey: String?
+                    if let mk = self.pendingOfferMk, let identity = self.identity, let factory = self.factory,
+                       let callerKey = CallMediaKey.open(mk, from: peer, identity: identity) {
+                        let mine = CallMediaKey.newKey()
+                        answerKey = await CallMediaKey.seal(mine, to: peer, identity: identity)
+                        if answerKey != nil {
+                            let layer = MediaLayer(factory: factory, sendKey: mine, receiveKey: callerKey)
+                            layer.attach(pc)
+                            self.media = layer
+                        }
+                    }
+                    self.pendingOfferMk = nil
+                    let sentKey = answerKey
                     pc.answer(for: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { sdp, _ in
                         guard let sdp else { return }
                         pc.setLocalDescription(sdp) { _ in }
                         let clean = Self.sanitize(sdp.sdp)
-                        Task { @MainActor in _ = await self.signal(peer, ["type": "call-answer", "answer": ["type": "answer", "sdp": clean]]) }
+                        Task { @MainActor in
+                            var body: [String: Any] = ["type": "call-answer", "answer": ["type": "answer", "sdp": clean]]
+                            if let sentKey { body["mk"] = sentKey }
+                            _ = await self.signal(peer, body)
+                        }
                     }
                 }
             }
@@ -187,6 +226,7 @@ final class CallEngine: NSObject, ObservableObject {
         audioTrack = nil; videoTrack = nil
         localView = nil; remoteView = nil; remoteVideo = false
         peer = nil; pendingOffer = nil; currentOffer = nil; remoteSet = false
+        media = nil; myMediaKey = nil; pendingOfferMk = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

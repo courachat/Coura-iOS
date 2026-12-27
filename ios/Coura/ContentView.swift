@@ -182,6 +182,7 @@ struct SessionRunner: ViewModifier {
                 GroupJoin.shared.account = account
                 Notifier.shared.requestPermission()
                 GroupCallEngine.shared.identity = (id, pub, sk)
+                GroupCallEngine.shared.store = account.store
                 GroupCallEngine.shared.isContact = CallEngine.shared.isContact
                 GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
                 GroupCallEngine.shared.members = { [groups] gid in
