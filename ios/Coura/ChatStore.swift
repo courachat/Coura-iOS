@@ -44,9 +44,11 @@ final class ChatStore: ObservableObject {
 
     func conversation(_ id: String) -> Conversation? { conversations.first { $0.id == id } }
 
-    func add(_ message: Message, peer: String) {
+    // False when the message was already there.
+    @discardableResult
+    func add(_ message: Message, peer: String) -> Bool {
         if let i = conversations.firstIndex(where: { $0.id == peer }) {
-            guard !conversations[i].messages.contains(where: { $0.id == message.id }) else { return }
+            guard !conversations[i].messages.contains(where: { $0.id == message.id }) else { return false }
             conversations[i].messages.append(message)
             conversations[i].started = true
             conversations[i].messages.sort { $0.ts < $1.ts }
@@ -55,6 +57,7 @@ final class ChatStore: ObservableObject {
             conversations.append(Conversation(id: peer, name: peer, messages: [message], unread: message.sent ? 0 : 1, started: true))
         }
         save()
+        return true
     }
 
     func setStatus(_ status: String, message id: String, peer: String) {

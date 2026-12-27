@@ -161,7 +161,12 @@ struct SessionRunner: ViewModifier {
                     inbox.groupMembers = groups.memberSets
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
                     for m in inbox.messages {
-                        chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from)
+                        // New here: the sender gets its delivery receipt (the second tick), as Android does.
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from) {
+                            let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
+                            let store = account.store
+                            Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+                        }
                     }
                     // Added to a group: taken from people I already talk with (the Android default,
                     // "My contacts"); updates of a group I am in always apply.

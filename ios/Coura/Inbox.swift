@@ -53,6 +53,8 @@ final class Inbox: ObservableObject {
             let ts = (env.payload["ts"] as? NSNumber)?.int64Value ?? 0
             switch env.payload["type"] as? String {
             case "message":
+                // The id the sender gave the message (receipts answer with it).
+                let msgId = env.payload["id"] as? String ?? id
                 guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
                 // Control texts Android sends inside the session are not messages: receipts (JSON),
                 // profile and group photo notices, group invites (CouraInitializer.handleIncomingMessage).
@@ -65,13 +67,13 @@ final class Inbox: ObservableObject {
                     if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
                     // Voice messages and files come with their features; until then, what they are.
                     if obj["isVoice"] as? Bool == true {
-                        messages.append(Message(id: id, from: env.from, text: "🎤 Voice message", ts: ts)); continue
+                        messages.append(Message(id: msgId, from: env.from, text: "🎤 Voice message", ts: ts)); continue
                     }
                 }
                 if env.payload["hasFile"] as? Bool == true {
-                    messages.append(Message(id: id, from: env.from, text: "📎 File", ts: ts)); continue
+                    messages.append(Message(id: msgId, from: env.from, text: "📎 File", ts: ts)); continue
                 }
-                messages.append(Message(id: id, from: env.from, text: text, ts: ts))
+                messages.append(Message(id: msgId, from: env.from, text: text, ts: ts))
             case "group_created":
                 guard let gid = env.payload["groupId"] as? String, let name = env.payload["groupName"] as? String,
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
