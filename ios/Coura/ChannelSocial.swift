@@ -301,7 +301,9 @@ struct ChannelCommentsView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text("Comments").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                // "Comments (3)" (Android channel_comments_count), blocked people's left out.
+                Text(String(format: String(localized: "Comments (%lld)", bundle: AppLanguage.bundle), all.filter { !$0.deleted }.count))
+                    .font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 4)

@@ -1083,6 +1083,9 @@ struct ChannelView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 7).padding(.bottom, 3)
+                if ChannelSocial.canComment(c, p) || commentCount > 0 {
+                    commentsRow(p, c, count: commentCount)
+                }
             }
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
             .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
@@ -1098,21 +1101,46 @@ struct ChannelView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if ChannelSocial.canComment(c, p) || commentCount > 0 {
-                    Button { commentsFor = p.id } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "bubble.left").font(.system(size: 14))
-                            if commentCount > 0 { Text("\(commentCount)").font(roboto(12, .medium)) }
-                        }
-                        .foregroundStyle(Palette.textMuted).frame(height: 26).padding(.horizontal, 6)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("postComments")
-                }
             }
             .padding(.horizontal, 4)
         }
         .frame(maxWidth: 330, alignment: .leading)
+    }
+
+    // The post's bottom row, as wide as it (Android CommentsRow): "Leave a comment", or the number of
+    // comments with the last commenters' pictures; the whole row opens the comments.
+    private func commentsRow(_ p: ChannelPost, _ c: ChannelRec, count: Int) -> some View {
+        let blue = Color(hex: 0x6AB0F3)
+        var seen = Set<String>()
+        let faces = social.comments(channelId, post: p.id).filter { !$0.deleted }.sorted { $0.ts > $1.ts }
+            .filter { seen.insert($0.author).inserted }.prefix(3)
+        return VStack(spacing: 0) {
+            Rectangle().fill(Palette.textWhite.opacity(0.10)).frame(height: 0.5)
+            Button { commentsFor = p.id } label: {
+                HStack(spacing: 10) {
+                    if count == 0 || faces.isEmpty {
+                        Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(blue)
+                    } else {
+                        // Overlapping, the most recent in front.
+                        ZStack(alignment: .leading) {
+                            ForEach(Array(faces.reversed().enumerated()), id: \.offset) { i, cm in
+                                ProfileAvatar(id: cm.author, name: cm.name ?? channelPseudonym(cm.author, channelId: channelId), size: 21, fontSize: 9)
+                                    .padding(1.5).background(Circle().fill(Palette.bubbleReceived))
+                                    .padding(.leading, CGFloat(faces.count - 1 - i) * 14)
+                            }
+                        }
+                    }
+                    Text(count > 0 ? String(format: count == 1 ? String(localized: "%lld comment", bundle: AppLanguage.bundle) : String(localized: "%lld comments", bundle: AppLanguage.bundle), count)
+                                   : String(localized: "Leave a comment", bundle: AppLanguage.bundle))
+                        .font(roboto(15, .medium)).foregroundStyle(blue)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(blue)
+                }
+                .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 9).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("postComments")
+        }
     }
 
     // Photos and videos picked for a post: prepared (metadata gone) and uploaded, then one post.
