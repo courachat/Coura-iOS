@@ -20,6 +20,10 @@ struct ChannelOwn: Codable, Equatable {
     var removed: [String: Int64]? = nil
     // Members whose private messages are blocked (they stay in the channel); this device only.
     var dmBlocked: [String]? = nil
+    // Each subscriber's arrival and departure (0: still in), for the statistics: pk → [joined, left].
+    var history: [String: [Int64]]? = nil
+    mutating func noteJoin(_ pk: String, at: Int64) { var h = history ?? [:]; h[pk] = [at, 0]; history = h }
+    mutating func noteLeft(_ pk: String, at: Int64) { var h = history ?? [:]; if let j = h[pk], j.count == 2 { h[pk] = [j[0], at] }; history = h }
 }
 struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil; var createdAt: Int64? = nil }
 struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
@@ -231,6 +235,7 @@ enum ChannelCreator {
                 }
                 o.members.removeAll { $0.pk == j.memberPkHex }
                 o.members.append(OwnMember(pk: j.memberPkHex, joinedAt: now, pq: pq.conv, kemCt: pq.kemCt, joinTs: Int64(j.ts)))
+                o.noteJoin(j.memberPkHex, at: now)
                 save(id, o)
                 await welcome(c, o, memberPk: j.memberPkHex)
             }
@@ -248,6 +253,7 @@ enum ChannelCreator {
         joined.joinedAt = ChannelEngine.now()
         o.members.removeAll { $0.pk == memberPk }
         o.members.append(joined)
+        o.noteJoin(memberPk, at: joined.joinedAt)
         save(id, o)
         await welcome(c, o, memberPk: memberPk)
     }
@@ -310,6 +316,7 @@ enum ChannelCreator {
         if (c.admins ?? []).contains(where: { $0.pk == memberPk && $0.until == nil }) { await setAdmin(id, member: memberPk, admin: false) }
         o = own(id) ?? o
         o.members.removeAll { $0.pk == memberPk }
+        o.noteLeft(memberPk, at: ChannelEngine.now())
         var r = o.removed ?? [:]; r[memberPk] = ChannelEngine.now(); o.removed = r
         save(id, o)
         await rotateKey(id)
@@ -324,7 +331,7 @@ enum ChannelCreator {
         guard !gone.isEmpty else { return 0 }
         let t = ChannelEngine.now()
         var r = o.removed ?? [:]
-        for m in gone { r[m.pk] = t }
+        for m in gone { r[m.pk] = t; o.noteLeft(m.pk, at: t) }
         o.removed = r
         o.members.removeAll { m in gone.contains { $0.pk == m.pk } }
         save(id, o)

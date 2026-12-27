@@ -1,0 +1,293 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Channel statistics for its creator (Android ChannelStats.kt), from what this phone already knows:
+// each subscriber's arrival and departure dates, and each post's anonymous views, comments,
+// reactions and poll votes. Nothing more is collected about readers (no reading time, no place,
+// never who saw what).
+
+private let statsDay: Int64 = 24 * 3600
+private let statsGreen = Color(hex: 0x16A34A)
+private let statsRed = Color(hex: 0xDC2626)
+
+struct ChannelStatsData {
+    struct Bucket { let start: Int64; let subscribers: Int; let joins: Int; let leaves: Int }
+    struct Top { let post: ChannelPost; let label: String; let views: Int; let comments: Int; let reactions: Int; let votes: Int }
+    let from: Int64, to: Int64, hasPrevious: Bool
+    let subscribers: Int, subscribersBefore: Int
+    let avgViews: Int, avgViewsBefore: Int
+    let avgInteractions: Double, avgInteractionsBefore: Double
+    let posts: Int, postsBefore: Int
+    let buckets: [Bucket]
+    let joins: Int, leaves: Int
+    let top: [Top]
+
+    // days: 7, 30, 90, or 0 for since the beginning.
+    @MainActor
+    static func compute(_ c: ChannelRec, days: Int) -> ChannelStatsData {
+        let now = ChannelEngine.now()
+        let o = ChannelCreator.own(c.id)
+        let blocked = Set(c.blocked ?? [])
+        var people: [(joined: Int64, left: Int64?)] = []
+        var seen = Set<String>()
+        for (pk, h) in o?.history ?? [:] where !blocked.contains(pk) && h.count == 2 {
+            people.append((h[0], h[1] == 0 ? nil : h[1])); seen.insert(pk)
+        }
+        for m in o?.members ?? [] where !seen.contains(m.pk) && !blocked.contains(m.pk) { people.append((m.joinedAt, nil)) }
+        let published = c.posts.filter { !$0.deleted }
+        let social = ChannelSocialStore.shared
+        func comments(_ p: ChannelPost) -> Int { social.comments(c.id, post: p.id).filter { !$0.deleted }.count }
+        func reactions(_ p: ChannelPost) -> Int { social.reactions(c.id, post: p.id).values.filter { !$0.e.isEmpty }.count }
+        func votes(_ p: ChannelPost) -> Int { p.poll == nil ? 0 : PollStore.shared.votes("ch:" + c.id, p.id).filter { !$0.choices.isEmpty || $0.other }.count }
+        func interactions(_ p: ChannelPost) -> Int { comments(p) + reactions(p) + votes(p) }
+        let beginning = (people.map(\.joined) + published.map(\.ts)).filter { $0 > 0 }.min() ?? now
+        let from = days == 0 ? beginning : now - Int64(days) * statsDay
+        let length = now - from
+        let prevFrom = from - length
+        func subscribersAt(_ t: Int64) -> Int { people.filter { $0.joined <= t && ($0.left == nil || $0.left! > t) }.count }
+        func postsIn(_ a: Int64, _ b: Int64) -> [ChannelPost] { published.filter { $0.ts >= a && $0.ts < b } }
+        let cur = postsIn(from, now + 1), prev = postsIn(prevFrom, from)
+        // A day per bar up to 90 days, a week beyond.
+        let step = length > 90 * statsDay ? 7 * statsDay : statsDay
+        var buckets: [Bucket] = []
+        var start = from - from % statsDay
+        while start <= now {
+            let end = start + step
+            buckets.append(Bucket(start: start, subscribers: subscribersAt(min(end, now)),
+                                  joins: people.filter { $0.joined >= start && $0.joined < end }.count,
+                                  leaves: people.filter { $0.left.map { $0 >= start && $0 < end } ?? false }.count))
+            start = end
+        }
+        func label(_ p: ChannelPost) -> String {
+            if let s = PollSpec.parse(json: p.poll) { return "📊 " + s.question }
+            return p.text.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map { String($0).trimmingCharacters(in: .whitespaces) }
+                ?? String(localized: "File", bundle: AppLanguage.bundle)
+        }
+        func avg(_ list: [ChannelPost], _ f: (ChannelPost) -> Int) -> Double { list.isEmpty ? 0 : Double(list.reduce(0) { $0 + f($1) }) / Double(list.count) }
+        let top = cur.sorted { (($0.seenCount ?? 0), interactions($0)) > (($1.seenCount ?? 0), interactions($1)) }.prefix(5).map {
+            Top(post: $0, label: label($0), views: $0.seenCount ?? 0, comments: comments($0), reactions: reactions($0), votes: votes($0))
+        }
+        return ChannelStatsData(from: from, to: now, hasPrevious: days != 0,
+                                subscribers: subscribersAt(now), subscribersBefore: subscribersAt(from),
+                                avgViews: Int(avg(cur) { $0.seenCount ?? 0 }), avgViewsBefore: Int(avg(prev) { $0.seenCount ?? 0 }),
+                                avgInteractions: avg(cur, interactions), avgInteractionsBefore: avg(prev, interactions),
+                                posts: cur.count, postsBefore: prev.count, buckets: buckets,
+                                joins: people.filter { $0.joined >= from && $0.joined <= now }.count,
+                                leaves: people.filter { $0.left.map { $0 >= from && $0 <= now } ?? false }.count,
+                                top: Array(top))
+    }
+}
+
+struct ChannelStatsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @ObservedObject var social = ChannelSocialStore.shared
+    @State private var days = 30
+    @State private var export: ExportDoc?
+    @State private var exportName = ""
+    @State private var exportType: UTType = .pdf
+    private let periods: [(Int, String)] = [(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "All")]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: "Statistics")
+            if let c = store.channel(channelId) {
+                let data = ChannelStatsData.compute(c, days: days)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(c.name).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).frame(maxWidth: .infinity)
+                        HStack(spacing: 0) {
+                            ForEach(periods, id: \.0) { d, label in
+                                Text(LocalizedStringKey(label)).font(roboto(13, d == days ? .semibold : .regular))
+                                    .foregroundStyle(d == days ? .white : Palette.textWhite)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(d == days ? Palette.accentBlue : .clear))
+                                    .contentShape(Rectangle()).onTapGesture { days = d }
+                            }
+                        }
+                        .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+                        let prev = data.hasPrevious
+                        HStack(spacing: 12) {
+                            tile("Subscribers", "\(data.subscribers)", prev ? Double(data.subscribers - data.subscribersBefore) : nil)
+                            tile("Average views", "\(data.avgViews)", prev ? Double(data.avgViews - data.avgViewsBefore) : nil)
+                        }
+                        HStack(spacing: 12) {
+                            tile("Interactions per post", Self.decimal(data.avgInteractions), prev ? data.avgInteractions - data.avgInteractionsBefore : nil)
+                            tile("Posts", "\(data.posts)", prev ? Double(data.posts - data.postsBefore) : nil)
+                        }
+                        if prev { Text("vs the previous period").font(roboto(11)).foregroundStyle(Palette.textMuted).padding(.leading, 4) }
+                        chart(data).padding(.top, 4)
+                        topPosts(data)
+                        HStack {
+                            Spacer()
+                            Menu {
+                                Button("PDF — full report") { makeExport(c, data, pdf: true) }
+                                Button("CSV — figures for a spreadsheet") { makeExport(c, data, pdf: false) }
+                            } label: { Label("Export", systemImage: "square.and.arrow.down").font(roboto(14)).foregroundStyle(Palette.appAccent) }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .fileExporter(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }), document: export,
+                      contentType: exportType, defaultFilename: exportName) { r in
+            if case .success = r { Toast.shared.show("File saved.") }
+        }
+    }
+
+    static func decimal(_ v: Double) -> String {
+        let f = NumberFormatter(); f.maximumFractionDigits = 1; f.minimumFractionDigits = 0
+        return f.string(from: NSNumber(value: v)) ?? String(v)
+    }
+
+    private func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bgDark2))
+    }
+
+    private func tile(_ label: LocalizedStringKey, _ value: String, _ change: Double?) -> some View {
+        card {
+            Text(value).font(roboto(26, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+            Text(label).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(2)
+            if let change {
+                let same = change == 0
+                Text((same ? "= " : change > 0 ? "▲ " : "▼ ") + (same ? "" : Self.decimal(abs(change))))
+                    .font(roboto(12, .semibold)).foregroundStyle(same ? Palette.textMuted : change > 0 ? statsGreen : statsRed).padding(.top, 4)
+            }
+        }
+    }
+
+    @ViewBuilder private func chart(_ data: ChannelStatsData) -> some View {
+        card {
+            Text("Subscribers over time").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+            HStack(spacing: 12) {
+                Text("▲ \(data.joins) " + String(localized: "arrivals", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsGreen)
+                Text("▼ \(data.leaves) " + String(localized: "departures", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsRed)
+            }
+            .padding(.top, 4)
+            let values = data.buckets.map(\.subscribers)
+            if data.buckets.count < 2 || (Set(values).count < 2 && data.joins + data.leaves == 0) {
+                Text("Not enough data yet for this period.").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 12)
+            } else {
+                let maxV = max(values.max() ?? 1, 1), minV = values.min() ?? 0
+                HStack(alignment: .top, spacing: 6) {
+                    VStack { Text("\(maxV)"); Spacer(); Text("\(minV)") }.font(roboto(10)).foregroundStyle(Palette.textMuted).frame(height: 140)
+                    Canvas { ctx, size in
+                        let span = CGFloat(max(maxV - minV, 1))
+                        for f in [0.0, 0.5, 1.0] {
+                            var g = Path(); g.move(to: CGPoint(x: 0, y: size.height * f)); g.addLine(to: CGPoint(x: size.width, y: size.height * f))
+                            ctx.stroke(g, with: .color(Palette.textMuted.opacity(0.25)), lineWidth: 1)
+                        }
+                        let dx = size.width / CGFloat(values.count - 1)
+                        var line = Path()
+                        for (i, v) in values.enumerated() {
+                            let p = CGPoint(x: CGFloat(i) * dx, y: size.height - CGFloat(v - minV) / span * size.height)
+                            if i == 0 { line.move(to: p) } else { line.addLine(to: p) }
+                        }
+                        var fill = line
+                        fill.addLine(to: CGPoint(x: size.width, y: size.height)); fill.addLine(to: CGPoint(x: 0, y: size.height)); fill.closeSubpath()
+                        ctx.fill(fill, with: .color(Palette.accentBlue.opacity(0.12)))
+                        ctx.stroke(line, with: .color(Palette.accentBlue), lineWidth: 2.5)
+                    }
+                    .frame(height: 140)
+                }
+                .padding(.top, 12)
+                // Arrivals up (green), departures down (red), one bar per day or week.
+                let maxMove = max(data.buckets.map { max($0.joins, $0.leaves) }.max() ?? 1, 1)
+                Canvas { ctx, size in
+                    let mid = size.height / 2
+                    let w = size.width / CGFloat(data.buckets.count)
+                    var axis = Path(); axis.move(to: CGPoint(x: 0, y: mid)); axis.addLine(to: CGPoint(x: size.width, y: mid))
+                    ctx.stroke(axis, with: .color(Palette.textMuted.opacity(0.25)), lineWidth: 1)
+                    for (i, b) in data.buckets.enumerated() {
+                        let x = CGFloat(i) * w + w * 0.15, bw = max(w * 0.7, 1)
+                        if b.joins > 0 { let h = mid * CGFloat(b.joins) / CGFloat(maxMove); ctx.fill(Path(CGRect(x: x, y: mid - h, width: bw, height: h)), with: .color(statsGreen)) }
+                        if b.leaves > 0 { let h = mid * CGFloat(b.leaves) / CGFloat(maxMove); ctx.fill(Path(CGRect(x: x, y: mid, width: bw, height: h)), with: .color(statsRed)) }
+                    }
+                }
+                .frame(height: 60).padding(.top, 10)
+                HStack {
+                    Text(Self.date(data.buckets.first?.start ?? data.from))
+                    Spacer()
+                    Text(Self.date(data.to))
+                }
+                .font(roboto(10)).foregroundStyle(Palette.textMuted)
+            }
+        }
+    }
+
+    private func topPosts(_ data: ChannelStatsData) -> some View {
+        card {
+            Text("Top posts").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
+            if data.top.isEmpty { Text("No posts in this period.").font(roboto(13)).foregroundStyle(Palette.textMuted) }
+            ForEach(Array(data.top.enumerated()), id: \.offset) { i, t in
+                HStack(spacing: 0) {
+                    Text("\(i + 1)").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue).frame(width: 22, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.label).font(roboto(14)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        Text(Self.topLine(t)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 7)
+                if i < data.top.count - 1 { Rectangle().fill(Palette.border).frame(height: 1) }
+            }
+        }
+    }
+
+    static func date(_ secs: Int64) -> String {
+        DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(secs)), dateStyle: .medium, timeStyle: .none)
+    }
+    static func topLine(_ t: ChannelStatsData.Top) -> String {
+        date(t.post.ts) + "  ·  👁 \(t.views)  ·  💬 \(t.comments)" + (t.reactions > 0 ? "  ·  ❤ \(t.reactions)" : "") + (t.votes > 0 ? "  ·  📊 \(t.votes)" : "")
+    }
+
+    // Export: a PDF report or the daily figures as CSV.
+    private func makeExport(_ c: ChannelRec, _ data: ChannelStatsData, pdf: Bool) {
+        let base = String(localized: "Statistics", bundle: AppLanguage.bundle) + " - "
+            + String(c.name.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " _-".unicodeScalars.contains($0) }).trimmingCharacters(in: .whitespaces).prefix(40)
+        if pdf {
+            export = ExportDoc(data: Self.pdf(c, data, period: periods.first { $0.0 == days }?.1 ?? ""))
+            exportType = .pdf; exportName = base + ".pdf"
+        } else {
+            var s = "\u{FEFF}" + String(localized: "Date,Subscribers,Arrivals,Departures", bundle: AppLanguage.bundle) + "\n"
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+            for b in data.buckets { s += f.string(from: Date(timeIntervalSince1970: TimeInterval(b.start))) + ",\(b.subscribers),\(b.joins),\(b.leaves)\n" }
+            export = ExportDoc(data: Data(s.utf8))
+            exportType = .commaSeparatedText; exportName = base + ".csv"
+        }
+    }
+
+    private static func pdf(_ c: ChannelRec, _ d: ChannelStatsData, period: String) -> Data {
+        let w: CGFloat = 595, h: CGFloat = 842, m: CGFloat = 40
+        let dark = UIColor(red: 0.07, green: 0.09, blue: 0.15, alpha: 1), muted = UIColor(red: 0.42, green: 0.45, blue: 0.5, alpha: 1)
+        return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: w, height: h)).pdfData { ctx in
+            ctx.beginPage()
+            var y = m
+            func line(_ t: String, _ size: CGFloat, _ color: UIColor = dark, bold: Bool = false, after: CGFloat = 6) {
+                let s = NSAttributedString(string: t, attributes: [.font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size), .foregroundColor: color])
+                let r = s.boundingRect(with: CGSize(width: w - 2 * m, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil)
+                if y + r.height > h - m { ctx.beginPage(); y = m }
+                s.draw(with: CGRect(x: m, y: y, width: w - 2 * m, height: r.height), options: .usesLineFragmentOrigin, context: nil)
+                y += ceil(r.height) + after
+            }
+            func loc(_ k: String) -> String { String(localized: String.LocalizationValue(k), bundle: AppLanguage.bundle) }
+            line(loc("Channel statistics"), 20, bold: true, after: 2)
+            line(c.name + " · " + loc(period) + " · " + String(format: loc("Exported %@"), date(d.to)), 10, muted, after: 16)
+            line(loc("Subscribers") + ": \(d.subscribers)", 13)
+            line(loc("Average views") + ": \(d.avgViews)", 13)
+            line(loc("Interactions per post") + ": " + decimal(d.avgInteractions), 13)
+            line(loc("Posts") + ": \(d.posts)", 13, after: 14)
+            line(loc("Subscribers over time"), 15, bold: true, after: 4)
+            line("▲ \(d.joins) " + loc("arrivals") + "    ▼ \(d.leaves) " + loc("departures"), 12, muted, after: 14)
+            line(loc("Top posts"), 15, bold: true, after: 6)
+            for (i, t) in d.top.enumerated() {
+                line("\(i + 1). " + t.label, 12, bold: true, after: 2)
+                line(topLine(t), 10, muted, after: 8)
+            }
+        }
+    }
+}

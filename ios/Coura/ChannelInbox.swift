@@ -33,7 +33,7 @@ enum ChannelInbox {
             guard let content = e["content"] as? String, content.hasPrefix("1."),
                   let j = try? couraChannelOpenJoin(inviteSk: o.channelSk, sealed: content), Int64(j.ts) <= ChannelEngine.now() + ChannelEngine.day,
                   let m = own.members.firstIndex(where: { $0.pk == j.memberPkHex }), Int64(j.ts) >= own.members[m].joinedAt else { continue }
-            own.members.remove(at: m); leftAny = true
+            own.noteLeft(j.memberPkHex, at: Int64(j.ts)); own.members.remove(at: m); leftAny = true
         }
         if leftAny { ChannelCreator.save(id, own) }
         for e in await pool(c).query(["kinds": [1059], "#h": inboxTags, "limit": 500]) {

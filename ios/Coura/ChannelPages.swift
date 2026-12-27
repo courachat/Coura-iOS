@@ -532,44 +532,6 @@ struct ChannelShareView: View {
 }
 
 // What the channel gets (Android ChannelStatsModal): subscribers, posts, comments, reactions.
-struct ChannelStatsView: View {
-    let channelId: String
-    @ObservedObject var store = ChannelStore.shared
-    @ObservedObject var social = ChannelSocialStore.shared
-
-    var body: some View {
-        let c = store.channel(channelId)
-        let posts = (c?.posts ?? []).filter { !$0.deleted }
-        let s = social.byChannel[channelId]
-        let comments = (s?.comments ?? []).filter { !$0.deleted }.count
-        let reactions = (s?.reactions ?? [:]).values.reduce(0) { $0 + $1.values.filter { !$0.e.isEmpty }.count }
-        VStack(spacing: 0) {
-            PageHeader(title: "Statistics")
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    tile("Subscribers", ChannelCreator.own(channelId)?.members.count ?? 0)
-                    tile("Posts", posts.count)
-                    tile("Comments", comments)
-                    tile("Reactions", reactions)
-                    tile("Views", posts.reduce(0) { $0 + ($1.seenCount ?? 0) })
-                }
-                .padding(20)
-            }
-        }
-        .background(Palette.infoPage.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private func tile(_ label: LocalizedStringKey, _ n: Int) -> some View {
-        VStack(spacing: 6) {
-            Text("\(n)").font(roboto(26, .bold)).foregroundStyle(Palette.textWhite)
-            Text(label).font(roboto(13)).foregroundStyle(Palette.textMuted)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 20)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.bgDark2))
-    }
-}
-
 // The reactions the channel offers (Android ChannelReactionsPage): up to eight, in the creator's order.
 struct ChannelReactionsView: View {
     let channelId: String
