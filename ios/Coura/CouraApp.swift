@@ -12,7 +12,7 @@ struct CouraApp: App {
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
             FileKeyValueStore().eraseAll()
-            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys + AppLock.allDefaultsKeys {
+            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys + AppLock.allDefaultsKeys + RelaySettings.allKeys {
                 UserDefaults.standard.removeObject(forKey: key)
             }
             AppLock.eraseSecrets()

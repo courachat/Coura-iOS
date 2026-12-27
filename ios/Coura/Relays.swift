@@ -22,7 +22,7 @@ final class RelayPool {
               let message = try? JSONSerialization.data(withJSONObject: ["EVENT", eventJson]),
               let text = String(data: message, encoding: .utf8) else { return 0 }
         return await withTaskGroup(of: Bool.self) { group in
-            for relay in RelayPool.defaultRelays {
+            for relay in RelaySettings.active {
                 group.addTask { await self.publishOne(relay: relay, text: text, eventId: eventId, timeout: timeout) }
             }
             var ok = 0
@@ -63,7 +63,7 @@ extension RelayPool {
         guard let req = try? JSONSerialization.data(withJSONObject: ["REQ", String(subId), filter]),
               let text = String(data: req, encoding: .utf8) else { return [] }
         let lists = await withTaskGroup(of: [[String: Any]].self) { group in
-            for relay in RelayPool.defaultRelays {
+            for relay in RelaySettings.active {
                 group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
             }
             var all: [[String: Any]] = []

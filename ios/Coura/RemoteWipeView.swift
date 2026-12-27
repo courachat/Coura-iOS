@@ -95,7 +95,8 @@ struct RemoteWipeView: View {
     // sendRemoteWipeCommand. Also tells whether that key was ever seen on the relays.
     // excludeDevice: the phone to spare (set only by an account recovery, never from this screen).
     static func sendCommand(code: String, excludeDevice: String? = nil, activity: @escaping (Bool) -> Void) async -> Bool {
-        guard let identity = try? await Task.detached(operation: { try couraDeriveIdentityFromRecoveryCode(code: Account.format(code)) }).value else {
+        let formatted = await Account.format(code)
+        guard let identity = try? await Task.detached(operation: { try couraDeriveIdentityFromRecoveryCode(code: formatted) }).value else {
             return false
         }
         let relays = RelayPool()
