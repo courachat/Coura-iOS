@@ -734,6 +734,12 @@ struct ChannelView: View {
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
             if mine { ChannelRequestsBanner(channelId: channelId) }
+            // Refused by the creator: the posts already here stay, nothing new comes.
+            if c?.joinState == "refused" {
+                Text("You no longer have access to this channel.").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                    .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.danger.opacity(0.15))
+            }
             if searching {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Palette.textMuted)
