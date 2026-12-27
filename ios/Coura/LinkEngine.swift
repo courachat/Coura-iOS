@@ -64,7 +64,7 @@ final class LinkEngine: ObservableObject {
     var store: FileKeyValueStore?
     private var handled = Set<String>()
 
-    static func isLink(_ id: String) -> Bool { id.hasPrefix(prefix) }
+    nonisolated static func isLink(_ id: String) -> Bool { id.hasPrefix("LNK-") }
 
     private var fileURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("links.json")
