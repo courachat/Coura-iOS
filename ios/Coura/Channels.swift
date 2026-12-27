@@ -93,6 +93,13 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var multiLang: Bool? = nil
     // The reader's chosen language for this channel's multilingual posts (the globe under a post).
     var preferredLang: String? = nil
+    // New subscribers wait for the creator's yes (meta "approve").
+    var approve: Bool? = nil
+    // In a channel anyone joins without a yes (and not a room with a limit), a poll is for the
+    // members admitted before it (§7.4): those admitted in bulk afterwards do not sway it.
+    var pollsForEarlierMembers: Bool { approve != true && !(isRoom && (maxMembers ?? 0) > 0) }
+    // The day this member was admitted (its attestation's), nil when unknown.
+    var myJoinDay: Int64? { atts?.values.compactMap { $0.split(separator: "|").last.flatMap { Int64($0) } }.min() }
     var dmVoice: Bool? = nil
     // The staff key an administrator was given, to count receipts (§5.9).
     var staffSk: Data? = nil
@@ -417,6 +424,7 @@ enum ChannelEngine {
                 c.reactionsOpen = item["reactions"] as? Bool ?? true
                 c.reactionSet = item["reaction_set"] as? [String]
                 if let s = item["staff"] as? String { c.staffPk = s }
+                c.approve = item["approve"] as? Bool == true
                 c.admins = ((item["admins"] as? [[String: Any]]) ?? []).compactMap { a in
                     guard let pk = a["pk"] as? String else { return nil }
                     return ChannelAdmin(pk: pk, from: (a["from"] as? NSNumber)?.int64Value ?? 0, until: (a["until"] as? NSNumber)?.int64Value,
@@ -899,7 +907,8 @@ struct ChannelView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let spec = PollSpec.parse(json: p.poll) {
                     PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
-                             shuffleSeed: p.id + ChannelSocial.me(c)) { choices, other, text in
+                             shuffleSeed: p.id + ChannelSocial.me(c),
+                             laterMember: !mine && c.pollsForEarlierMembers && (c.myJoinDay ?? 0) > p.ts) { choices, other, text in
                         Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
                     }
                     .padding(12)

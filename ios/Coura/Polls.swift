@@ -300,6 +300,8 @@ struct PollCard: View {
     var onBubble = false
     // Who a voter is, for the results page (names show unless the poll hides them).
     var voterName: (String) -> String = { roomPseudonym($0) }
+    // A channel member admitted after this poll (§7.4): the results and one line, no vote.
+    var laterMember = false
     let onVote: ([Int], Bool, String) -> Void
     @State private var seeVotes = false
     @State private var picked: Set<Int> = []
@@ -314,14 +316,17 @@ struct PollCard: View {
         let now = Int64(Date().timeIntervalSince1970)
         let over = spec.endTime.map { $0 <= now } ?? false
         let mine = votes.first { $0.voter == myId && (!$0.choices.isEmpty || $0.other) }
-        let showResults = mine != nil || isAuthor || over
+        let showResults = mine != nil || isAuthor || over || laterMember
         let counted = votes.filter { !$0.choices.isEmpty || $0.other }
         let total = counted.count
-        let canVote = !over && (mine == nil || spec.revote)
+        let canVote = !over && !laterMember && (mine == nil || spec.revote)
         VStack(alignment: .leading, spacing: 0) {
             Text(spec.question).font(roboto(17, .bold)).foregroundStyle(ink)
             if !spec.description.isEmpty { Text(spec.description).font(roboto(14)).foregroundStyle(ink.opacity(0.85)).padding(.top, 4) }
             Text(kindText).font(roboto(12)).foregroundStyle(inkMuted).padding(.top, 4)
+            if laterMember {
+                Text("Open to members who joined before this poll.").font(roboto(12)).foregroundStyle(inkMuted).padding(.top, 4)
+            }
             VStack(spacing: 0) {
                 ForEach(order, id: \.self) { i in
                     let selected = picked.contains(i) || (mine?.choices.contains(i) ?? false) && picked.isEmpty && !spec.multi

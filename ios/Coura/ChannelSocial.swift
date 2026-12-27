@@ -216,6 +216,9 @@ enum ChannelSocial {
             case "vote":
                 guard item["post"] as? String == postId, let p = ChannelStore.shared.channel(channelId)?.posts.first(where: { $0.id == postId }),
                       let spec = PollSpec.parse(json: p.poll) else { continue }
+                // A member admitted after the poll does not count in an open channel (§7.4).
+                if inner.pubkey != channelId, ChannelStore.shared.channel(channelId)?.pollsForEarlierMembers == true,
+                   let j = (item["att_j"] as? NSNumber)?.int64Value, j > p.ts { continue }
                 let choices = (item["c"] as? [NSNumber])?.map(\.intValue) ?? []
                 var otherText: String?
                 if item["o"] as? Bool == true, let x = item["x"] as? [String: Any], let staffSk = ChannelCreator.own(channelId)?.staffSk {
