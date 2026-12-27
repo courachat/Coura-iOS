@@ -30,6 +30,8 @@ final class ChatStore: ObservableObject {
         var preview: LinkPreview? = nil
         // Key mode: the text encrypted with the shared key (base64), shown once the key is typed.
         var keyed: String? = nil
+        // A keyed file: where its encrypted file is (the key and name are in "keyed").
+        var keyedFileUrl: String? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }

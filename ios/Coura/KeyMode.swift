@@ -78,13 +78,52 @@ struct KeyFieldRow: View {
     }
 }
 
+extension KeyedContent {
+    // The decrypted file: its name and size; a tap fetches, opens and offers it (kept in memory only).
+    @ViewBuilder func fileRow(_ d: [String: Any], url: String) -> some View {
+        let name = d["fileName"] as? String ?? "file"
+        HStack(spacing: 10) {
+            FileTypeIcon(type: FileKind.type(name: name, mime: d["fileMime"] as? String ?? ""), size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                Text(formatSize((d["fileSize"] as? NSNumber)?.int64Value ?? 0)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                if let c = d["caption"] as? String, !c.isEmpty { Text(c).font(roboto(14)).foregroundStyle(Palette.textWhite) }
+            }
+            Spacer(minLength: 0)
+            if opening { ProgressView().scaleEffect(0.7) }
+        }
+        .frame(minWidth: 220)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !opening, let k = (d["k"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
+            opening = true
+            Task {
+                defer { opening = false }
+                guard let body = await FileTransfer.download(url), let plain = try? FileTransfer.open(body, key: k) else {
+                    Toast.shared.show(String(localized: "Couldn't open the file", bundle: AppLanguage.bundle)); return
+                }
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                try? plain.write(to: tmp, options: .completeFileProtection)
+                sharing = tmp
+            }
+        }
+        .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
+            if let sharing { ActivityView(items: [sharing]).presentationDetents([.medium, .large]) }
+        }
+    }
+}
+
 // A keyed text in a bubble: mine says the recipient types the key; theirs asks for it, then shows
 // the text until the conversation is left.
 struct KeyedContent: View {
     let id: String
     let blob: String
     let sent: Bool
+    // A keyed file: where its encrypted file is; the decrypted text is then its descriptor.
+    var fileUrl: String? = nil
     @ObservedObject var mode = KeyMode.shared
+    @State private var opening = false
+    @State private var sharing: URL?
     @State private var input = ""
     @State private var show = false
     @State private var wrong = false
@@ -97,13 +136,17 @@ struct KeyedContent: View {
             }
             .foregroundStyle(Color.white.opacity(0.75))
         } else if let text = mode.decrypted[id] {
-            Text(text).font(roboto(16)).foregroundStyle(Palette.textWhite)
+            if let fileUrl, let d = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                fileRow(d, url: fileUrl)
+            } else {
+                Text(text).font(roboto(16)).foregroundStyle(Palette.textWhite)
+            }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
                     Image("coura_lock").renderingMode(.template).resizable().frame(width: 11, height: 11)
                         .foregroundStyle(Palette.textWhite.opacity(0.45))
-                    Text("Encrypted — enter the key").font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.75))
+                    Text(fileUrl != nil ? "Encrypted file — enter the key" : "Encrypted — enter the key").font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.75))
                 }
                 HStack(spacing: 8) {
                     ZStack(alignment: .trailing) {

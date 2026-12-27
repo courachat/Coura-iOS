@@ -465,6 +465,11 @@ struct ChatView: View {
     // and sent (Android sendMsg with attachments / sendVoiceMessage).
     private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        if keyMode.enabled {
+            guard !keyMode.key.isEmpty else { Toast.shared.show("Enter a key, or turn key mode off."); return }
+            sendKeyedFile(data, name: name, mime: mime, id: id, pub: pub, sk: sk)
+            return
+        }
         let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if !caption.isEmpty { draft = "" }
         let replyTo = replyTarget?.id
@@ -527,6 +532,30 @@ struct ChatView: View {
         spec.closedAt = at / 1000
         chats.setPoll(spec.json, message: m.id, peer: peerId)
         sendControl(["type": "poll_close", "id": m.id, "at": at])
+    }
+
+    // Key mode: the file encrypted and uploaded as usual, its key and name sent under the shared key
+    // (Android uploadAndSendKeyedFile / sendKeyedFileMessage).
+    private func sendKeyedFile(_ data: Data, name: String, mime: String, id: String, pub: String, sk: Data) {
+        let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !caption.isEmpty { draft = "" }
+        let msgId = UUID().uuidString.lowercased()
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ttl = ChatPrefs.defaultTtl
+        let key = keyMode.key, peer = peerId, store = account.store
+        Task {
+            guard let sealed = try? FileTransfer.seal(data) else { return }
+            var descriptor: [String: Any] = ["k": sealed.key.base64EncodedString(), "iv": "", "fileName": name,
+                                             "fileSize": data.count, "fileMime": mime]
+            if !caption.isEmpty { descriptor["caption"] = caption }
+            guard let blob = KeyMode.encrypt(jsonString(descriptor), key: key) else { return }
+            chats.add(.init(id: msgId, text: "", ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 },
+                            keyed: blob, keyedFileUrl: ""), peer: peer)
+            guard let url = await FileTransfer.upload(sealed.body, accountSk: sk) else { chats.setStatus("error", message: msgId, peer: peer); return }
+            let ok = (try? await Messenger.sendText(blob, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool(),
+                                                    messageId: msgId, ts: ts, ttl: ttl, keyedFileUrl: url)) != nil
+            chats.setStatus(ok ? "sent" : "error", message: msgId, peer: peer)
+        }
     }
 
     private func send() {
@@ -721,7 +750,7 @@ struct MessageBubble: View {
                 }
                 // A keyed text (key mode).
                 if let blob = message.keyed {
-                    KeyedContent(id: message.id, blob: blob, sent: message.sent)
+                    KeyedContent(id: message.id, blob: blob, sent: message.sent, fileUrl: message.keyedFileUrl)
                 } else
                 // A poll: its card in place of the text (Android PollMessageBubble).
                 if let spec = PollSpec.parse(json: message.poll) {
