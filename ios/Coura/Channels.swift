@@ -29,6 +29,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var seenCount: Int? = nil
     // A long post (§5.1) still showing its beginning: where its whole text is ({u, k}).
     var longRef: String? = nil
+    // In a room, the message this one answers (Android replyToId, "reply_to").
+    var replyTo: String? = nil
     var shownText: String { shown(nil).text }
     // Every version, the main one first: (language code, text); the main one's code may be empty.
     var versions: [(code: String, text: String)] {
@@ -494,6 +496,7 @@ enum ChannelEngine {
                                            lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(20000)) } }))
                 // A long post: its whole text and versions are in a file, fetched now (§5.1).
                 if let l = ChannelLong.ref(item) { c.posts[c.posts.count - 1].longRef = l; ChannelLong.fetchSoon(id, post: inner.id) }
+                if c.isRoom, let r = item["reply_to"] as? String, r.count == 64, r.allSatisfy(\.isHexDigit) { c.posts[c.posts.count - 1].replyTo = r.lowercased() }
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":

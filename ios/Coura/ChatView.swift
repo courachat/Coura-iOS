@@ -783,10 +783,11 @@ struct ChatBackground: View {
 }
 
 struct EncryptionBanner: View {
+    var text: LocalizedStringKey = "End-to-end encrypted conversation. Only the people in this conversation can read your messages."
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "lock").font(.system(size: 12))
-            Text("End-to-end encrypted conversation. Only the people in this conversation can read your messages.")
+            Text(text)
                 .font(roboto(13, .medium)).multilineTextAlignment(.center)
         }
         .foregroundStyle(.white)

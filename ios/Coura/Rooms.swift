@@ -37,11 +37,14 @@ struct RoomCountdownLine: View {
     }
 }
 
-// A room on screen: members' messages in bubbles with their pseudonym, mine on the right, a
-// writing bar for everyone; it closes by itself at its end.
+// A room on screen (Android ChannelRoomScreen): shown as a group conversation, every member under a
+// pseudonym, mine on the right; selection, replies, edits, reactions, pins, polls and search as in a
+// group; no copy, save, share or forward (§15). It closes by itself at its end.
 struct RoomView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
+    @ObservedObject var polls = PollStore.shared
+    @ObservedObject var social = ChannelSocialStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var menu = false
@@ -49,84 +52,84 @@ struct RoomView: View {
     @State private var showRoomInfo = false
     @State private var sharing: String?
     @State private var confirmLeave = false
-    @ObservedObject var polls = PollStore.shared
+    @State private var confirmClear = false
     @State private var newPoll = false
     @State private var editingPoll: ChannelPost?
-    @State private var pollMenu: ChannelPost?
     @State private var closePollAsk: String?
+    @State private var selected: Set<String> = []
+    @State private var replyTarget: ChannelPost?
+    @State private var editTarget: ChannelPost?
+    @State private var deleting = false
+    @State private var pinAsk: String?
+    @State private var highlight: String?
+    @State private var searching = false
+    @State private var query = ""
+    @State private var searchPos = 0
+    @State private var pickDate = false
+    @State private var jumpDay: Date?
+
+    private var me: String { ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "") }
+    private var isCreator: Bool { ChannelCreator.isMine(channelId) }
+    private func author(_ p: ChannelPost) -> String { p.author ?? channelId }
+    // The creator's messages carry the room's name, the others their pseudonym.
+    private func nameOf(_ pk: String) -> String { pk == channelId ? (store.channel(channelId)?.name ?? "") : roomPseudonym(pk) }
+    private func preview(_ p: ChannelPost) -> String {
+        if let s = PollSpec.parse(json: p.poll) { return "📊 " + s.question }
+        if !p.text.isEmpty { return p.text }
+        return p.files.first?.preview ?? ""
+    }
+    private var visible: [ChannelPost] { (store.channel(channelId)?.posts ?? []).filter { !$0.deleted } }
+    private var matches: [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        return visible.reversed().filter { $0.text.localizedCaseInsensitiveContains(q) || $0.files.contains { $0.name.localizedCaseInsensitiveContains(q) } }.map(\.id)
+    }
 
     var body: some View {
         let c = store.channel(channelId)
-        let me = ChannelCreator.isMine(channelId) ? channelId : (c?.memberPk ?? "")
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { dismiss() } label: {
-                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
-                }
-                .accessibilityIdentifier("back")
-                ZStack {
-                    Circle().fill(Palette.accentBlue.opacity(0.18))
-                    Image("mo_forum").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.accentBlue)
-                }
-                .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(c?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                    if let end = c?.endsAt {
-                        TimelineView(.periodic(from: .now, by: 60)) { ctx in
-                            Text(String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(end, now: ctx.date)))
-                                .font(roboto(12)).foregroundStyle(Palette.accentBlue)
-                        }
-                    }
-                }
-                .padding(.leading, 12)
-                Spacer()
-                Button { menu = true } label: {
-                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
-                }
+            if !selected.isEmpty {
+                MessageSelectionBar(count: selected.count, actions: barActions(c), onClose: { selected = [] })
+            } else if searching {
+                ChatSearchBar(query: $query, count: matches.count, pos: searchPos,
+                              onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
+                              onClose: { searching = false; query = ""; highlight = nil })
+            } else {
+                header(c)
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
-            .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
-            if ChannelCreator.isMine(channelId) { ChannelRequestsBanner(channelId: channelId) }
+            if isCreator { ChannelRequestsBanner(channelId: channelId) }
+            let pinned = (c?.pinnedIds ?? []).compactMap { id in visible.first { $0.id == id } }
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        let posts = (c?.posts ?? []).filter { !$0.deleted }
-                        ForEach(posts) { p in bubble(p, mine: (p.author ?? channelId) == me).id(p.id) }
+                VStack(spacing: 0) {
+                    if !pinned.isEmpty {
+                        PinnedBanner(texts: pinned.map { ($0.id, preview($0)) }) { id in bringToView(id, proxy) }
                     }
-                    .padding(.vertical, 8)
+                    messages(c, proxy: proxy)
                 }
-                .onAppear { if let last = c?.posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
-                .onChange(of: c?.posts.count ?? 0) { _, _ in if let last = store.channel(channelId)?.posts.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } } }
-                .refreshable { await refresh() }
+                .onChange(of: query) { _, _ in searchPos = 0; showMatch(proxy) }
+                .onChange(of: searchPos) { _, _ in showMatch(proxy) }
+                .onChange(of: jumpDay) { _, day in
+                    guard let day else { return }
+                    jumpDay = nil
+                    if let p = visible.first(where: { Double($0.ts) >= day.timeIntervalSince1970 }) ?? visible.last { bringToView(p.id, proxy) }
+                }
             }
             .background(ChatBackground().ignoresSafeArea())
-            HStack(spacing: 8) {
-                // Polls, as in a group (Android ChannelComposer onPoll).
-                Button { newPoll = true } label: {
-                    Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+            .overlay(alignment: .top) {
+                // Reactions offered while exactly one message is selected (not a poll), as in a group.
+                if selected.count == 1, let id = selected.first, let p = visible.first(where: { $0.id == id }), p.poll == nil, c?.reactionsOpen ?? true {
+                    ReactionBar(mine: social.reactions(channelId, post: id)[me]?.e.nilIfEmpty) { e in
+                        selected = []
+                        Task { await ChannelSocial.react(channelId, post: id, emoji: e) }
+                    }
+                    .padding(.top, 6)
                 }
-                .accessibilityIdentifier("roomPoll")
-                TextField("", text: $draft, prompt: Text("Message…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
-                    .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
-                    .accessibilityIdentifier("roomField")
-                Button {
-                    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return }
-                    draft = ""
-                    Task { _ = await ChannelCreator.publishRoomPost(channelId, text: text) }
-                } label: {
-                    SendGlyph().fill(.white).frame(width: 20, height: 20).frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
-                }
-                .accessibilityIdentifier("roomSend")
             }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            composer()
         }
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(isPresented: $showRoomInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: {}) }
+        .navigationDestination(isPresented: $showRoomInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { showRoomInfo = false; searching = true }) }
         .task {
             store.markRead(channelId); Notifier.shared.openConversation = channelId
             await refresh()
@@ -142,7 +145,6 @@ struct RoomView: View {
             Task { await ChannelSocial.sync(channelId) }
         }
         .overlay { overlays(c) }
-        .overlay { pollOverlays(me) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }
@@ -161,57 +163,244 @@ struct RoomView: View {
         }
     }
 
+    // Avatar, name and countdown (a tap opens the room's info), the bell, then ⋮ (Android).
+    private func header(_ c: ChannelRec?) -> some View {
+        HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("back")
+            HStack(spacing: 0) {
+                ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(c?.name ?? "").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    if let end = c?.endsAt {
+                        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+                            Text(String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(end, now: ctx.date)))
+                                .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.leading, 10)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showRoomInfo = true }
+            Button { if var ch = c { ch.muted.toggle(); store.upsert(ch) } } label: {
+                Image((c?.muted ?? false) ? "ic_bell_off" : "ic_bell").renderingMode(.template).resizable()
+                    .frame(width: 22, height: 22).foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
+            }
+            Button { menu = true } label: {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
+            }
+        }
+        .padding(.horizontal, 4).padding(.vertical, 4)
+        .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+    }
+
+    @ViewBuilder private func messages(_ c: ChannelRec?, proxy: ScrollViewProxy) -> some View {
+        let posts = visible
+        ZStack {
+            if posts.isEmpty, c?.joinState == "refused" || (c?.joinState == "pending" && !isCreator) {
+                Text(c?.joinState == "refused" ? "You no longer have access to this room." : "Your request has been sent. If space remains, you will enter the room as soon as the creator approves it.")
+                    .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(32)
+            }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    EncryptionBanner(text: "Room encrypted end to end. Only the people taking part in this room can read its messages. Everyone appears under a pseudonym: nobody, not even the creator, sees your COURA ID.")
+                        .padding(.top, 8).padding(.bottom, 4)
+                    ForEach(Array(posts.enumerated()), id: \.element.id) { i, p in
+                        if i == 0 || !Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(posts[i - 1].ts)), inSameDayAs: Date(timeIntervalSince1970: TimeInterval(p.ts))) {
+                            DayLabel(text: dayLabelText(p.ts * 1000))
+                        }
+                        row(posts, i, proxy: proxy).id(p.id)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            .onAppear { if let last = posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+            .onChange(of: posts.count) { _, _ in if let last = visible.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } } }
+            .refreshable { await refresh() }
+        }
+    }
+
+    // One message: the group bubble (name and avatar once per run), its reply quote, reactions under it.
+    @ViewBuilder private func row(_ posts: [ChannelPost], _ i: Int, proxy: ScrollViewProxy) -> some View {
+        let p = posts[i]
+        let mine = author(p) == me
+        let first = i == 0 || author(posts[i - 1]) != author(p)
+        let isSelected = selected.contains(p.id)
+        let target = p.replyTo.flatMap { rid in posts.first { $0.id == rid } }
+        let blocked = Set(store.channel(channelId)?.blocked ?? [])
+        let reactions = social.reactions(channelId, post: p.id).filter { !blocked.contains($0.key) }.mapValues { ChatStore.Reaction(e: $0.e, at: $0.at) }
+        VStack(spacing: 0) {
+            SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
+                MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine, status: "sent",
+                                                         editedAt: p.editedAt.map { $0 * 1000 }, poll: p.poll),
+                              senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),
+                              avatarId: author(p), showSender: first,
+                              quote: p.replyTo == nil ? nil : (target.map { nameOf(author($0)) }, target.map(preview) ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
+                              onQuoteTap: target == nil || !selected.isEmpty ? nil : { bringToView(target!.id, proxy) },
+                              pinnedMark: store.channel(channelId)?.pinnedIds.contains(p.id) == true,
+                              myId: me,
+                              pollVotes: p.poll == nil ? [] : roomVotes(p.id),
+                              onPollVote: { ch, o, t in Task { await ChannelSocial.vote(channelId, post: p.id, choices: ch, other: o, otherText: t) } })
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(mine ? "roomBubbleSent" : "roomBubbleReceived")
+            }
+            if !reactions.isEmpty {
+                ReactionChips(reactions: reactions, myId: me, sent: mine, showCounts: true, nameOf: nameOf,
+                              onRemoveMine: { Task { await ChannelSocial.react(channelId, post: p.id, emoji: "") } })
+                    .padding(.leading, mine ? 0 : 38)
+            }
+        }
+        .padding(.vertical, 2)
+        .background(isSelected ? Palette.accentBlue.opacity(0.2) : highlight == p.id ? Palette.accentBlue.opacity(0.16) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !selected.isEmpty else { return }
+            if isSelected { selected.remove(p.id) } else { selected.insert(p.id) }
+        }
+        .onLongPressGesture(minimumDuration: 0.4) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if selected.isEmpty { selected.insert(p.id) }
+        }
+    }
+
+    // Files received from Android: their names until rooms send files here too.
+    private func shownText(_ p: ChannelPost) -> String {
+        if !p.text.isEmpty || p.files.isEmpty { return p.text }
+        return p.files.map { "📎 " + $0.preview }.joined(separator: "\n")
+    }
+
+    private func bringToView(_ id: String, _ proxy: ScrollViewProxy) {
+        withAnimation { proxy.scrollTo(id, anchor: .center) }
+        highlight = id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if highlight == id { highlight = nil } }
+    }
+
+    private func showMatch(_ proxy: ScrollViewProxy) {
+        let list = matches
+        guard searchPos >= 0, searchPos < list.count else { highlight = nil; return }
+        highlight = list[searchPos]
+        withAnimation { proxy.scrollTo(list[searchPos], anchor: .center) }
+    }
+
+    // The writing bar: the message answered or edited above it, polls beside the field.
+    @ViewBuilder private func composer() -> some View {
+        if let t = replyTarget {
+            ReplyComposerBar(author: nameOf(author(t)), preview: preview(t)) { replyTarget = nil }
+        }
+        if let t = editTarget {
+            ReplyComposerBar(author: String(localized: "Edit", bundle: AppLanguage.bundle), preview: t.text) { editTarget = nil; draft = "" }
+        }
+        HStack(spacing: 8) {
+            // Polls, as in a group (Android ChannelComposer onPoll).
+            Button { newPoll = true } label: {
+                Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+            }
+            .accessibilityIdentifier("roomPoll")
+            TextField("", text: $draft, prompt: Text("Message…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
+                .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
+                .accessibilityIdentifier("roomField")
+            Button(action: send) {
+                SendGlyph().fill(.white).frame(width: 20, height: 20).frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
+            }
+            .accessibilityIdentifier("roomSend")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
+    private func send() {
+        let text = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4096))
+        guard !text.isEmpty else { return }
+        draft = ""
+        let edit = editTarget, reply = replyTarget
+        editTarget = nil; replyTarget = nil
+        Task {
+            let ok: Bool
+            if let edit {
+                ok = text == edit.text ? true : await ChannelCreator.editPost(channelId, postId: edit.id, text: text)
+            } else {
+                ok = await ChannelCreator.publishRoomPost(channelId, text: text, replyTo: reply?.id)
+            }
+            if !ok { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) }
+        }
+    }
+
     // Votes counted in the room: blocked people's left out (Android).
     private func roomVotes(_ postId: String) -> [PollVote] {
         let blocked = Set(store.channel(channelId)?.blocked ?? [])
         return polls.votes("ch:" + channelId, postId).filter { !blocked.contains($0.voter) }
     }
 
-    // A poll's actions on a long press: close or edit it (its author), take my vote back (Android).
-    private func pollActions(_ p: ChannelPost, me: String) -> [(String, String)] {
-        guard let spec = PollSpec.parse(json: p.poll) else { return [] }
-        let now = ChannelEngine.now()
-        let open = spec.closedAt == nil && (spec.endTime.map { $0 > now } ?? true)
-        let votes = roomVotes(p.id)
-        var items: [(String, String)] = []
-        if open && spec.revote && votes.contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) { items.append(("retract", "Take back my vote")) }
-        if (p.author ?? channelId) == me && open {
-            items.append(("close", "Close the poll"))
-            if !votes.contains(where: { !$0.choices.isEmpty || $0.other }) && (now - p.ts) * 1000 < Reactions.editWindowMs { items.append(("edit", "Edit")) }
+    // The groups' selection bar, without copy, save, share or forward (§15): pin (the creator), edit
+    // one's own text or poll, close a poll, take one's vote back, delete.
+    private func barActions(_ c: ChannelRec?) -> [MessageSelectionBar.Action] {
+        let chosen = visible.filter { selected.contains($0.id) }
+        var list: [MessageSelectionBar.Action] = [.init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true }]
+        guard chosen.count == 1, let p = chosen.first else { return list }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if isCreator {
+            let pinnedNow = c?.pinnedIds.contains(p.id) == true
+            list.append(.init(id: "pin", label: pinnedNow ? "Unpin" : "Pin", icon: pinnedNow ? "coura_pin_filled" : "coura_pin", rank: 3) {
+                selected = []
+                if pinnedNow { Task { await ChannelCreator.pinPost(channelId, postId: p.id, pinned: false) } } else { pinAsk = p.id }
+            })
         }
-        return items
-    }
-
-    @ViewBuilder private func pollOverlays(_ me: String) -> some View {
-        if let p = pollMenu {
-            DropdownMenuView(items: pollActions(p, me: me), danger: [], onClose: { pollMenu = nil }) { id in
-                pollMenu = nil
-                switch id {
-                case "retract": Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
-                case "close": closePollAsk = p.id
-                case "edit": editingPoll = p
-                default: break
+        if author(p) == me {
+            if let spec = PollSpec.parse(json: p.poll) {
+                let open = spec.closedAt == nil && (spec.endTime.map { $0 > nowMs / 1000 } ?? true)
+                let anyVote = roomVotes(p.id).contains { !$0.choices.isEmpty || $0.other }
+                if open {
+                    list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 8) { selected = []; closePollAsk = p.id })
                 }
+                if open && !anyVote && nowMs - p.ts * 1000 < Reactions.editWindowMs {
+                    list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) { selected = []; editingPoll = p })
+                }
+            } else if p.files.isEmpty && !p.text.isEmpty && nowMs - p.ts * 1000 < Reactions.editWindowMs {
+                // Same rule as a group message: one's own text, within the edit window.
+                list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
+                    selected = []; replyTarget = nil; editTarget = p; draft = p.text
+                })
             }
         }
-        if let pid = closePollAsk {
-            DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
-                                confirmLabel: "Close the poll", onCancel: { closePollAsk = nil }) {
-                closePollAsk = nil
-                Task { await ChannelCreator.closePoll(channelId, postId: pid) }
+        // A poll I voted in: take my vote back, as in a group.
+        if let spec = PollSpec.parse(json: p.poll) {
+            let open = spec.closedAt == nil && (spec.endTime.map { $0 > nowMs / 1000 } ?? true)
+            if open && spec.revote && roomVotes(p.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                    selected = []
+                    Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
+                })
             }
+        }
+        return list
+    }
+
+    // Deleting: for everyone one's own messages, anyone's for the creator (§15); else from this phone.
+    private func deleteSelected(forEveryone: Bool) {
+        let ids = selected
+        selected = []; deleting = false
+        if forEveryone {
+            for id in ids { Task { await ChannelCreator.deletePost(channelId, postId: id) } }
+        } else if var ch = store.channel(channelId) {
+            for i in ch.posts.indices where ids.contains(ch.posts[i].id) { ch.posts[i].deleted = true; ch.posts[i].text = ""; ch.posts[i].files = [] }
+            store.upsert(ch)
         }
     }
 
-    // The room's menu (Android's): info, share, mute, approval, clear, destroy (creator) or leave.
+    // The room's menu (Android's): info, search, share, mute, clear, destroy (creator) or leave.
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
-        let mine = ChannelCreator.isMine(channelId)
-        var items: [(String, String)] = [("info", "Room info")]
-        if mine || c?.share == true { items.append(("share", "Share the link")) }
+        var items: [(String, String)] = [("info", "Room info"), ("search", "Search")]
+        if isCreator || c?.share == true { items.append(("share", "Share the link")) }
         items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
-        if mine { items.append(("approve", "Approve new participants")) }
+        if isCreator { items.append(("approve", "Approve new participants")) }
         items.append(("clear", "Clear content"))
-        items.append(mine ? ("destroy", "Destroy the room now") : ("leave", "Leave the room"))
+        items.append(isCreator ? ("destroy", "Destroy the room now") : ("leave", "Leave the room"))
         return items
     }
 
@@ -226,7 +415,8 @@ struct RoomView: View {
             Task { await ChannelCreator.setApproval(channelId, on: on) }
         case "leave": confirmLeave = true
         case "info": showRoomInfo = true
-        case "clear": if var ch = c { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
+        case "search": searching = true
+        case "clear": confirmClear = true
         case "destroy": confirmDestroy = true
         default: break
         }
@@ -244,49 +434,48 @@ struct RoomView: View {
             }
         }
         if confirmLeave {
-            DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+            DeleteConfirmDialog(title: "Leave the room", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
                 confirmLeave = false
                 Task { await ChannelEngine.leave(channelId) }
                 dismiss()
             }
         }
+        if confirmClear {
+            DeleteConfirmDialog(title: "Clear content", message: "Posts will be cleared from this device. New posts will keep arriving.",
+                                confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
+                confirmClear = false
+                if var ch = c { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
+            }
+        }
+        if deleting {
+            let chosen = visible.filter { selected.contains($0.id) }
+            MessageDeleteDialog(allMine: !chosen.isEmpty && chosen.allSatisfy { isCreator || author($0) == me },
+                                onForMe: { deleteSelected(forEveryone: false) },
+                                onForEveryone: { deleteSelected(forEveryone: true) },
+                                onCancel: { deleting = false })
+        }
+        if let id = pinAsk {
+            PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in
+                pinAsk = nil
+                Task { await ChannelCreator.pinPost(channelId, postId: id, pinned: true, dur: dur) }
+            }
+        }
+        if let pid = closePollAsk {
+            DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
+                                confirmLabel: "Close the poll", onCancel: { closePollAsk = nil }) {
+                closePollAsk = nil
+                Task { await ChannelCreator.closePoll(channelId, postId: pid) }
+            }
+        }
+        if pickDate {
+            ChatDatePicker(onPick: { d in pickDate = false; jumpDay = d }, onDismiss: { pickDate = false })
+        }
     }
 
     private func refresh() async {
-        if ChannelCreator.isMine(channelId) { await ChannelCreator.admit(channelId) }
+        if isCreator { await ChannelCreator.admit(channelId) }
         await ChannelEngine.sync(channelId)
-    }
-
-    private func bubble(_ p: ChannelPost, mine: Bool) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            if mine { Spacer(minLength: 60) }
-            if !mine {
-                ProfileAvatar(id: p.author ?? channelId, name: roomPseudonym(p.author ?? channelId), size: 32).padding(.top, 4)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                if !mine {
-                    Text(p.author == channelId ? (store.channel(channelId)?.name ?? "") : roomPseudonym(p.author ?? ""))
-                        .font(roboto(13, .bold)).foregroundStyle(AvatarColors.brightColor(p.author ?? channelId)).lineLimit(1)
-                }
-                if let spec = PollSpec.parse(json: p.poll) {
-                    let me = ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "")
-                    PollCard(spec: spec, votes: roomVotes(p.id), myId: me, isAuthor: mine, shuffleSeed: p.id + me, onBubble: mine) { choices, other, text in
-                        Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
-                    }
-                    .frame(minWidth: 240)
-                } else {
-                    Text(p.text).font(roboto(16)).foregroundStyle(mine ? .white : Palette.textWhite)
-                }
-                Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle((mine ? Color.white : Palette.textWhite).opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 12).fill(mine ? Palette.bubbleSent : Palette.bubbleReceived))
-            .fixedSize(horizontal: false, vertical: true)
-            .onLongPressGesture { if p.poll != nil && !pollActions(p, me: ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "")).isEmpty { pollMenu = p } }
-            if !mine { Spacer(minLength: 60) }
-        }
-        .padding(.horizontal, 12)
+        await ChannelSocial.sync(channelId)
     }
 }
 

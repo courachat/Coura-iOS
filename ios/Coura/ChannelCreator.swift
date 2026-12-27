@@ -191,6 +191,8 @@ enum ChannelCreator {
         c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
         ChannelStore.shared.upsert(c)
         let t = ChannelEngine.now()
+        // In a room, anyone deletes their own messages, the creator anyone's (§15).
+        if c.isRoom { _ = await publishRoomItem(c, item: ["t": "delete", "target": postId], at: t); return }
         guard let w = staffWrap(c, content: jsonString(["t": "delete", "target": postId]), at: t,
                                 expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
         _ = await pool(c).publish(Publisher.eventJson(w.outer))
@@ -368,15 +370,18 @@ enum ChannelCreator {
     // A room message, from any member (or the creator): signed with its key, its attestation for
     // the current key inside (§7.4, §15).
     // A poll in a room: a message carrying it (Android publishPoll).
-    static func publishRoomPost(_ id: String, text: String, poll: PollSpec? = nil) async -> Bool {
+    static func publishRoomPost(_ id: String, text: String, poll: PollSpec? = nil, replyTo: String? = nil) async -> Bool {
         guard var c = ChannelStore.shared.channel(id), c.isRoom else { return false }
         let body = poll?.fallbackText ?? String(text.prefix(4096))
         var item: [String: Any] = ["t": "post", "text": body]
         if let poll { item["poll"] = poll.dict }
+        if let replyTo { item["reply_to"] = replyTo }
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         guard let wrapped = roomWrap(c, item: item, at: t) else { return false }
         let (w, remake) = wrapped
-        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: [], ts: t, author: w.inner.pubkey, poll: poll?.json))
+        var post = ChannelPost(id: w.inner.id, text: body, files: [], ts: t, author: w.inner.pubkey, poll: poll?.json)
+        post.replyTo = replyTo
+        c.posts.append(post)
         ChannelStore.shared.upsert(c)
         return await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0
     }

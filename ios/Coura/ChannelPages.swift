@@ -17,12 +17,21 @@ extension ChannelCreator {
 
     // A post's new text (§5.2b): its author only, within its retention.
     static func editPost(_ id: String, postId: String, text: String) async -> Bool {
-        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c) else { return false }
+        // In a room, anyone edits their own messages.
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c) || c.isRoom else { return false }
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4096))
         guard !clean.isEmpty else { return false }
         let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)
         var item: [String: Any] = ["t": "edit", "target": postId, "text": clean]
         if !c.posts[i].files.isEmpty { item["files"] = c.posts[i].files.map(fileRef) }
+        if c.isRoom {
+            guard await publishRoomItem(c, item: item, at: t) else { return false }
+            c = ChannelStore.shared.channel(id) ?? c
+            guard let j = c.posts.firstIndex(where: { $0.id == postId }) else { return true }
+            c.posts[j].text = clean; c.posts[j].editedAt = t
+            ChannelStore.shared.upsert(c)
+            return true
+        }
         guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: c.endsAt ?? (c.posts[i].ts + (retentionSecs(c.retention) ?? keepLongest))) else { return false }
         c.posts[i].text = clean; c.posts[i].editedAt = t
         ChannelStore.shared.upsert(c)
