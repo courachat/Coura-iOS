@@ -20,6 +20,7 @@ struct ChatView: View {
     @State private var replyTarget: ChatStore.Message?
     @State private var editTarget: ChatStore.Message?
     @State private var forwardTexts: [ForwardItem]?
+    @State private var savingFiles: [Attachment]?
     @State private var shareText: String?
     @State private var highlight: String?
     @State private var searching = false
@@ -223,6 +224,7 @@ struct ChatView: View {
                     }
                 }, onClose: { showAttach = false })
             }
+            if let files = savingFiles { SaveFilesSheet(files: files) { savingFiles = nil } }
             if let id = pinAsk {
                 PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in
                     pinAsk = nil
@@ -360,6 +362,12 @@ struct ChatView: View {
         var list: [MessageSelectionBar.Action] = [
             .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) {
                 UIPasteboard.general.string = texts.joined(separator: "\n")
+                selected = []
+            },
+            // Save (downloaded files only): a plain copy or an encrypted .coura (Android SaveFileModal).
+            .init(id: "save", label: "Save", icon: "coura_save", rank: 4) {
+                let files = msgs.compactMap { $0.file }.filter { $0.viewOnce != true && $0.localURL != nil }
+                if files.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = files }
                 selected = []
             },
             .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) {

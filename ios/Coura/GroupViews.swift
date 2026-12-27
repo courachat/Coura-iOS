@@ -16,6 +16,7 @@ struct GroupChatView: View {
     @State private var replyTarget: GroupStore.Message?
     @State private var editTarget: GroupStore.Message?
     @State private var forwardTexts: [ForwardItem]?
+    @State private var savingFiles: [Attachment]?
     @State private var shareText: String?
     @State private var highlight: String?
     @State private var showMenu = false
@@ -297,6 +298,7 @@ struct GroupChatView: View {
                                     onForEveryone: { deleteSelected(forEveryone: true) },
                                     onCancel: { deleting = false })
             }
+            if let files = savingFiles { SaveFilesSheet(files: files) { savingFiles = nil } }
             if let id = pinAsk {
                 PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in pinAsk = nil; setPin(id, pinned: true, dur: dur) }
             }
@@ -375,6 +377,12 @@ struct GroupChatView: View {
         let texts = msgs.sorted { $0.ts < $1.ts }.map(\.text)
         var list: [MessageSelectionBar.Action] = [
             .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) { UIPasteboard.general.string = texts.joined(separator: "\n"); selected = [] },
+            // Save (downloaded files only): a plain copy or an encrypted .coura (Android SaveFileModal).
+            .init(id: "save", label: "Save", icon: "coura_save", rank: 4) {
+                let files = msgs.compactMap { $0.file }.filter { $0.viewOnce != true && $0.localURL != nil }
+                if files.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = files }
+                selected = []
+            },
             .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) { shareText = texts.joined(separator: "\n"); selected = [] },
             .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = msgs.sorted { $0.ts < $1.ts }.map { ForwardItem(text: $0.text, file: $0.file) }; selected = [] },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
