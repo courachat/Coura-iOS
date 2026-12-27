@@ -1965,3 +1965,4 @@
 "upload rejected (HTTP %lld)" = "envoi refusé (HTTP %lld)";
 "Reason: %@" = "Raison : %@";
 "⚠ Server: %@" = "⚠ Serveur : %@";
+"Exported %@" = "Exporté le %@";

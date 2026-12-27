@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import CryptoKit
 
 // Polls in two-person chats and groups, as Android's PollSpec / PollCard / NewPollScreen. A poll
@@ -465,7 +466,12 @@ struct PollResultsView: View {
     let showVoters: Bool
     let isAuthor: Bool
     let voterName: (String) -> String
+    // The conversation, group or channel, named in an exported report.
+    var source = ""
     @State private var byVotes = false
+    @State private var export: ExportDoc?
+    @State private var exportName = ""
+    @State private var exportType: UTType = .pdf
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -529,7 +535,41 @@ struct PollResultsView: View {
             .background(Palette.bgDark.ignoresSafeArea())
             .navigationTitle(String(localized: "Results", bundle: AppLanguage.bundle))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
+                // Export, never a name: the whole report as a PDF, or the figures as a CSV.
+                if total > 0 {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("PDF — full report") { makeExport(pdf: true, rows: rows, total: total, over: over) }
+                            Button("CSV — figures for a spreadsheet") { makeExport(pdf: false, rows: rows, total: total, over: over) }
+                        } label: { Text("Export") }
+                        .accessibilityIdentifier("pollExport")
+                    }
+                }
+            }
+            .fileExporter(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }), document: export,
+                          contentType: exportType, defaultFilename: exportName) { r in
+                if case .success = r { Toast.shared.show("File saved.") }
+            }
+        }
+    }
+
+    private func makeExport(pdf: Bool, rows: [(String, [PollVote])], total: Int, over: Bool) {
+        let colored = rows.enumerated().map { i, r in PollExport.Row(label: r.0, votes: r.1.count, color: PollExport.palette[i % PollExport.palette.count]) }
+        if pdf {
+            let votes = rows.reduce(0) { $0 + $1.1.count }
+            let status = over ? String(localized: "Poll closed", bundle: AppLanguage.bundle) : String(localized: "Open", bundle: AppLanguage.bundle)
+            let figures = String(format: String(localized: "%lld voters", bundle: AppLanguage.bundle), total) + " · " + String(votes)
+            let others = isAuthor ? counted.compactMap { $0.other ? $0.otherText : nil }.filter { !$0.isEmpty } : []
+            export = ExportDoc(data: PollExport.pdf(spec: spec, source: source, status: status, figures: figures, voters: total,
+                                                    total: total, rows: colored, otherTexts: others))
+            exportType = .pdf
+            exportName = PollExport.fileName(spec, ext: "pdf")
+        } else {
+            export = ExportDoc(data: PollExport.csv(colored, total: total))
+            exportType = .commaSeparatedText
+            exportName = PollExport.fileName(spec, ext: "csv")
         }
     }
 }
