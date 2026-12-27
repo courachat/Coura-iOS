@@ -1,15 +1,15 @@
 import XCTest
 
 // The app in another language: the system language picks the string table made from the Android
-// translations (fr.lproj, ar.lproj…). Screenshots of the first screens in French and Arabic.
+// translations (fr.lproj). A screenshot of the first screen in French.
 final class LocalizationTests: XCTestCase {
     private func shot(_ name: String) {
         guard let dir = ProcessInfo.processInfo.environment["SCREENSHOTS_DIR"], !dir.isEmpty else { return }
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
     }
 
-    func testFrenchAndArabic() {
-        for (lang, locale) in [("fr", "fr_FR"), ("ar", "ar_SA")] {
+    func testFrench() {
+        for (lang, locale) in [("fr", "fr_FR")] {
             let app = XCUIApplication()
             app.launchArguments = ["-uitestReset", "-AppleLanguages", "(\(lang))", "-AppleLocale", locale]
             app.launch()

@@ -1,19 +1,13 @@
 import SwiftUI
 
-// The app's language, as Android's AppLanguage: the system one by default, or one of the 21 the
-// app is translated into, the same for every account. Applied to the whole app at once through the
+// The app's language, as Android's AppLanguage: the system one by default, English or French,
+// the same for every account. Applied to the whole app at once through the
 // SwiftUI locale (and the right-to-left layout for Arabic and Persian).
 enum AppLanguage {
     // (code, name in that language, its English name: the key of its name in the current language)
+    // English and French for now; the other languages come later.
     static let all: [(code: String, native: String, english: String)] = [
-        ("fr", "Français", "French"), ("en", "English", "English"), ("es", "Español", "Spanish"),
-        ("pt-BR", "Português (Brasil)", "Portuguese (Brazil)"), ("pt-PT", "Português (Portugal)", "Portuguese (Portugal)"),
-        ("de", "Deutsch", "German"), ("ar", "العربية", "Arabic"), ("ru", "Русский", "Russian"),
-        ("zh-Hans", "简体中文", "Chinese (Simplified)"), ("hi", "हिन्दी", "Hindi"), ("fa", "فارسی", "Persian"),
-        ("tr", "Türkçe", "Turkish"), ("uk", "Українська", "Ukrainian"), ("id", "Bahasa Indonesia", "Indonesian"),
-        ("it", "Italiano", "Italian"), ("nl", "Nederlands", "Dutch"), ("ja", "日本語", "Japanese"),
-        ("ko", "한국어", "Korean"), ("sw", "Kiswahili", "Swahili"), ("pl", "Polski", "Polish"),
-        ("vi", "Tiếng Việt", "Vietnamese"),
+        ("fr", "Français", "French"), ("en", "English", "English"),
     ]
 
     static func locale(_ code: String) -> Locale { code.isEmpty ? .autoupdatingCurrent : Locale(identifier: code) }
