@@ -179,7 +179,9 @@ struct DestroyAccountDialog: View {
     @EnvironmentObject var groups: GroupStore
     @State private var destroying = false
     var body: some View {
-        DangerCard(icon: "coura_trash", title: "Destroy the account?",
+        // With other accounts on this phone (Android DestroyDataModal): this one, or all of them.
+        let multiple = !AccountVault.stored.isEmpty
+        DangerCard(icon: "coura_trash", title: multiple ? "Destroy an account?" : "Destroy the account?",
                    texts: ["The account and its conversations, contacts, keys and settings will be permanently erased from this phone. This cannot be undone.",
                            "An exported backup file is not erased: delete it yourself if needed."], onDismiss: onDismiss) {
             if destroying {
@@ -190,23 +192,36 @@ struct DestroyAccountDialog: View {
                 .frame(height: 44)
             } else {
                 VStack(spacing: 8) {
-                    Button {
-                        destroying = true
-                        Toast.shared.show("✓ Account destroyed")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                            wipeEverything(account: account, chats: chats, groups: groups)
-                        }
-                    } label: {
-                        Text("Destroy everything").font(roboto(14, .bold)).foregroundStyle(.white)
+                    Button { destroy(all: false) } label: {
+                        Text(multiple ? "Destroy this account" : "Destroy everything").font(roboto(14, .bold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.danger))
                     }
                     .accessibilityIdentifier("destroyConfirm")
+                    if multiple {
+                        Button { destroy(all: true) } label: {
+                            Text("Destroy all accounts").font(roboto(14, .bold)).foregroundStyle(Palette.danger)
+                                .frame(maxWidth: .infinity).frame(height: 44)
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                        }
+                        .accessibilityIdentifier("destroyAll")
+                    }
                     Button(action: onDismiss) {
                         Text("Cancel").font(roboto(15)).foregroundStyle(Palette.settingsSubText).frame(maxWidth: .infinity).frame(height: 40)
                     }
                     .accessibilityIdentifier("destroyCancel")
                 }
             }
+        }
+    }
+}
+
+extension DestroyAccountDialog {
+    fileprivate func destroy(all: Bool) {
+        destroying = true
+        if all { AccountVault.destroyStored() }
+        Toast.shared.show(all ? "✓ All accounts destroyed" : "✓ Account destroyed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            wipeEverything(account: account, chats: chats, groups: groups)
         }
     }
 }

@@ -119,6 +119,15 @@ enum AccountVault {
         }
     }
 
+    // "Destroy all accounts": every account put away goes too, its files and its Keychain keys.
+    static func destroyStored() {
+        for s in stored {
+            for k in accountKeys { Keychain.delete("coura.vault." + s.id + "." + k) }
+            UserDefaults.standard.removeObject(forKey: "coura.vault.seen." + s.id)
+            try? fm.removeItem(at: dir(s.id))
+        }
+    }
+
     // Destroying the current account while another is put away: that one comes back.
     static func bringBackAfterWipe() {
         guard let other = stored.first else { return }
