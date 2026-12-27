@@ -297,3 +297,12 @@ struct NewRoomView: View {
         }
     }
 }
+
+// A member's pseudonym as Android names it (pseudonymName): "Subscriber-1234" in a channel,
+// "Participant-1234" in a room.
+@MainActor
+func channelPseudonym(_ pk: String, channelId: String) -> String {
+    if ChannelStore.shared.channel(channelId)?.isRoom == true { return roomPseudonym(pk) }
+    let n = (UInt64(pk.prefix(8), radix: 16) ?? 0) % 10000
+    return String(format: String(localized: "Subscriber-%@", bundle: AppLanguage.bundle), String(format: "%04d", n))
+}

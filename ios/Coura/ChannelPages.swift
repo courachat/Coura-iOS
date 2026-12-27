@@ -629,8 +629,8 @@ struct ChannelBlockedView: View {
                     }
                     ForEach(blocked, id: \.self) { pk in
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: pk, name: roomPseudonym(pk), size: 40, fontSize: 14)
-                            Text(roomPseudonym(pk)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                            ProfileAvatar(id: pk, name: channelPseudonym(pk, channelId: channelId), size: 40, fontSize: 14)
+                            Text(channelPseudonym(pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
                             Spacer()
                             Button { Task { await ChannelCreator.update(channelId) { $0.blocked = ($0.blocked ?? []).filter { $0 != pk } } } } label: {
                                 Text("Unblock").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)

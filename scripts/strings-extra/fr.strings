@@ -15,3 +15,5 @@
 "⚠ Server: %@" = "⚠ Serveur : %@";
 "Exported %@" = "Exporté le %@";
 "Block private messages" = "Bloquer ses messages privés";
+"Subscriber-%@" = "Abonné-%@";
+"Commenting as %@" = "Commenter en tant que %@";

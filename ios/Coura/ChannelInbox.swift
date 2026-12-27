@@ -54,7 +54,7 @@ enum ChannelInbox {
             var dm = ChannelDm(id: inner.id, text: shown, fromCreator: false, ts: Int64(inner.createdAt), status: "received")
             dm.member = memberPk
             ChannelDms.add(id, dm)
-            Notifier.shared.message(conversation: id, sender: roomPseudonym(memberPk), text: shown, muted: c.muted)
+            Notifier.shared.message(conversation: id, sender: channelPseudonym(memberPk, channelId: id), text: shown, muted: c.muted)
         }
     }
 
@@ -104,9 +104,9 @@ struct ChannelInboxView: View {
                     ForEach(members, id: \.self) { m in
                         let last = byMember[m]?.max(by: { $0.ts < $1.ts })
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m, name: roomPseudonym(m), size: 44, fontSize: 15)
+                            ProfileAvatar(id: m, name: channelPseudonym(m, channelId: channelId), size: 44, fontSize: 15)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(roomPseudonym(m)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                                Text(channelPseudonym(m, channelId: channelId)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
                                 Text(last?.text ?? "").font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
                             Spacer()
@@ -143,8 +143,8 @@ struct CreatorDmView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                ProfileAvatar(id: member, name: roomPseudonym(member), size: 36, fontSize: 13)
-                Text(roomPseudonym(member)).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 10)
+                ProfileAvatar(id: member, name: channelPseudonym(member, channelId: channelId), size: 36, fontSize: 13)
+                Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 10)
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
@@ -233,8 +233,8 @@ struct ChannelRequestsView: View {
                 VStack(spacing: 0) {
                     ForEach(pending, id: \.pk) { m in
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m.pk, name: roomPseudonym(m.pk), size: 40, fontSize: 14)
-                            Text(roomPseudonym(m.pk)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
+                            ProfileAvatar(id: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40, fontSize: 14)
+                            Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
                             Spacer()
                             Button { act(m.pk, accept: false) } label: {
                                 Text("Decline").font(roboto(13, .medium)).foregroundStyle(Palette.textWhite)
@@ -294,8 +294,8 @@ struct ChannelMembersView: View {
                         let admin = (c?.admins ?? []).contains { $0.pk == m.pk && $0.until == nil }
                         let blocked = (c?.blocked ?? []).contains(m.pk)
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m.pk, name: roomPseudonym(m.pk), size: 40, fontSize: 14)
-                            Text(roomPseudonym(m.pk)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
+                            ProfileAvatar(id: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40, fontSize: 14)
+                            Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
                             Spacer()
                             if admin {
                                 Text("Admin").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)

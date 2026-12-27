@@ -281,6 +281,9 @@ struct ChannelCommentsView: View {
     @State private var draft = ""
     @State private var replyTo: ChannelComment?
     @State private var deleteAsk: ChannelComment?
+    // The optional name (§5.5), kept out of the way: one small line, a thin field once tapped.
+    @State private var commentName = ""
+    @State private var editingName = false
 
     var body: some View {
         let c = store.channel(channelId)
@@ -312,6 +315,29 @@ struct ChannelCommentsView: View {
                 .padding(14)
             }
             if let c, let p, ChannelSocial.canComment(c, p), c.joinState == "member" {
+                if !ChannelCreator.isMine(channelId) {
+                    if editingName {
+                        HStack(spacing: 8) {
+                            TextField("", text: $commentName, prompt: Text("Your name in this channel (optional)").foregroundColor(Palette.textMuted))
+                                .font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border, lineWidth: 1))
+                                .onChange(of: commentName) { _, v in if v.count > 32 { commentName = String(v.prefix(32)) } }
+                            Button { editingName = false } label: { Image(systemName: "checkmark").foregroundStyle(Palette.accentBlue) }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 4)
+                    } else {
+                        let shown = commentName.trimmingCharacters(in: .whitespaces).isEmpty ? channelPseudonym(c.memberPk, channelId: channelId) : commentName.trimmingCharacters(in: .whitespaces)
+                        Button { editingName = true } label: {
+                            HStack(spacing: 4) {
+                                Text(String(format: String(localized: "Commenting as %@", bundle: AppLanguage.bundle), shown)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                                Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(Palette.textMuted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 if let r = replyTo {
                     HStack {
                         (Text(Image(systemName: "arrowshape.turn.up.left")) + Text(" " + authorName(r, c))).font(roboto(12)).foregroundStyle(Palette.textMuted)
@@ -327,9 +353,9 @@ struct ChannelCommentsView: View {
                         .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
                         .onChange(of: draft) { _, v in if v.count > 2000 { draft = String(v.prefix(2000)) } }
                     Button {
-                        let text = draft, reply = replyTo?.id
+                        let text = draft, reply = replyTo?.id, name = commentName.trimmingCharacters(in: .whitespaces)
                         draft = ""; replyTo = nil
-                        Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                        Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply, name: name.isEmpty ? nil : name)) { Toast.shared.show("⚠ Unstable connection — try again") } }
                     } label: {
                         SendGlyph().fill(.white).frame(width: 18, height: 18).frame(width: 44, height: 44).background(Circle().fill(Palette.appAccent))
                     }
@@ -360,7 +386,7 @@ struct ChannelCommentsView: View {
     private func authorName(_ cm: ChannelComment, _ c: ChannelRec?) -> String {
         if cm.author == channelId { return c?.name ?? "" }
         if let n = cm.name, !n.isEmpty { return n }
-        return roomPseudonym(cm.author)
+        return channelPseudonym(cm.author, channelId: channelId)
     }
 
     private func row(_ cm: ChannelComment, _ c: ChannelRec?) -> some View {
