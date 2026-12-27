@@ -152,6 +152,11 @@ final class SendTests: XCTestCase {
             sleep(1)
             shot("23c-call-menu.png")
             app.descendants(matching: .any).matching(identifier: "call-audio").firstMatch.tap()
+            // The simulator asks for the microphone once: allowed.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            for label in ["Allow", "OK", "Autoriser"] where springboard.buttons[label].waitForExistence(timeout: 2) {
+                springboard.buttons[label].tap(); break
+            }
             sleep(3)
             shot("23d-call-screen.png")
             let end = app.buttons["endCall"]
