@@ -176,7 +176,7 @@ enum ChannelEngine {
     static let day: Int64 = 86_400
     static let metaTtl: Int64 = 30 * 86_400
 
-    enum Refusal { case invalid, expired, used, closed, blocked, notFound }
+    enum Refusal { case invalid, expired, used, closed, blocked, notFound, full }
     struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool; var endsAt: Int64 = 0 }
 
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
@@ -212,8 +212,21 @@ enum ChannelEngine {
         return nil
     }
 
-    static func message(_ r: Refusal) -> LocalizedStringKey {
+    // A room link has its own words (Android room_open_*).
+    static func message(_ r: Refusal, room: Bool = false) -> LocalizedStringKey {
+        if room {
+            switch r {
+            case .invalid: return "This room link is not valid."
+            case .expired: return "This room has ended or its link has expired."
+            case .used: return "This room link has already been used."
+            case .closed: return "This room link has been closed."
+            case .blocked: return "You no longer have access to this room."
+            case .notFound: return "Could not reach this room. Try again later."
+            case .full: return "This room is full."
+            }
+        }
         switch r {
+        case .full: return "This channel link was closed."
         case .invalid: return "This channel link is not valid."
         case .expired: return "This channel link has expired."
         case .used: return "This channel link was already used."
@@ -259,7 +272,7 @@ enum ChannelEngine {
             if end <= now() { return .expired }
             c.endsAt = min(c.endsAt ?? end, end)
         }
-        if item?["full"] as? Bool == true, store.channel(link.channelPkHex) == nil { return .closed }
+        if item?["full"] as? Bool == true, store.channel(link.channelPkHex) == nil { return .full }
         for k in keys where !c.keys.contains(where: { $0.g == k.g }) { c.keys.append(k) }
         c.relays = (item?["relays"] as? [String]) ?? link.relays
         if c.joinState == "refused" { c.joinState = "pending" }
@@ -546,6 +559,7 @@ enum ChannelEngine {
 // its link, then Cancel / Join; or why the link cannot be used.
 struct JoinChannelView: View {
     let link: String
+    private var isRoomLink: Bool { let l = link.lowercased(); return l.contains("/room#") || l.hasPrefix("coura://room") }
     let onClose: (String?) -> Void
     @EnvironmentObject var account: Account
     @State private var preview: ChannelEngine.Preview?
@@ -573,16 +587,16 @@ struct JoinChannelView: View {
                     Text(p.about).font(roboto(15)).foregroundStyle(Palette.textWhite.opacity(0.8)).multilineTextAlignment(.center).padding(.top, 14)
                 }
                 if p.creatorRelays {
-                    Text("This channel uses relays chosen by its creator.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    Text(LocalizedStringKey(isRoomLink ? "This room uses relays chosen by its creator." : "This channel uses relays chosen by its creator.")).font(roboto(13)).foregroundStyle(Palette.textMuted)
                         .multilineTextAlignment(.center).padding(.top, 14)
                 }
             } else if let r = refused {
                 channelAvatar(r.name ?? "", 104)
                 if let n = r.name { Text(n).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 18) }
-                Text(ChannelEngine.message(r.reason)).font(roboto(15)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 14)
+                Text(ChannelEngine.message(r.reason, room: isRoomLink)).font(roboto(15)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 14)
             } else {
                 ProgressView().tint(Palette.accentBlue).scaleEffect(1.3)
-                Text("Opening the channel…").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 14)
+                Text(LocalizedStringKey(isRoomLink ? "Opening the room…" : "Opening the channel…")).font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 14)
             }
             Spacer()
             if let p = preview {
