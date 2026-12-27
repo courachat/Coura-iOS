@@ -141,9 +141,9 @@ struct SecretField: View {
             ZStack(alignment: .leading) {
                 if text.isEmpty { Text(hint).font(roboto(15)).foregroundStyle(Palette.textMuted) }
                 Group {
-                    if visible { TextField("", text: $text) } else { SecureField("", text: $text) }
+                    if visible { TextField("", text: $text).font(roboto(15)) } else { SecureField("", text: $text).font(.system(size: 15)) }
                 }
-                .font(roboto(15)).foregroundStyle(Palette.textWhite).tint(Palette.appAccent)
+                .foregroundStyle(Palette.textWhite).tint(Palette.appAccent)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier(identifier)
             }

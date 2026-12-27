@@ -5,12 +5,19 @@ import Foundation
 // storage.
 @MainActor
 final class ChatStore: ObservableObject {
+    struct Reaction: Codable, Equatable { var e: String; var at: Int64 }
     struct Message: Codable, Identifiable, Equatable {
         let id: String
-        let text: String
+        var text: String
         let ts: Int64          // ms
         let sent: Bool
         var status: String     // sending, sent, delivered, error (mine); delivered (theirs)
+        // Changed by its author (Android MessageEntity.editedAt): "edited" before the time.
+        var editedAt: Int64? = nil
+        // The message this one answers (only its id travels, as on Android).
+        var replyTo: String? = nil
+        // One reaction per person (reactor id → emoji and its time, the latest wins).
+        var reactions: [String: Reaction]? = nil
     }
     struct Conversation: Codable, Identifiable, Equatable {
         let id: String         // the peer's COURA ID
@@ -67,6 +74,51 @@ final class ChatStore: ObservableObject {
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
         conversations[i].messages[j].status = status
         save()
+    }
+
+    func message(_ id: String, peer: String) -> Message? { conversation(peer)?.messages.first { $0.id == id } }
+
+    // Messages deleted here (for me, or by their author): the history, nothing else.
+    func deleteMessages(_ ids: Set<String>, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        conversations[i].messages.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    // A new text for a message (mine when I edit it, theirs when its author did). False when it
+    // was not newer.
+    @discardableResult
+    func applyEdit(_ id: String, peer: String, text: String, at: Int64) -> Bool {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }),
+              (conversations[i].messages[j].editedAt ?? 0) < at else { return false }
+        conversations[i].messages[j].text = text
+        conversations[i].messages[j].editedAt = at
+        save()
+        return true
+    }
+
+    // An edit that did not go out: the message as it was.
+    func revertEdit(_ original: Message, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == original.id }) else { return }
+        conversations[i].messages[j].text = original.text
+        conversations[i].messages[j].editedAt = original.editedAt
+        save()
+    }
+
+    // A reaction (empty emoji: taken back). Only a newer one replaces the person's previous one.
+    @discardableResult
+    func applyReaction(_ id: String, peer: String, reactor: String, emoji: String, at: Int64) -> Bool {
+        guard emoji.isEmpty || Reactions.choices.contains(emoji),
+              let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return false }
+        var all = conversations[i].messages[j].reactions ?? [:]
+        if let current = all[reactor], current.at >= at { return false }
+        all[reactor] = Reaction(e: emoji, at: at)
+        conversations[i].messages[j].reactions = all
+        save()
+        return true
     }
 
     func markRead(_ peer: String) {

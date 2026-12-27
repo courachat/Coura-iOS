@@ -8,9 +8,14 @@ import Foundation
 // (sender key).
 @MainActor
 final class Inbox: ObservableObject {
-    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64 }
+    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil }
+    // Instructions sent inside the session (CouraInitializer's special messages): "deleted",
+    // "edited", "react"; the sender is the authenticated one.
+    struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
+    private(set) var controls: [Control] = []
+    func takeControls() -> [Control] { defer { controls = [] }; return controls }
     struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String }
-    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64 }
+    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil }
 
     @Published private(set) var messages: [Message] = []
     // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
@@ -69,6 +74,10 @@ final class Inbox: ObservableObject {
                         continue
                     }
                     if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
+                    if let type = obj["type"] as? String, ["deleted", "edited", "react", "group_react", "group_msg_edited", "group_msg_deleted"].contains(type) {
+                        controls.append(Control(from: env.from, type: type, body: obj, ts: ts))
+                        continue
+                    }
                     // Voice messages and files come with their features; until then, what they are.
                     if obj["isVoice"] as? Bool == true {
                         messages.append(Message(id: msgId, from: env.from, text: "🎤 Voice message", ts: ts)); continue
@@ -77,7 +86,7 @@ final class Inbox: ObservableObject {
                 if env.payload["hasFile"] as? Bool == true {
                     messages.append(Message(id: msgId, from: env.from, text: "📎 File", ts: ts)); continue
                 }
-                messages.append(Message(id: msgId, from: env.from, text: text, ts: ts))
+                messages.append(Message(id: msgId, from: env.from, text: text, ts: ts, replyTo: env.payload["replyTo"] as? String))
             case "group_created":
                 guard let gid = env.payload["groupId"] as? String, let name = env.payload["groupName"] as? String,
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
@@ -132,7 +141,7 @@ final class Inbox: ObservableObject {
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }
         if let text = inner["text"] as? String {
-            groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts))
+            groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String))
         }
         return true
     }

@@ -1,0 +1,473 @@
+import SwiftUI
+
+// What a long press on a message offers, as Android's ChatScreen: the selection bar, the reaction
+// bar above the selected message, the reply quote and its composer bar, "Delete this message?",
+// and forwarding.
+enum Reactions {
+    // Android ChannelManager.REACTION_CHOICES: a closed list, the default ones first.
+    static let choices = ["👍", "❤️", "🔥", "👏", "🎉", "😂", "😢", "🙏",
+                          "👎", "😭", "😍", "🥰", "🤔", "👀", "👊", "🤷", "🤦", "🙇",
+                          "🧠", "💯", "💔", "🕊️", "🫶", "💪", "🤝", "🥇", "🥈",
+                          "🥉", "🙈", "🙉", "🙊", "✍️", "🌹", "👌", "✌️",
+                          "😀", "😉", "😋", "😘", "🤪", "🤭", "🤫", "🤐", "🙄", "😡", "🤮",
+                          "✅", "⚠️", "🚨"]
+    static let defaults = Array(choices.prefix(8))
+    // How long after sending a text may be edited (Android EDIT_WINDOW_MS), and the margin the
+    // receiving side allows for clocks.
+    static let editWindowMs: Int64 = 24 * 60 * 60 * 1000
+    static let editClockMarginMs: Int64 = 10 * 60 * 1000
+
+    static func isEditable(_ m: ChatStore.Message) -> Bool {
+        m.sent && !m.text.isEmpty && ["sent", "delivered", "seen", "read"].contains(m.status)
+            && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < editWindowMs
+            && !m.text.contains("coura://")
+    }
+}
+
+// The bar replacing the chat header while messages are selected (Android SelectionBar): ✕, the
+// count, then the actions in their order, Delete last; what does not fit goes into ⋮.
+struct MessageSelectionBar: View {
+    struct Action: Identifiable { let id: String; let label: String; let icon: String; let rank: Int; let run: () -> Void }
+    let count: Int
+    let actions: [Action]
+    let onClose: () -> Void
+    @State private var menu = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let slots = max(1, Int((geo.size.width - 8 - 48 - 40) / 48))
+            let ordered = actions.sorted { ($0.rank == 0 ? Int.max : $0.rank) < ($1.rank == 0 ? Int.max : $1.rank) }
+            let fits = ordered.count <= slots
+            let kept = fits ? ordered : Array(actions.sorted { $0.rank < $1.rank }.prefix(slots - 1))
+            let keptIds = Set(kept.map(\.id))
+            let inMenu = actions.filter { !keptIds.contains($0.id) }.sorted { $0.rank < $1.rank }
+            HStack(spacing: 0) {
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("msgsel-close")
+                Text("\(count)").font(roboto(18, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                Spacer()
+                ForEach(ordered.filter { keptIds.contains($0.id) }) { a in
+                    BarIcon(asset: a.icon, id: "msgsel-" + a.id, action: a.run)
+                        .accessibilityLabel(Text(LocalizedStringKey(a.label)))
+                }
+                if !inMenu.isEmpty {
+                    Button { menu = true } label: {
+                        Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                    .popover(isPresented: $menu) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(inMenu) { a in
+                                Button { menu = false; a.run() } label: {
+                                    Text(LocalizedStringKey(a.label)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 8).background(Palette.dialogBg)
+                        .presentationCompactAdaptation(.popover)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 56)
+        }
+        .frame(height: 56)
+        .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+    }
+}
+
+// The eight quick reactions and "+" for the whole list (Android ReactionBar); mine highlighted, a
+// tap on it takes it back.
+struct ReactionBar: View {
+    let mine: String?
+    let onPick: (String) -> Void
+    @State private var more = false
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Reactions.defaults, id: \.self) { e in
+                Text(e).font(.system(size: 24))
+                    .padding(.horizontal, 5).padding(.vertical, 6)
+                    .background(Circle().fill(e == mine ? Palette.accentBlue.opacity(0.22) : .clear))
+                    .onTapGesture { onPick(e == mine ? "" : e) }
+                    .accessibilityIdentifier("react-" + e)
+            }
+            Image(systemName: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.textWhite.opacity(0.7))
+                .frame(width: 32, height: 32).background(Circle().fill(Palette.textWhite.opacity(0.08)))
+                .padding(.leading, 2)
+                .onTapGesture { more = true }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 28).fill(Palette.dialogBg).shadow(color: .black.opacity(0.25), radius: 6, y: 2))
+        .fullScreenCover(isPresented: $more) {
+            ReactionPicker(mine: mine, onPick: { more = false; onPick($0) }, onDismiss: { more = false })
+                .presentationBackground(.clear)
+        }
+    }
+}
+
+private struct ReactionPicker: View {
+    let mine: String?
+    let onPick: (String) -> Void
+    let onDismiss: () -> Void
+    var body: some View {
+        MaterialAlert(title: "Reactions", confirm: nil, dismiss: "Cancel", background: Palette.dialogBg, onDismiss: onDismiss) {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 2) {
+                    ForEach(Reactions.choices, id: \.self) { e in
+                        Text(e).font(.system(size: 24)).padding(6)
+                            .background(Circle().fill(e == mine ? Palette.accentBlue.opacity(0.22) : .clear))
+                            .onTapGesture { onPick(e == mine ? "" : e) }
+                    }
+                }
+            }
+            .frame(maxHeight: 360)
+        }
+    }
+}
+
+// Under a bubble: one chip per emoji given (with how many in a group), mine outlined; a tap shows
+// who reacted with what, where mine can be taken back (Android ReactionChips).
+struct ReactionChips: View {
+    let reactions: [String: ChatStore.Reaction]
+    let myId: String
+    let sent: Bool
+    var showCounts = false
+    var nameOf: (String) -> String = { $0 }
+    let onRemoveMine: () -> Void
+    @State private var showWho = false
+
+    var body: some View {
+        let given = reactions.filter { !$0.value.e.isEmpty }
+        if !given.isEmpty {
+            let counts = Dictionary(grouping: given.values, by: \.e).map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
+            let mine = given[myId]?.e
+            HStack(spacing: 4) {
+                if sent { Spacer() }
+                ForEach(counts, id: \.0) { emoji, n in
+                    HStack(spacing: 3) {
+                        Text(emoji).font(.system(size: 14))
+                        if showCounts && n > 1 { Text("\(n)").font(roboto(12, .medium)).foregroundStyle(Palette.textWhite.opacity(0.85)) }
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(emoji == mine ? Palette.accentBlue.opacity(0.22) : Palette.dialogBg))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(emoji == mine ? Palette.accentBlue.opacity(0.6) : Palette.border, lineWidth: 1))
+                    .onTapGesture { showWho = true }
+                }
+                if !sent { Spacer() }
+            }
+            .padding(.horizontal, 14)
+            .offset(y: -2)
+            .accessibilityIdentifier("reactionChips")
+            .fullScreenCover(isPresented: $showWho) {
+                MaterialAlert(title: "Reactions", confirm: nil, dismiss: "Close", background: Palette.dialogBg, onDismiss: { showWho = false }) {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(given.sorted { ($0.key == myId ? 1 : 0, $0.value.at) > ($1.key == myId ? 1 : 0, $1.value.at) }, id: \.key) { id, r in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(id == myId ? "You" : LocalizedStringKey(nameOf(id))).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                        if id == myId { Text("Tap to remove").font(roboto(13)).foregroundStyle(Palette.textMuted) }
+                                    }
+                                    Spacer()
+                                    Text(r.e).font(.system(size: 22))
+                                }
+                                .padding(.vertical, 8).padding(.horizontal, 4).contentShape(Rectangle())
+                                .onTapGesture { if id == myId { showWho = false; onRemoveMine() } }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 360)
+                }
+                .presentationBackground(.clear)
+            }
+        }
+    }
+}
+
+// The quote at the top of a reply bubble: colored bar, author, up to two lines of what was said
+// (Android ReplyQuote). A tap goes to the original.
+struct ReplyQuote: View {
+    let author: String?
+    let preview: String
+    let mine: Bool
+    var onTap: (() -> Void)? = nil
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(Palette.accentBlue).frame(width: 4)
+            VStack(alignment: .leading, spacing: 0) {
+                if let author {
+                    Text(author).font(roboto(12.5, .semibold)).foregroundStyle(mine ? .white : Palette.accentBlue).lineLimit(1)
+                }
+                Text(preview).font(roboto(13)).foregroundStyle((mine ? Color.white : Palette.textWhite).opacity(0.75)).lineLimit(2)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(mine ? Color.black.opacity(0.16) : Palette.textWhite.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { onTap?() }
+        .accessibilityIdentifier("replyQuote")
+    }
+}
+
+// Swipe a bubble to the right to reply (Android SwipeToReply): it follows the finger with
+// resistance, a reply arrow fades in on its left, a light vibration marks the point past which
+// lifting the finger replies, and it springs back.
+struct SwipeToReply<Content: View>: View {
+    let enabled: Bool
+    let onReply: () -> Void
+    @ViewBuilder let content: Content
+    @State private var offset: CGFloat = 0
+    @State private var armed = false
+    private let threshold: CGFloat = 64, maxOffset: CGFloat = 96
+
+    var body: some View {
+        let progress = min(max(offset / threshold, 0), 1)
+        ZStack(alignment: .leading) {
+            Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 13))
+                .foregroundStyle(Palette.textWhite.opacity(0.8))
+                .frame(width: 30, height: 30).background(Circle().fill(Palette.textMuted.opacity(0.18)))
+                .scaleEffect(0.6 + 0.4 * progress).opacity(progress)
+                .padding(.leading, 14)
+            content.offset(x: offset)
+        }
+        .simultaneousGesture(enabled ? DragGesture(minimumDistance: 18)
+            .onChanged { v in
+                guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                offset = min(max(v.translation.width * 0.6, 0), maxOffset)
+                let now = offset >= threshold
+                if now && !armed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                armed = now
+            }
+            .onEnded { _ in
+                if armed { onReply() }
+                armed = false
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { offset = 0 }
+            } : nil)
+    }
+}
+
+// The system share sheet for a text (Android's ACTION_SEND chooser).
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+// Above the writing bar while replying (or editing): who and what, ✕ to cancel.
+struct ReplyComposerBar: View {
+    let author: String
+    let preview: String
+    let onClose: () -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Rectangle().fill(Palette.accentBlue).frame(width: 4)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(LocalizedStringKey(author)).font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue).lineLimit(1)
+                    Text(preview).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                Spacer(minLength: 0)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Palette.textWhite.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            Button(action: onClose) {
+                Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.textMuted)
+                    .frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("composerClose")
+        }
+        .padding(.leading, 12).padding(.trailing, 4).padding(.top, 6).padding(.bottom, 2)
+        .background(Palette.bgDark2)
+    }
+}
+
+// "Delete this message?" (Android DeleteDialog): for everyone (only when every selected message is
+// mine), for me, cancel.
+struct MessageDeleteDialog: View {
+    let allMine: Bool
+    let onForMe: () -> Void
+    let onForEveryone: () -> Void
+    let onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let secondary = scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onCancel)
+            VStack(spacing: 8) {
+                Text("Delete this message?").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                    .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.bottom, 16)
+                if allMine {
+                    Button(action: onForEveryone) {
+                        Text("Delete for everyone").font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
+                            .frame(maxWidth: .infinity).frame(height: 40)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                    }
+                    .accessibilityIdentifier("deleteForEveryone")
+                }
+                Button(action: onForMe) {
+                    Text("Delete for me").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                }
+                .accessibilityIdentifier("deleteForMe")
+                Button(action: onCancel) {
+                    Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                }
+                .accessibilityIdentifier("deleteCancel")
+            }
+            .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 20)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Palette.dialogBg))
+            .padding(.horizontal, 36)
+        }
+    }
+}
+
+// "Forward" (Android ForwardModal): search, Recent (the 8 latest chats), Groups, All my contacts;
+// several recipients may be ticked; one recipient opens their chat after sending.
+struct ForwardView: View {
+    let texts: [String]
+    let onDismiss: () -> Void
+    var onOpen: (String) -> Void = { _ in }
+    @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
+    @EnvironmentObject var account: Account
+    @ObservedObject private var lock = ChatLock.shared
+    @State private var query = ""
+    @State private var picked: [String] = []
+    @State private var sending = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let match: (String, String) -> Bool = { name, id in q.isEmpty || name.lowercased().contains(q) || id.lowercased().contains(q) }
+        let recentIds = chats.conversations.filter { $0.inList && !lock.isLocked($0.id) }.sorted { $0.lastTs > $1.lastTs }.prefix(8).map(\.id)
+        let recents = recentIds.compactMap { id in chats.conversation(id) }.filter { match($0.name, $0.id) }
+        let gs = groups.groups.filter { !lock.isLocked($0.id) && match($0.name, $0.id) }
+        let contacts = chats.conversations.filter { $0.name != $0.id && !recentIds.contains($0.id) && !lock.isLocked($0.id) && match($0.name, $0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: onDismiss) {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("forwardBack")
+                Text("Forward").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+            }
+            .padding(.horizontal, 4).padding(.vertical, 8)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(Palette.textMuted)
+                TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
+                    .font(roboto(14)).foregroundStyle(Palette.textWhite).focused($focused)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Palette.border, lineWidth: 1))
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !recents.isEmpty {
+                        section("Recent")
+                        ForEach(recents) { c in row(id: c.id, name: c.name, sub: c.id, isGroup: false) }
+                    }
+                    if !gs.isEmpty {
+                        section("Groups")
+                        ForEach(gs) { g in row(id: g.id, name: g.name, sub: String(localized: "Group", bundle: AppLanguage.bundle), isGroup: true) }
+                    }
+                    if !contacts.isEmpty {
+                        section("All my contacts")
+                        ForEach(contacts) { c in row(id: c.id, name: c.name, sub: c.id, isGroup: false) }
+                    }
+                    if recents.isEmpty && gs.isEmpty && contacts.isEmpty {
+                        Text(q.isEmpty ? "No contacts or groups" : "No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                            .frame(maxWidth: .infinity).padding(40)
+                    }
+                }
+            }
+            Button(action: send) {
+                Group {
+                    if sending { ProgressView().tint(.white) }
+                    else if picked.count <= 1 { Text("Send") } else { Text("Send to \(picked.count) recipients") }
+                }
+                .font(roboto(14, .semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(RoundedRectangle(cornerRadius: 12).fill(picked.isEmpty ? Color.clear : Palette.accentBlue))
+            }
+            .disabled(picked.isEmpty || sending)
+            .padding(16)
+            .accessibilityIdentifier("forwardSend")
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .onAppear { focused = true }
+    }
+
+    private func section(_ title: String) -> some View {
+        Text(LocalizedStringKey(title)).font(roboto(12, .semibold)).foregroundStyle(Palette.textMuted)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private func row(id: String, name: String, sub: String, isGroup: Bool) -> some View {
+        let on = picked.contains(id)
+        return HStack(spacing: 12) {
+            ProfileAvatar(id: id, name: name, size: 42, fontSize: 15, isGroup: isGroup)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                Text(sub).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+            }
+            Spacer()
+            ZStack {
+                Circle().fill(on ? Palette.accentBlue : Palette.surfaceBg2)
+                if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white) }
+            }
+            .frame(width: 22, height: 22)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+        .onTapGesture { if on { picked.removeAll { $0 == id } } else { picked.append(id) } }
+        .accessibilityIdentifier("forward-" + id)
+    }
+
+    private func send() {
+        guard !picked.isEmpty, let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        sending = true
+        let targets = picked
+        let store = account.store
+        Task {
+            var now = Int64(Date().timeIntervalSince1970 * 1000)
+            for target in targets {
+                for text in texts {
+                    now += 1
+                    let mid = UUID().uuidString.lowercased()
+                    if target.hasPrefix("GRP-"), let g = groups.group(target) {
+                        groups.add(.init(id: mid, senderId: myId, text: text, ts: now, sent: true, status: "sending"), group: target, countsUnread: false)
+                        let me = GroupMessenger.Identity(id: myId, pubkeyHex: pub, privkey: sk, store: store)
+                        let ok = await GroupMessenger.sendText(text, groupId: target, members: g.members, messageId: mid, ts: now, me: me, relays: RelayPool())
+                        groups.setStatus(ok ? "sent" : "error", message: mid, group: target)
+                    } else {
+                        chats.add(.init(id: mid, text: text, ts: now, sent: true, status: "sending"), peer: target)
+                        do {
+                            _ = try await Messenger.sendText(text, to: target, myId: myId, myPubkeyHex: pub, privkey: sk, store: store,
+                                                             relays: RelayPool(), messageId: mid, ts: now)
+                            chats.setStatus("sent", message: mid, peer: target)
+                        } catch { chats.setStatus("error", message: mid, peer: target) }
+                    }
+                }
+            }
+            sending = false
+            onDismiss()
+            if targets.count == 1 { onOpen(targets[0]) }
+        }
+    }
+}

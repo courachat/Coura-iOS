@@ -116,13 +116,16 @@ enum Messenger {
     @discardableResult
     static func sendText(_ text: String, to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
                          store: FileKeyValueStore, relays: RelayPool,
-                         messageId: String = UUID().uuidString.lowercased()) async throws -> Int {
+                         messageId: String = UUID().uuidString.lowercased(), ts: Int64? = nil,
+                         replyTo: String? = nil) async throws -> Int {
         let encrypted = try await signalEncrypt(text, to: alias, myId: myId, store: store, relays: relays)
-        return try await sendPayload([
+        var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,
-            "ts": Int64(Date().timeIntervalSince1970 * 1000), "type": "message", "nokey": true, "sent": false,
+            "ts": ts ?? Int64(Date().timeIntervalSince1970 * 1000), "type": "message", "nokey": true, "sent": false,
             "hasFile": false, "allowReceipts": false,
-        ], to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
+        ]
+        if let replyTo { payload["replyTo"] = replyTo }
+        return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
     }
 
     // NIP-59 gift wrap, as NostrCrypto.wrapEvent on Android.

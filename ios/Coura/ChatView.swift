@@ -13,25 +13,37 @@ struct ChatView: View {
     @State private var showMenu = false
     @State private var showClear = false
     @State private var showAddContact = false
+    // Long press selects (Android selectedIds); a tap then adds or removes.
+    @State private var selected: Set<String> = []
+    @State private var deleting = false
+    @State private var replyTarget: ChatStore.Message?
+    @State private var editTarget: ChatStore.Message?
+    @State private var forwardTexts: [String]?
+    @State private var shareText: String?
+    @State private var highlight: String?
 
     var body: some View {
         let conv = chats.conversation(peerId)
+        let messages = conv?.messages ?? []
+        let selectedMsgs = messages.filter { selected.contains($0.id) }
         VStack(spacing: 0) {
-            ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
-                       onContactInfo: onContactInfo, onMenu: { showMenu = true })
-            Divider().overlay(Palette.border)
+            if selected.isEmpty {
+                ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
+                           onContactInfo: onContactInfo, onMenu: { showMenu = true })
+                Divider().overlay(Palette.border)
+            } else {
+                MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
+            }
             // The writing bar floats on the chat background, as on Android.
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 4) {
-                            EncryptionBanner().padding(.top, 8)
-                            ForEach(Array(groupedByDay(conv?.messages ?? []).enumerated()), id: \.offset) { _, day in
+                        LazyVStack(spacing: 0) {
+                            EncryptionBanner().padding(.top, 8).padding(.bottom, 4)
+                            ForEach(Array(groupedByDay(messages).enumerated()), id: \.offset) { _, day in
                                 DayLabel(text: day.label)
                                 ForEach(day.messages) { m in
-                                    MessageBubble(message: m).id(m.id)
-                                        .accessibilityElement(children: .combine)
-                                        .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
+                                    bubble(m, all: messages, proxy: proxy).id(m.id)
                                 }
                             }
                         }
@@ -44,7 +56,23 @@ struct ChatView: View {
                         }
                     }
                 }
-                InputBar(text: $draft, onSend: send)
+                // Reactions offered while exactly one message is selected, at the top of the feed.
+                .overlay(alignment: .top) {
+                    if selectedMsgs.count == 1, let target = selectedMsgs.first, let me = account.couraId {
+                        ReactionBar(mine: target.reactions?[me]?.e.nilIfEmpty) { e in
+                            selected = []
+                            react(target.id, emoji: e)
+                        }
+                        .padding(.top, 6)
+                    }
+                }
+                if let t = replyTarget {
+                    ReplyComposerBar(author: replyAuthor(t), preview: t.text) { replyTarget = nil }
+                }
+                if let t = editTarget {
+                    ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" }
+                }
+                InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() })
             }
         }
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
@@ -67,6 +95,131 @@ struct ChatView: View {
             }
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
             if showAddContact { ContactDialog(prefillId: peerId, onClose: { showAddContact = false }) }
+            if deleting {
+                MessageDeleteDialog(allMine: !selectedMsgs.isEmpty && selectedMsgs.allSatisfy(\.sent),
+                                    onForMe: { deleteSelected(forEveryone: false) },
+                                    onForEveryone: { deleteSelected(forEveryone: true) },
+                                    onCancel: { deleting = false })
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
+            ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+        }
+        .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
+            ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
+        }
+    }
+
+    // One message: selectable, swipe right to reply, its quote, its reactions under it.
+    @ViewBuilder
+    private func bubble(_ m: ChatStore.Message, all: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
+        let isSelected = selected.contains(m.id)
+        let target = m.replyTo.flatMap { rid in all.first { $0.id == rid } }
+        VStack(spacing: 0) {
+            SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
+                MessageBubble(message: m,
+                              quote: m.replyTo == nil ? nil : (target.map(replyAuthor), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
+                              onQuoteTap: target == nil || !selected.isEmpty ? nil : {
+                                  withAnimation { proxy.scrollTo(target!.id, anchor: .center) }
+                                  highlight = target!.id
+                                  DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
+                              })
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
+            }
+            if let r = m.reactions, let me = account.couraId {
+                ReactionChips(reactions: r, myId: me, sent: m.sent, onRemoveMine: { react(m.id, emoji: "") })
+            }
+        }
+        .padding(.vertical, 2)
+        .background(isSelected ? Palette.accentBlue.opacity(0.2) : highlight == m.id ? Palette.accentBlue.opacity(0.16) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !selected.isEmpty else { return }
+            if isSelected { selected.remove(m.id) } else { selected.insert(m.id) }
+        }
+        .onLongPressGesture(minimumDuration: 0.4) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if selected.isEmpty { selected.insert(m.id) }
+        }
+    }
+
+    // Android's rules for the bar: Copy for texts, Share and Forward too; Edit for one recent text
+    // of mine; Delete always.
+    private func barActions(_ msgs: [ChatStore.Message]) -> [MessageSelectionBar.Action] {
+        let sorted = msgs.sorted { $0.ts < $1.ts }
+        let texts = sorted.map(\.text)
+        var list: [MessageSelectionBar.Action] = [
+            .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) {
+                UIPasteboard.general.string = texts.joined(separator: "\n")
+                selected = []
+            },
+            .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) {
+                shareText = texts.joined(separator: "\n")
+                selected = []
+            },
+            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) {
+                forwardTexts = texts
+                selected = []
+            },
+            .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
+        ]
+        if msgs.count == 1, let m = msgs.first, Reactions.isEditable(m) {
+            list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
+                selected = []
+                replyTarget = nil
+                editTarget = m
+                draft = m.text
+            })
+        }
+        return list
+    }
+
+    private func replyAuthor(_ m: ChatStore.Message) -> String {
+        m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : (chats.conversation(peerId)?.name ?? peerId)
+    }
+
+    private func deleteSelected(forEveryone: Bool) {
+        let targets = (chats.conversation(peerId)?.messages ?? []).filter { selected.contains($0.id) }
+        chats.deleteMessages(Set(targets.map(\.id)), peer: peerId)
+        selected = []
+        deleting = false
+        guard forEveryone else { return }
+        // A "deleted" instruction per message of mine, through the session (Android sendDeletion).
+        for m in targets where m.sent {
+            sendControl(["type": "deleted", "id": m.id, "trace": false])
+        }
+    }
+
+    private func react(_ id: String, emoji: String) {
+        guard let me = account.couraId else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        guard chats.applyReaction(id, peer: peerId, reactor: me, emoji: emoji, at: at) else { return }
+        sendControl(["type": "react", "id": id, "e": emoji, "at": at])
+    }
+
+    private func submitEdit() {
+        guard let t = editTarget else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editTarget = nil
+        draft = ""
+        guard !text.isEmpty, text != t.text else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        chats.applyEdit(t.id, peer: peerId, text: text, at: at)
+        sendControl(["type": "edited", "id": t.id, "text": text, "at": at]) { ok in
+            // Not delivered: the old text comes back, so both phones keep showing the same.
+            if !ok { chats.revertEdit(t, peer: peerId) }
+        }
+    }
+
+    private func sendControl(_ body: [String: Any], done: @escaping (Bool) -> Void = { _ in }) {
+        guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let text = jsonString(body)
+        let store = account.store
+        let peer = peerId
+        Task {
+            let ok = (try? await Messenger.sendText(text, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil
+            done(ok)
         }
     }
 
@@ -74,12 +227,14 @@ struct ChatView: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         draft = ""
+        let replyTo = replyTarget?.id
+        replyTarget = nil
         let msgId = UUID().uuidString.lowercased()
-        chats.add(.init(id: msgId, text: text, ts: Int64(Date().timeIntervalSince1970 * 1000), sent: true, status: "sending"), peer: peerId)
+        chats.add(.init(id: msgId, text: text, ts: Int64(Date().timeIntervalSince1970 * 1000), sent: true, status: "sending", replyTo: replyTo), peer: peerId)
         Task {
             do {
                 _ = try await Messenger.sendText(text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
-                                                 store: account.store, relays: RelayPool(), messageId: msgId)
+                                                 store: account.store, relays: RelayPool(), messageId: msgId, replyTo: replyTo)
                 chats.setStatus("sent", message: msgId, peer: peerId)
             } catch {
                 chats.setStatus("error", message: msgId, peer: peerId)
@@ -206,6 +361,9 @@ struct MessageBubble: View {
     var senderColor: Color = .clear
     var avatarId: String? = nil
     var showSender = true
+    // A reply: the quoted author (nil when unknown) and text, at the top of the bubble.
+    var quote: (String?, String)? = nil
+    var onQuoteTap: (() -> Void)? = nil
     @EnvironmentObject var settings: AppSettings
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -219,11 +377,20 @@ struct MessageBubble: View {
                 if let senderName, !message.sent, showSender {
                     Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
                 }
+                if let quote {
+                    ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap)
+                        .padding(.horizontal, -8).padding(.top, -3).padding(.bottom, 2)
+                }
                 Text(message.text)
                     .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                     .foregroundStyle(message.sent ? .white : Palette.textWhite)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
+                    // "edited" before the time once its author changed the text.
+                    if message.editedAt != nil {
+                        Text("edited").font(roboto(12)).padding(.trailing, 4)
+                            .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
+                    }
                     Text(formatTimestamp(message.ts)).font(roboto(12))
                         .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
                     if message.sent { Tick(status: message.status) }

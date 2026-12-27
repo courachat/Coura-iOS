@@ -10,6 +10,13 @@ struct GroupChatView: View {
     @EnvironmentObject var chats: ChatStore
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
+    @State private var selected: Set<String> = []
+    @State private var deleting = false
+    @State private var replyTarget: GroupStore.Message?
+    @State private var editTarget: GroupStore.Message?
+    @State private var forwardTexts: [String]?
+    @State private var shareText: String?
+    @State private var highlight: String?
 
     // A member shows under the name this phone gave them, else their ID.
     private func displayName(_ id: String) -> String {
@@ -19,7 +26,11 @@ struct GroupChatView: View {
 
     var body: some View {
         let group = groups.group(groupId)
+        let selectedMsgs = (group?.messages ?? []).filter { selected.contains($0.id) }
         VStack(spacing: 0) {
+            if !selected.isEmpty {
+                MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
+            } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
@@ -48,13 +59,14 @@ struct GroupChatView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 4) {
-                        EncryptionBanner().padding(.top, 8)
+                    LazyVStack(spacing: 0) {
+                        EncryptionBanner().padding(.top, 8).padding(.bottom, 4)
                         let msgs = group?.messages ?? []
                         ForEach(msgs.indices, id: \.self) { i in
-                            row(msgs, i).id(msgs[i].id)
+                            row(msgs, i, proxy: proxy).id(msgs[i].id)
                         }
                     }
                     .padding(.bottom, 8)
@@ -63,16 +75,108 @@ struct GroupChatView: View {
                     if let last = groups.group(groupId)?.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
             }
-            InputBar(text: $draft, onSend: send)
+            .overlay(alignment: .top) {
+                if selectedMsgs.count == 1, let target = selectedMsgs.first, let me = account.couraId {
+                    ReactionBar(mine: target.reactions?[me]?.e.nilIfEmpty) { e in
+                        selected = []
+                        react(target.id, emoji: e)
+                    }
+                    .padding(.top, 6)
+                }
+            }
+            if let t = replyTarget { ReplyComposerBar(author: author(t), preview: t.text) { replyTarget = nil } }
+            if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
+            InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() })
         }
         .background(ChatBackground().ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
+        .overlay {
+            if deleting {
+                MessageDeleteDialog(allMine: !selectedMsgs.isEmpty && selectedMsgs.allSatisfy(\.sent),
+                                    onForMe: { deleteSelected(forEveryone: false) },
+                                    onForEveryone: { deleteSelected(forEveryone: true) },
+                                    onCancel: { deleting = false })
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
+            ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+        }
+        .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
+            ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
+        }
+    }
+
+    private func author(_ m: GroupStore.Message) -> String {
+        m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : displayName(m.senderId)
+    }
+
+    private func barActions(_ msgs: [GroupStore.Message]) -> [MessageSelectionBar.Action] {
+        let texts = msgs.sorted { $0.ts < $1.ts }.map(\.text)
+        var list: [MessageSelectionBar.Action] = [
+            .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) { UIPasteboard.general.string = texts.joined(separator: "\n"); selected = [] },
+            .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) { shareText = texts.joined(separator: "\n"); selected = [] },
+            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = texts; selected = [] },
+            .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
+        ]
+        if msgs.count == 1, let m = msgs.first,
+           Reactions.isEditable(ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status)) {
+            list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) {
+                selected = []; replyTarget = nil; editTarget = m; draft = m.text
+            })
+        }
+        return list
+    }
+
+    // An instruction to every other member, each through their own session (Android).
+    private func sendToMembers(_ body: [String: Any], done: @escaping (Bool) -> Void = { _ in }) {
+        guard let g = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let text = jsonString(body)
+        let store = account.store
+        let members = g.members.filter { $0 != id }
+        Task {
+            var any = false
+            for member in members {
+                if (try? await Messenger.sendText(text, to: member, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil { any = true }
+            }
+            done(any)
+        }
+    }
+
+    private func react(_ mid: String, emoji: String) {
+        guard let me = account.couraId else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        guard groups.applyReaction(mid, group: groupId, reactor: me, emoji: emoji, at: at) else { return }
+        sendToMembers(["type": "group_react", "groupId": groupId, "id": mid, "e": emoji, "at": at])
+    }
+
+    private func deleteSelected(forEveryone: Bool) {
+        let targets = (groups.group(groupId)?.messages ?? []).filter { selected.contains($0.id) }
+        groups.deleteMessages(Set(targets.map(\.id)), group: groupId)
+        selected = []
+        deleting = false
+        guard forEveryone else { return }
+        for m in targets where m.sent {
+            sendToMembers(["type": "group_msg_deleted", "groupId": groupId, "deletedMsgId": m.id, "trace": false])
+        }
+    }
+
+    private func submitEdit() {
+        guard let t = editTarget else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editTarget = nil
+        draft = ""
+        guard !text.isEmpty, text != t.text else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        groups.applyEdit(t.id, group: groupId, text: text, at: at)
+        sendToMembers(["type": "group_msg_edited", "groupId": groupId, "id": t.id, "text": text, "at": at]) { ok in
+            if !ok { groups.revertEdit(t, group: groupId) }
+        }
     }
 
     // One line of the group: a system line (small, centered, no bubble, as Android's group system
     // messages) or a bubble, the member's name and avatar once per run of their messages.
-    @ViewBuilder private func row(_ msgs: [GroupStore.Message], _ i: Int) -> some View {
+    @ViewBuilder private func row(_ msgs: [GroupStore.Message], _ i: Int, proxy: ScrollViewProxy) -> some View {
         let m = msgs[i]
         if m.senderId.isEmpty {
             Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
@@ -81,11 +185,39 @@ struct GroupChatView: View {
                 .padding(.vertical, 4)
         } else {
             let first: Bool = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
-            MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status),
-                          senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
-                          avatarId: m.senderId, showSender: first)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
+            let isSelected = selected.contains(m.id)
+            let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
+            VStack(spacing: 0) {
+                SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
+                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt),
+                                  senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
+                                  avatarId: m.senderId, showSender: first,
+                                  quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
+                                  onQuoteTap: target == nil || !selected.isEmpty ? nil : {
+                                      withAnimation { proxy.scrollTo(target!.id, anchor: .center) }
+                                      highlight = target!.id
+                                      DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
+                                  })
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
+                }
+                if let r = m.reactions, let me = account.couraId {
+                    ReactionChips(reactions: r, myId: me, sent: m.sent, showCounts: true, nameOf: displayName,
+                                  onRemoveMine: { react(m.id, emoji: "") })
+                        .padding(.leading, m.sent ? 0 : 38)
+                }
+            }
+            .padding(.vertical, 2)
+            .background(isSelected ? Palette.accentBlue.opacity(0.2) : highlight == m.id ? Palette.accentBlue.opacity(0.16) : .clear)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !selected.isEmpty else { return }
+                if isSelected { selected.remove(m.id) } else { selected.insert(m.id) }
+            }
+            .onLongPressGesture(minimumDuration: 0.4) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if selected.isEmpty { selected.insert(m.id) }
+            }
         }
     }
 
@@ -94,14 +226,16 @@ struct GroupChatView: View {
         guard !text.isEmpty, let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
               let sk = account.privateKey() else { return }
         draft = ""
+        let replyTo = replyTarget?.id
+        replyTarget = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending"), group: groupId)
+        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo), group: groupId)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members
         Task {
             let ok = await GroupMessenger.sendText(text, groupId: groupId, members: members, messageId: msgId, ts: ts,
-                                                   me: me, relays: RelayPool())
+                                                   me: me, relays: RelayPool(), replyTo: replyTo)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: groupId)
         }
     }

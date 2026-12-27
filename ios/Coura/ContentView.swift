@@ -138,6 +138,50 @@ struct SessionRunner: ViewModifier {
     @EnvironmentObject var groups: GroupStore
     @StateObject private var inbox = Inbox()
     @State private var publishStatus = "Publishing…"
+    @State private var pendingControls: [(Inbox.Control, Int)] = []
+
+    // Android's rules (CouraInitializer special messages): a deletion or an edit only touches a
+    // message received from that sender in their conversation; a reaction, any message of it.
+    // True once handled (or impossible), false while its message is missing.
+    private func apply(_ c: Inbox.Control) -> Bool {
+        let at = (c.body["at"] as? NSNumber)?.int64Value ?? c.ts
+        // Group instructions: from a member of that group, about a message of it (their own for an
+        // edit or a deletion).
+        if c.type.hasPrefix("group_") {
+            guard let gid = c.body["groupId"] as? String, let g = groups.group(gid) else { return true }
+            guard g.members.contains(c.from) else { return true }
+            let mid = (c.type == "group_msg_deleted" ? c.body["deletedMsgId"] : c.body["id"]) as? String ?? ""
+            guard let target = groups.message(mid, group: gid) else { return false }
+            switch c.type {
+            case "group_react":
+                groups.applyReaction(mid, group: gid, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)
+            case "group_msg_edited":
+                if let text = c.body["text"] as? String, target.senderId == c.from, !target.sent,
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    groups.applyEdit(mid, group: gid, text: text, at: at)
+                }
+            case "group_msg_deleted":
+                if target.senderId == c.from, !target.sent { groups.deleteMessages([mid], group: gid) }
+            default: break
+            }
+            return true
+        }
+        guard let id = c.body["id"] as? String, let target = chats.message(id, peer: c.from) else { return false }
+        switch c.type {
+        case "deleted":
+            if !target.sent { chats.deleteMessages([id], peer: c.from) }
+        case "edited":
+            if let text = c.body["text"] as? String, !target.sent, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               // Within the edit window, with a margin for clocks (Android applyMessageEdit).
+               at - target.ts < Reactions.editWindowMs + Reactions.editClockMarginMs {
+                chats.applyEdit(id, peer: c.from, text: text, at: at)
+            }
+        case "react":
+            chats.applyReaction(id, peer: c.from, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)
+        default: break
+        }
+        return true
+    }
 
     func body(content: Content) -> some View {
         content
@@ -173,11 +217,16 @@ struct SessionRunner: ViewModifier {
                             }
                         }
                         // New here: the sender gets its delivery receipt (the second tick), as Android does.
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from) {
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo), peer: m.from) {
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
                         }
+                    }
+                    // Instructions; one whose message is not here yet waits for it (this side was
+                    // offline), a few rounds at most.
+                    pendingControls = (pendingControls + inbox.takeControls().map { ($0, 0) }).compactMap { c, tries in
+                        apply(c) || tries >= 12 ? nil : (c, tries + 1)
                     }
                     // Added to a group: Privacy → Groups (default "My contacts", a saved contact);
                     // updates of a group I am in always apply.
@@ -201,7 +250,7 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered"),
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo),
                                    group: m.groupId)
                         let members = g.members
                         Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }

@@ -7,10 +7,13 @@ final class GroupStore: ObservableObject {
     struct Message: Codable, Identifiable, Equatable {
         let id: String
         let senderId: String
-        let text: String
+        var text: String
         let ts: Int64
         let sent: Bool
         var status: String     // sending, sent, error (mine); delivered (theirs)
+        var editedAt: Int64? = nil
+        var replyTo: String? = nil
+        var reactions: [String: ChatStore.Reaction]? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -64,6 +67,46 @@ final class GroupStore: ObservableObject {
         groups[i].messages.sort { $0.ts < $1.ts }
         if !message.sent && countsUnread { groups[i].unread += 1 }
         save()
+    }
+
+    func message(_ mid: String, group id: String) -> Message? { group(id)?.messages.first { $0.id == mid } }
+
+    func deleteMessages(_ ids: Set<String>, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[i].messages.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    @discardableResult
+    func applyEdit(_ mid: String, group id: String, text: String, at: Int64) -> Bool {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == mid }),
+              (groups[i].messages[j].editedAt ?? 0) < at else { return false }
+        groups[i].messages[j].text = text
+        groups[i].messages[j].editedAt = at
+        save()
+        return true
+    }
+
+    func revertEdit(_ original: Message, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == original.id }) else { return }
+        groups[i].messages[j].text = original.text
+        groups[i].messages[j].editedAt = original.editedAt
+        save()
+    }
+
+    @discardableResult
+    func applyReaction(_ mid: String, group id: String, reactor: String, emoji: String, at: Int64) -> Bool {
+        guard emoji.isEmpty || Reactions.choices.contains(emoji),
+              let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return false }
+        var all = groups[i].messages[j].reactions ?? [:]
+        if let current = all[reactor], current.at >= at { return false }
+        all[reactor] = ChatStore.Reaction(e: emoji, at: at)
+        groups[i].messages[j].reactions = all
+        save()
+        return true
     }
 
     func setStatus(_ status: String, message: String, group id: String) {

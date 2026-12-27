@@ -54,6 +54,57 @@ final class SendTests: XCTestCase {
         XCTAssertTrue(bubble.waitForExistence(timeout: 10))
         sleep(20)
         shot("20-sent.png")
+        // Long press on the message: the selection bar and the reactions; a reaction, an edit, a
+        // reply by swiping, the delete dialog and the forward screen.
+        bubble.press(forDuration: 1.0)
+        sleep(1)
+        shot("21-msg-select.png")
+        let thumbs = app.descendants(matching: .any).matching(identifier: "react-👍").firstMatch
+        if thumbs.waitForExistence(timeout: 3) {
+            thumbs.tap()
+            sleep(4)
+            shot("21b-reacted.png")
+        }
+        bubble.press(forDuration: 1.0)
+        sleep(1)
+        let edit = app.buttons["msgsel-edit"]
+        if edit.waitForExistence(timeout: 3) {
+            edit.tap()
+            sleep(1)
+            message.typeText(" ✎")
+            shot("21c-editing.png")
+            app.buttons["sendMessage"].tap()
+            sleep(4)
+            shot("21d-edited.png")
+        }
+        let start = bubble.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)))
+        sleep(1)
+        shot("21e-replying.png")
+        if app.buttons["composerClose"].exists {
+            message.tap()
+            message.typeText("Reply from COURA iOS")
+            app.buttons["sendMessage"].tap()
+            sleep(6)
+            shot("21f-replied.png")
+        }
+        bubble.press(forDuration: 1.0)
+        sleep(1)
+        if app.buttons["msgsel-delete"].waitForExistence(timeout: 3) {
+            app.buttons["msgsel-delete"].tap()
+            sleep(1)
+            shot("21g-delete-dialog.png")
+            app.buttons["deleteCancel"].tap()
+            sleep(1)
+        }
+        if app.buttons["msgsel-forward"].exists {
+            app.buttons["msgsel-forward"].tap()
+            sleep(2)
+            shot("21h-forward.png")
+            app.buttons["forwardBack"].tap()
+            sleep(1)
+        }
+        if app.buttons["msgsel-close"].exists { app.buttons["msgsel-close"].tap() }
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")
