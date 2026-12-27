@@ -117,7 +117,10 @@ struct GroupChatView: View {
                 // A call going on here that I am not in: the green icon joins it directly.
                 let ongoing = calls.activeCalls[groupId].flatMap { calls.roomId == groupId ? nil : $0 }
                 Button {
-                    if let ongoing { calls.join(groupId, type: ongoing.callType, title: group?.name ?? "") } else { showCallMenu = true }
+                    if let ongoing { calls.join(groupId, type: ongoing.callType, title: group?.name ?? "") }
+                    // Only admins write here: only they start a call (Android group_call_admins_only).
+                    else if group?.onlyAdmins == true && !(group?.isAdmin(account.couraId ?? "") ?? false) { Toast.shared.show("Only admins can start a call in this group") }
+                    else { showCallMenu = true }
                 } label: {
                     Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
                         .foregroundStyle(ongoing != nil ? Color(hex: 0x00a884) : Palette.textWhite).frame(width: 48, height: 48)
