@@ -87,7 +87,7 @@ struct ChannelInfoView: View {
                         .onTapGesture { if ChannelPictures.image(c) != nil { showPicture = true } }
                     Text(c?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 10)
                     if room, let end = c?.endsAt { RoomCountdownLine(endsAt: end).padding(.top, 4) }
-                    if let about = c?.about, !about.isEmpty {
+                    if let about = c?.aboutShown, !about.isEmpty {
                         Text(about).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6).padding(.horizontal, 20)
                     }
                     if !room && c?.allowDm != false {
@@ -210,6 +210,9 @@ struct ChannelSettingsView: View {
     @State private var crop: UIImage?
     @State private var durations = false
 
+    @State private var aboutLangs: [String: String] = [:]
+    @State private var editingAboutLangs = false
+
     var body: some View {
         let c = store.channel(channelId)
         let o = ChannelCreator.own(channelId)
@@ -228,6 +231,13 @@ struct ChannelSettingsView: View {
                         textRow("Channel name", c?.name ?? "") { editing = "name" }
                         divider
                         textRow("Description", (c?.about ?? "").isEmpty ? "Description (optional)" : (c?.about ?? "")) { editing = "about" }
+                        // The description in other languages, when posts are multilingual.
+                        if c?.multiLang == true {
+                            divider
+                            textRow("Other languages", (c?.aboutLangs ?? [:]).isEmpty ? String(localized: "None", bundle: AppLanguage.bundle) : String((c?.aboutLangs ?? [:]).count)) {
+                                aboutLangs = c?.aboutLangs ?? [:]; editingAboutLangs = true
+                            }
+                        }
                     }
                     .padding(.top, 16)
                     InfoSectionTitle(text: "Posts")
@@ -286,6 +296,10 @@ struct ChannelSettingsView: View {
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
+        .sheet(isPresented: $editingAboutLangs, onDismiss: {
+            let kept = aboutLangs.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.value.isEmpty }
+            Task { await ChannelCreator.update(channelId) { $0.aboutLangs = kept.isEmpty ? nil : kept } }
+        }) { AboutLanguagesSheet(versions: $aboutLangs) }
         .toolbar(.hidden, for: .navigationBar)
         .photosPicker(isPresented: $pickingPicture, selection: $pictureItem, matching: .images)
         .onChange(of: pictureItem) { _, item in
@@ -714,5 +728,34 @@ struct ChannelDmSettingsView: View {
             CouraSwitch(isOn: Binding(get: { on }, set: set))
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
+    }
+}
+
+// The channel's description in other languages (Android "Other languages" under the description).
+struct AboutLanguagesSheet: View {
+    @Binding var versions: [String: String]
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                ForEach(versions.keys.sorted(), id: \.self) { code in
+                    Section(PostLanguagesSheet.name(code)) {
+                        TextField("", text: Binding(get: { versions[code] ?? "" }, set: { versions[code] = String($0.prefix(512)) }), axis: .vertical)
+                            .lineLimit(2...6)
+                        Button(role: .destructive) { versions[code] = nil } label: { Text("Delete") }
+                    }
+                }
+                Section {
+                    Menu {
+                        ForEach(PostLanguagesSheet.codes.filter { versions[$0] == nil }, id: \.self) { c in
+                            Button(PostLanguagesSheet.name(c)) { versions[c] = "" }
+                        }
+                    } label: { Text("+ Add a language") }
+                }
+            }
+            .navigationTitle(String(localized: "Other languages", bundle: AppLanguage.bundle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Text("OK") } } }
+        }
     }
 }

@@ -120,6 +120,7 @@ enum ChannelCreator {
                                    },
                                    "staff": o.staffPk]
         if !c.relays.isEmpty { meta["relays"] = c.relays }
+        if c.multiLang == true, let l = c.aboutLangs, !l.isEmpty { meta["about_langs"] = l }
         if let pic = c.picture, pic.url != nil { meta["picture"] = fileRef(pic) }
         if let set = c.reactionSet, !set.isEmpty { meta["reaction_set"] = set }
         if c.protect == true { meta["protect"] = true }
@@ -160,7 +161,9 @@ enum ChannelCreator {
         if o.approve == true { item["approval"] = true }
         if !closed {
             item["relays"] = c.relays
-            item["preview"] = ["name": c.name, "about": c.about]
+            var preview: [String: Any] = ["name": c.name, "about": c.about]
+            if c.multiLang == true, let l = c.aboutLangs, !l.isEmpty { preview["about_langs"] = l }
+            item["preview"] = preview
         }
         let t = UInt64(ChannelEngine.now())
         var expiration = l.expiresAt > 0 ? UInt64(l.expiresAt) : t + UInt64(keepLongest)

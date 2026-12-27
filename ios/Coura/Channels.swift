@@ -93,6 +93,13 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var multiLang: Bool? = nil
     // The reader's chosen language for this channel's multilingual posts (the globe under a post).
     var preferredLang: String? = nil
+    // The description in other languages (meta "about_langs"), when posts are multilingual.
+    var aboutLangs: [String: String]? = nil
+    // The description in the phone's language when the channel gives one (Android aboutFor).
+    var aboutShown: String {
+        let code = AppLanguage.locale.language.languageCode?.identifier ?? "en"
+        return aboutLangs?[code].flatMap { $0.isEmpty ? nil : $0 } ?? about
+    }
     // "Clear content": posts up to this time are gone from this device; new ones keep arriving.
     var clearedBefore: Int64? = nil
     // Posts pinned at the top by the channel or an administrator: post id → [pinned 0/1, at ms, until ms (0: always)].
@@ -225,7 +232,7 @@ enum ChannelEngine {
         if let r = refusal(link, item, member: member.publicHex) { return .failure(RefusalBox(r, link.name)) }
         let p = item?["preview"] as? [String: Any]
         return .success(Preview(channelId: link.channelPkHex, name: (p?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? link.name,
-                                about: p?["about"] as? String ?? "", approval: item?["approval"] as? Bool ?? false,
+                                about: ((p?["about_langs"] as? [String: String])?[AppLanguage.locale.language.languageCode?.identifier ?? "en"]).flatMap { $0.isEmpty ? nil : $0 } ?? p?["about"] as? String ?? "", approval: item?["approval"] as? Bool ?? false,
                                 subscribers: (p?["subscribers"] as? NSNumber)?.intValue,
                                 creatorRelays: !((item?["relays"] as? [String]) ?? link.relays).isEmpty,
                                 endsAt: item?["room"] as? Bool == true ? (item?["ends_at"] as? NSNumber)?.int64Value ?? 0 : 0))
@@ -436,6 +443,7 @@ enum ChannelEngine {
                     c.voice = item["voice"] as? Bool ?? true
                 }
                 c.about = String((item["about"] as? String ?? "").prefix(512))
+                c.aboutLangs = (item["about_langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(512)) } }
                 c.commentsOpen = (item["comments"] as? Bool ?? true) && item["room"] as? Bool != true
                 c.reactionsOpen = item["reactions"] as? Bool ?? true
                 c.reactionSet = item["reaction_set"] as? [String]
