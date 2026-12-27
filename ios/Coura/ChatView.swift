@@ -331,6 +331,8 @@ struct ChatView: View {
     // (Android opens documents with the phone's viewer).
     private func openFile(_ m: ChatStore.Message) {
         guard let f = m.file else { return }
+        // My file that could not go out: a tap sends it again.
+        if m.sent && m.status == "error" { Outbox.retryFile(m, peer: peerId, account: account, chats: chats); return }
         // View-once: the sender never opens it again; the recipient once, then it is gone.
         if f.viewOnce == true {
             if m.sent { Toast.shared.show("You can't view this sent message again"); return }

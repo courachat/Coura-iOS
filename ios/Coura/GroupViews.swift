@@ -505,6 +505,8 @@ struct GroupChatView: View {
     // A file: fetched first; then a photo or a video opens here, anything else in another app.
     private func openFile(_ m: GroupStore.Message) {
         guard let f = m.file else { return }
+        // My file that could not go out: a tap sends it again.
+        if m.sent && m.status == "error" { Outbox.retryFile(m, group: groupId, account: account, groups: groups); return }
         // View-once: never again for its sender; once for each member, then gone.
         if f.viewOnce == true {
             if m.sent { Toast.shared.show("You can't view this sent message again"); return }
