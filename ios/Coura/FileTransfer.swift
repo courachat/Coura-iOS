@@ -92,6 +92,41 @@ enum FileTransfer {
         return nil
     }
 
+    // Tests a file server before adding it (Android testFileServer): a small random blob actually
+    // uploaded with a signed token, like a real upload, then deleted. A plain HEAD would prove
+    // nothing: any HTTPS site answers, and a server may refuse uploads (allowlist, paid plan).
+    // Through Tor when it is on. nil when the server takes it, otherwise the reason to show.
+    static func test(_ server: String, accountSk: Data) async -> String? {
+        guard let url = URL(string: server), url.scheme == "https", let host = url.host, host.contains("."),
+              !host.hasSuffix(".local"), !host.hasPrefix("localhost") else { return "invalid or non-public address" }
+        if Net.blocked { return "server unreachable" }
+        var bytes = Data(count: 32)
+        _ = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        let hashHex = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        guard let auth = authorization(hashHex: hashHex, server: server, accountSk: accountSk) else { return "could not sign the request" }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.httpMethod = "PUT"
+        req.setValue(auth, forHTTPHeaderField: "Authorization")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        guard let (data, resp) = try? await Net.session.upload(for: req, from: bytes), let http = resp as? HTTPURLResponse else {
+            return "server unreachable"
+        }
+        switch http.statusCode {
+        case 200..<300: break
+        case 401, 402, 403: return "upload not allowed (subscription or allowlist required)"
+        case 404, 405: return "no Blossom upload endpoint at this address"
+        case 413: return "size rejected by the server"
+        case 415: return "encrypted files rejected, not compatible with COURA"
+        default: return String(format: String(localized: "upload rejected (HTTP %lld)", bundle: AppLanguage.bundle), http.statusCode)
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else {
+            return "response does not follow the Blossom protocol"
+        }
+        await delete(link, accountSk: accountSk)
+        return nil
+    }
+
     // Whether a received file may be fetched with nothing tapped (Android isAutoDownloadHost): the
     // sender picks the server, which sees who downloads and when, so only COURA's built-in servers
     // and this user's own fetch by themselves.

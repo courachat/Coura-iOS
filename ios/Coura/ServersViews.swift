@@ -623,6 +623,8 @@ struct OtherServersView: View {
 struct AddOtherServerView: View {
     let kind: OtherServersView.Kind
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var account: Account
+    @State private var fileError: String?
     @State private var address = ""
     @State private var name = ""
     @State private var turn = true
@@ -644,9 +646,25 @@ struct AddOtherServerView: View {
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
                     if kind == .files {
                         Text("Name (optional)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6).padding(.top, 16)
-                        TextField("", text: $name).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        TextField("", text: $name, prompt: Text("My server").foregroundColor(Palette.textWhite.opacity(0.35)))
+                            .font(roboto(16)).foregroundStyle(Palette.textWhite)
                             .padding(.horizontal, 16).frame(height: 56)
                             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+                        // A small signed upload, then deleted (FileTransfer.test).
+                        Button(action: testFiles) {
+                            Text(LocalizedStringKey(testing ? "Testing…" : tested == true ? "✓ Server reachable" : tested == false ? "⚠ Test failed — try again" : "Test the server"))
+                                .font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
+                                .frame(maxWidth: .infinity).frame(height: 40)
+                                .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
+                        }
+                        .disabled(testing)
+                        .padding(.top, 20)
+                        .accessibilityIdentifier("testFileServer")
+                        // The server may answer but refuse the upload: the exact reason.
+                        if tested == false, let why = fileError {
+                            Text(String(format: String(localized: "Reason: %@", bundle: AppLanguage.bundle), String(localized: String.LocalizationValue(why), bundle: AppLanguage.bundle)))
+                                .font(roboto(13)).foregroundStyle(Color(hex: 0xd29922)).lineSpacing(3).padding(.top, 8)
+                        }
                     } else {
                         callForm
                     }
@@ -669,6 +687,27 @@ struct AddOtherServerView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var fileAddress: String {
+        let a = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.hasSuffix("/upload") ? a : a + "/upload"
+    }
+
+    private func testFiles() {
+        guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { Toast.shared.show("⚠ Address required"); return }
+        guard let sk = account.privateKey() else { return }
+        testing = true; tested = nil; fileError = nil
+        let a = fileAddress
+        Task {
+            let why = await FileTransfer.test(a, accountSk: sk)
+            testing = false; tested = why == nil; fileError = why
+            if let why {
+                Toast.shared.show(String(format: String(localized: "⚠ Server: %@", bundle: AppLanguage.bundle), String(localized: String.LocalizationValue(why), bundle: AppLanguage.bundle)))
+            } else {
+                Toast.shared.show("✓ Server reachable — upload accepted")
+            }
+        }
     }
 
     private func label(_ text: LocalizedStringKey) -> some View {
