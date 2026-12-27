@@ -333,3 +333,65 @@ struct ChannelMembersView: View {
         }
     }
 }
+
+// Links made by an administrator (§5.7): the administrator publishes the link item signed with its
+// pseudonym, then tells the creator ("invite"), whose app adopts the link: it admits its readers and
+// signs its state from then on.
+@MainActor
+enum AdminLinks {
+    static func create(_ id: String, kind: String, expiresAt: Int64) async -> String? {
+        guard let c = ChannelStore.shared.channel(id), c.iAmAdmin, let pq = UserDefaults.standard.data(forKey: "coura.channelPq." + id),
+              let linkKeyMaterial = Optional(couraChannelRandomKeypair()) else { return nil }
+        let invite = linkKeyMaterial
+        let t = UInt64(ChannelEngine.now())
+        var item: [String: Any] = ["t": "link", "closed": false, "blocked": c.blocked ?? [],
+                                   "keys": c.keys.map { ["g": $0.g, "key": $0.key.map { String(format: "%02x", $0) }.joined(), "from": $0.from] },
+                                   "relays": c.relays, "preview": ["name": c.name, "about": c.about]]
+        if kind == "single" { item["single"] = true; item["used"] = false }
+        let exp = expiresAt > 0 ? UInt64(expiresAt) : t + UInt64(ChannelCreator.keepLongest)
+        let pool = RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays)
+        guard let linkKey = try? couraChannelLinkKey(invitePkHex: invite.publicHex), let joinTag = try? couraChannelJoinTag(invitePkHex: invite.publicHex),
+              let w = try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: t, publishedAt: t, convKey: linkKey,
+                                            tag: joinTag, expiration: exp, kemCt: nil, staffTagKey: nil, powBits: 0) else { return nil }
+        _ = await pool.publish(Publisher.eventJson(w.outer))
+        // To the creator, on our private channel.
+        if let conv = try? couraChannelMemberConv(ownSk: c.memberSk, otherPkHex: id),
+           let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: t)),
+           let w2 = try? couraChannelWrap(signingSk: c.memberSk,
+                                          content: jsonString(["t": "invite", "invite_sk": invite.secret.map { String(format: "%02x", $0) }.joined(),
+                                                               "kind": kind, "expires_at": expiresAt, "relays": Array(c.relays.prefix(3))]),
+                                          createdAt: t, publishedAt: t, convKey: pq, tag: tag, expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) {
+            _ = await pool.publish(Publisher.eventJson(w2.outer))
+        }
+        return try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: invite.publicHex, expiresAt: UInt64(max(0, expiresAt)),
+                                                                 name: c.name, wakeId: Data(), relays: Array(c.relays.prefix(3))))
+    }
+
+    // Creator side: administrators' "invite" items on their private channels.
+    static func adopt(_ id: String) async {
+        guard let c = ChannelStore.shared.channel(id), var o = ChannelCreator.own(id) else { return }
+        let epochNow = couraChannelEpoch(timeSecs: UInt64(ChannelEngine.now()))
+        let pool = RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays)
+        var changed = false
+        for a in (c.admins ?? []).filter({ $0.until == nil }) {
+            guard let m = o.members.first(where: { $0.pk == a.pk }), let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: a.pk) else { continue }
+            let from = max(couraChannelEpoch(timeSecs: UInt64(max(0, a.from))), epochNow > 8 ? epochNow - 8 : 0)
+            let tags = (from...(epochNow + 1)).compactMap { try? couraChannelMemberTag(memberConv: conv, epoch: $0) }
+            for e in await pool.query(["kinds": [1059], "#h": tags, "limit": 100]) {
+                guard let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: m.pq),
+                      inner.pubkey == a.pk, c.adminAt(a.pk, Int64(inner.createdAt)),
+                      let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
+                      item["t"] as? String == "invite", let skHex = item["invite_sk"] as? String, skHex.count == 64,
+                      let sk = Data(hexString: skHex), let pk = try? couraChannelPublicKey(secret: sk),
+                      !o.links.contains(where: { $0.invitePk == pk }),
+                      let kind = item["kind"] as? String, kind == "timed" || kind == "single" else { continue }
+                o.links.append(OwnLink(inviteSk: sk, invitePk: pk, kind: kind, expiresAt: (item["expires_at"] as? NSNumber)?.int64Value ?? 0, closed: false))
+                changed = true
+            }
+        }
+        if changed {
+            ChannelCreator.save(id, o)
+            for l in o.links where !l.closed { await ChannelCreator.publishLinkItem(id, invitePk: l.invitePk, closed: false) }
+        }
+    }
+}

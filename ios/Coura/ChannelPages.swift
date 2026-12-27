@@ -462,6 +462,8 @@ struct ChannelShareView: View {
                         .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
                     if ChannelCreator.isMine(channelId) {
                         Button { confirmChange = true } label: { Text("Change link").font(roboto(14, .semibold)).foregroundStyle(Palette.danger) }
+                    }
+                    if ChannelCreator.isMine(channelId) || c?.iAmAdmin == true {
                         HStack(spacing: 10) {
                             Button { newLink("timed", Int64(Date().timeIntervalSince1970) + 86_400) } label: {
                                 Text("New 24 h link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
@@ -471,6 +473,8 @@ struct ChannelShareView: View {
                                 Text("New single-use link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
                             }
                         }
+                    }
+                    if ChannelCreator.isMine(channelId) {
                         let now = Int64(Date().timeIntervalSince1970)
                         let active = links.filter { !$0.closed && $0.kind != "permanent" && ($0.expiresAt == 0 || $0.expiresAt > now) && $0.usedBy == nil }
                         if !active.isEmpty {
@@ -516,7 +520,9 @@ struct ChannelShareView: View {
 
     private func newLink(_ kind: String, _ expires: Int64) {
         Task {
-            if let l = await ChannelCreator.createLink(channelId, kind: kind, expiresAt: expires) { items = [l] }
+            let made = ChannelCreator.isMine(channelId) ? await ChannelCreator.createLink(channelId, kind: kind, expiresAt: expires)
+                                                        : await AdminLinks.create(channelId, kind: kind, expiresAt: expires)
+            if let l = made { items = [l] }
             load()
         }
     }
