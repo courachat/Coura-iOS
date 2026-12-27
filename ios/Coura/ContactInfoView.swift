@@ -195,6 +195,10 @@ private struct InfoRowDivider: View {
 struct ClearContentDialog: View {
     let peerId: String
     let onClose: () -> Void
+    // From the chat, "Clear for everyone" also tells the other side (clear_conv); from the contact
+    // info, Android only closes (kept as is).
+    var onEveryone: () -> Void = {}
+    var everyoneBold = false
     @EnvironmentObject var chats: ChatStore
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -212,6 +216,13 @@ struct ClearContentDialog: View {
                             .fill(scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)))
                 }
                 .accessibilityIdentifier("clearForMe")
+                Button { onEveryone(); onClose() } label: {
+                    Text("Clear for everyone").font(roboto(13, everyoneBold ? .semibold : .regular)).foregroundStyle(Palette.textWhite)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12)
+                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)))
+                }
+                .accessibilityIdentifier("clearForEveryone")
                 Button(action: onClose) {
                     Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).frame(height: 40)
                 }

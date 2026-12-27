@@ -14,6 +14,13 @@ final class Inbox: ObservableObject {
     struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
     private(set) var controls: [Control] = []
     func takeControls() -> [Control] { defer { controls = [] }; return controls }
+    private(set) var clearedBy: [String] = []
+    private(set) var groupUpdates: [(groupId: String, from: String, name: String?, description: String?)] = []
+    private(set) var wipeCommands: [Int64] = []
+    func takeEnvelopeCommands() -> (cleared: [String], groupUpdates: [(groupId: String, from: String, name: String?, description: String?)], wipes: [Int64]) {
+        defer { clearedBy = []; groupUpdates = []; wipeCommands = [] }
+        return (clearedBy, groupUpdates, wipeCommands)
+    }
     struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String }
     struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil }
 
@@ -112,6 +119,17 @@ final class Inbox: ObservableObject {
                 if !openGroupMessage(gid: gid, sender: env.from, body: body, id: mid, ts: ts, store: store) {
                     parked.append((gid, env.from, body, mid, ts))
                 }
+            // Cleared for everyone by the peer: only our conversation with them.
+            case "clear_conv":
+                clearedBy.append(env.from)
+            // A group name or description changed (administrators only, checked on apply).
+            case "group_updated":
+                if let gid = env.payload["groupId"] as? String {
+                    groupUpdates.append((gid, env.from, env.payload["name"] as? String, env.payload["description"] as? String))
+                }
+            // Remote destruction: only from this account itself (whoever holds its recovery code).
+            case "remote_wipe_command" where env.from == myId:
+                wipeCommands.append((env.payload["ts"] as? NSNumber)?.int64Value ?? 0)
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:

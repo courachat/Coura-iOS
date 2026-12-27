@@ -32,6 +32,8 @@ final class Account: ObservableObject {
     }
 
     var hasAccount: Bool { couraId != nil }
+    // A new ID was just generated: its code is shown before home (Android consumeShowRegeneratedId).
+    @Published var showRegeneratedCode = false
     var recoveryCode: String? { Keychain.string(Key.recoveryCode) }
     // Read from the Keychain only when needed (signing, encrypting), never kept in a property.
     func privateKey() -> Data? { Keychain.get(Key.privkey) }

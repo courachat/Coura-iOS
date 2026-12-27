@@ -283,8 +283,44 @@ final class SendTests: XCTestCase {
         shot("59k-chatlock-change.png")
         app.buttons["alertDismiss"].tap()
         sleep(1)
+        app.descendants(matching: .any).matching(identifier: "privacy-wipe").firstMatch.tap()
+        sleep(1)
+        shot("59p-remote-wipe.png")
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
         app.buttons["back"].tap()
         sleep(1)
+        // Backup and recovery: the COURA code set above is asked first (no Face ID here).
+        app.descendants(matching: .any).matching(identifier: "settings-recovery").firstMatch.tap()
+        sleep(1)
+        if app.buttons["pin-1"].waitForExistence(timeout: 3) {
+            for d in ["1", "3", "5", "7"] { app.buttons["pin-" + d].tap() }
+            app.buttons["pinConfirm"].tap()
+            sleep(2)
+        }
+        shot("59q-recovery-hub.png")
+        app.descendants(matching: .any).matching(identifier: "recovery-code").firstMatch.tap()
+        sleep(1)
+        shot("59r-recovery-code.png")
+        app.buttons["recoveryReveal"].tap()
+        sleep(1)
+        shot("59s-recovery-revealed.png")
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
+        // The destroy dialog, cancelled.
+        app.swipeUp()
+        app.descendants(matching: .any).matching(identifier: "settings-destroy").firstMatch.tap()
+        if app.buttons["pin-1"].waitForExistence(timeout: 3) {
+            for d in ["1", "3", "5", "7"] { app.buttons["pin-" + d].tap() }
+            app.buttons["pinConfirm"].tap()
+            sleep(2)
+        }
+        shot("59t-destroy-dialog.png")
+        if app.buttons["destroyCancel"].exists { app.buttons["destroyCancel"].tap() }
+        sleep(1)
+        app.swipeDown()
         app.buttons["back"].tap()
         sleep(1)
         app.buttons["menu"].tap()

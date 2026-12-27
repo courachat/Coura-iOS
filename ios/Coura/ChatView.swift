@@ -112,7 +112,9 @@ struct ChatView: View {
                     }
                 }
             }
-            if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
+            if showClear {
+                ClearContentDialog(peerId: peerId, onClose: { showClear = false }, onEveryone: clearForEveryone, everyoneBold: true)
+            }
             if showAddContact { ContactDialog(prefillId: peerId, onClose: { showAddContact = false }) }
             if pickDate {
                 ChatDatePicker(onPick: { d in pickDate = false; jumpDay = d }, onDismiss: { pickDate = false })
@@ -241,6 +243,16 @@ struct ChatView: View {
             // Not delivered: the old text comes back, so both phones keep showing the same.
             if !ok { chats.revertEdit(t, peer: peerId) }
         }
+    }
+
+    // Cleared on both phones: the other side gets clear_conv on the plain channel (Android).
+    private func clearForEveryone() {
+        chats.clear(peerId)
+        guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let payload: [String: Any] = ["type": "clear_conv", "from": id, "to": peerId,
+                                      "ts": Int64(Date().timeIntervalSince1970 * 1000), "id": UUID().uuidString.lowercased()]
+        let peer = peerId
+        Task { _ = try? await Messenger.sendPayload(payload, to: peer, myPubkeyHex: pub, privkey: sk, relays: RelayPool()) }
     }
 
     private func sendControl(_ body: [String: Any], done: @escaping (Bool) -> Void = { _ in }) {

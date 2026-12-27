@@ -82,7 +82,7 @@ struct PrivacyView: View {
     @ObservedObject private var appLock = AppLock.shared
 
     enum Sub: Hashable, Identifiable {
-        case photo, groups, messages, calls, blocked, appLock
+        case photo, groups, messages, calls, blocked, appLock, remoteWipe
         var id: Self { self }
     }
 
@@ -133,7 +133,8 @@ struct PrivacyView: View {
             InfoSectionTitle(text: "In an emergency")
             InfoCard {
                 NavRow(title: "Remote destruction",
-                       note: "Destroy the data of a lost or stolen device as soon as it next connects, from any other device")
+                       note: "Destroy the data of a lost or stolen device as soon as it next connects, from any other device") { sub = .remoteWipe }
+                    .accessibilityIdentifier("privacy-wipe")
             }
         }
         .navigationDestination(item: $sub) { s in
@@ -144,6 +145,7 @@ struct PrivacyView: View {
             case .calls: PrivacyChoiceView(kind: .calls)
             case .blocked: BlockedContactsView()
             case .appLock: AppLockSettingsView()
+            case .remoteWipe: RemoteWipeView()
             }
         }
         .overlay { if showChatLockCode { ChatLockCodeDialog(onDismiss: { showChatLockCode = false }) } }

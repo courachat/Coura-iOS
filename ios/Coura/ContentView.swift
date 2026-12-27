@@ -21,12 +21,12 @@ struct ContentView: View {
     // Each state has its own navigation: once the account exists (created or recovered), the
     // welcome stack with its recovery screen is replaced as a whole, not left on top.
     @ViewBuilder private var content: some View {
-        if account.hasAccount && !showingNewCode {
+        if account.hasAccount && !showingNewCode && !account.showRegeneratedCode {
             // The app lock covers everything while locked (Android LockScreen).
             MainView().modifier(SessionRunner())
                 .overlay { if lock.locked { LockScreenView() } }
         } else if account.hasAccount {
-            NavigationStack { NewAccountView { showingNewCode = false } }
+            NavigationStack { NewAccountView { showingNewCode = false; account.showRegeneratedCode = false } }
         } else {
             NavigationStack { WelcomeView(onCreated: { showingNewCode = true }) }
         }
@@ -207,7 +207,8 @@ struct SessionRunner: ViewModifier {
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityElement().accessibilityIdentifier("homeId").accessibilityLabel(account.couraId ?? "")
             }
-            .task {
+            // Again with a new identity (Generate a new ID).
+            .task(id: account.couraId) {
                 guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
                 do {
                     let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
@@ -241,6 +242,24 @@ struct SessionRunner: ViewModifier {
                             let store = account.store
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
                         }
+                    }
+                    let commands = inbox.takeEnvelopeCommands()
+                    for peer in commands.cleared { chats.clear(peer) }
+                    for u in commands.groupUpdates where groups.group(u.groupId)?.adminId == u.from {
+                        groups.setInfo(name: u.name, description: u.description, group: u.groupId)
+                    }
+                    // Remote destruction: never a command older than this account on this phone
+                    // (it stays on the relays for 30 days), and each one only once.
+                    let floorKey = "coura.wipeFloor." + id
+                    if UserDefaults.standard.object(forKey: floorKey) == nil {
+                        UserDefaults.standard.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: floorKey)
+                    }
+                    let floor = (UserDefaults.standard.object(forKey: floorKey) as? NSNumber)?.int64Value ?? .max
+                    if let ts = commands.wipes.first(where: { $0 > floor && !UserDefaults.standard.bool(forKey: "coura.wipeDone.\($0)") }) {
+                        UserDefaults.standard.set(true, forKey: "coura.wipeDone.\(ts)")
+                        UserDefaults.standard.removeObject(forKey: floorKey)
+                        wipeEverything(account: account, chats: chats, groups: groups)
+                        return
                     }
                     // Instructions; one whose message is not here yet waits for it (this side was
                     // offline), a few rounds at most.

@@ -128,6 +128,13 @@ final class GroupStore: ObservableObject {
         save()
     }
 
+    func setInfo(name: String?, description: String?, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        if let name, !name.isEmpty { groups[i].name = name }
+        if let description { groups[i].description = description }
+        save()
+    }
+
     func setPinned(_ pinned: Bool, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].pinned = pinned

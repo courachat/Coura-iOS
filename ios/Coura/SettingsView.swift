@@ -9,6 +9,11 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var bannerDismissed = false
+    @ObservedObject private var lock = AppLock.shared
+    @State private var pendingAction: (() -> Void)?
+    @State private var askPin = false
+    @State private var showDestroy = false
+    @State private var showRegenerate = false
 
     private struct Section: Identifiable {
         let id: String
@@ -47,15 +52,16 @@ struct SettingsView: View {
             .background(Palette.bgDark2)
             Rectangle().fill(Palette.border).frame(height: 1)
 
-            // No security code yet: the reminder, until closed.
-            if !bannerDismissed {
+            // No protection anywhere (no phone security, no COURA code): the reminder, until closed.
+            if !bannerDismissed && !AppLock.hasDeviceSecurity && !lock.hasPin {
                 HStack(spacing: 0) {
-                    Image("ic_set_privacy").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                    Image("coura_lock").renderingMode(.template).resizable().frame(width: 22, height: 22)
                         .foregroundStyle(Color(hex: 0xf0b429))
                     VStack(alignment: .leading, spacing: 0) {
                         Text("No security code set").font(roboto(14, .semibold)).foregroundStyle(.white)
                         Text("Set one up to protect your sensitive services.").font(roboto(12))
                             .foregroundStyle(.white.opacity(0.75))
+                            .onTapGesture { onOpen("privacy") }
                     }
                     .padding(.leading, 12)
                     Spacer(minLength: 8)
@@ -86,7 +92,7 @@ struct SettingsView: View {
                     ForEach(groups.indices, id: \.self) { i in
                         InfoCard {
                             ForEach(groups[i]) { s in
-                                Button { onOpen(s.id) } label: {
+                                Button { open(s.id) } label: {
                                     HStack(spacing: 22) {
                                         Image(s.icon).renderingMode(.template).resizable().frame(width: 26, height: 26)
                                             .foregroundStyle(s.danger ? Palette.danger : Palette.textWhite.opacity(0.75))
@@ -113,6 +119,38 @@ struct SettingsView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if showDestroy { DestroyAccountDialog(onDismiss: { showDestroy = false }) }
+            if showRegenerate { RegenerateIdDialog(onDismiss: { showRegenerate = false }) }
+        }
+        .fullScreenCover(isPresented: $askPin) {
+            PinEntryView(onUnlocked: { askPin = false; let a = pendingAction; pendingAction = nil; a?() },
+                         onCancel: { askPin = false; pendingAction = nil })
+        }
+    }
+
+    // Recovery and the two irreversible actions need an authentication first (Android requireAuth).
+    private func open(_ id: String) {
+        switch id {
+        case "recovery": requireAuth("Authenticate to open backup and recovery") { onOpen("recovery") }
+        case "regenerate": requireAuth("Authenticate to generate a new ID") { showRegenerate = true }
+        case "destroy": requireAuth("Authenticate to destroy the account") { showDestroy = true }
+        default: onOpen(id)
+        }
+    }
+
+    // The phone own method first, the COURA code otherwise; with neither, never a code created on
+    // the spot (anyone holding the unlocked phone could authorize themselves): to Privacy instead.
+    private func requireAuth(_ reason: String, _ action: @escaping () -> Void) {
+        if AppLock.hasDeviceSecurity {
+            Task { if await AppLock.authenticate(reason: String(localized: String.LocalizationValue(reason), bundle: AppLanguage.bundle)) { action() } }
+        } else if lock.hasPin {
+            pendingAction = action
+            askPin = true
+        } else {
+            Toast.shared.show("⚠ First set a code in Privacy → App lock")
+            onOpen("privacy")
+        }
     }
 }
 

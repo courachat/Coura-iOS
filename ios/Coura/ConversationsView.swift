@@ -21,7 +21,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -118,10 +118,7 @@ struct MainView: View {
                     case "network": path.append(.network)
                     case "invite": path.append(.invite)
                     case "help": path.append(.help)
-                    // Android asks for the security code first; with none set, it says where to set one.
-                    case "recovery":
-                        Toast.shared.show("⚠ First set a code in Privacy → App lock")
-                        path.append(.privacy)
+                    case "recovery": path.append(.recoveryHub)
                     default: break
                     }
                 })
@@ -132,6 +129,8 @@ struct MainView: View {
                 case .network: NetworkView()
                 case .invite: InviteFriendView()
                 case .help: HelpView()
+                case .recoveryHub: RecoveryHubView(onOpenCode: { path.append(.recoveryCode) }, onOpenBackup: {})
+                case .recoveryCode: RecoveryCodeView()
                 case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                 }
             }
