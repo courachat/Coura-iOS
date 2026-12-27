@@ -53,6 +53,23 @@ struct ChannelAvatarView: View {
 }
 
 extension ChannelCreator {
+    // A link closed for good (its item republished closed); for the permanent one, a new one
+    // replaces it (Change link).
+    static func closeLink(_ id: String, invitePk: String, replace: Bool = false) async -> String? {
+        guard var o = own(id), let i = o.links.firstIndex(where: { $0.invitePk == invitePk }) else { return nil }
+        o.links[i].closed = true
+        let kind = o.links[i].kind
+        save(id, o)
+        await publishLinkItem(id, invitePk: invitePk, closed: true)
+        return replace ? await createLink(id, kind: kind, expiresAt: 0) : nil
+    }
+
+    static func linkString(_ id: String, _ l: OwnLink) -> String? {
+        guard let c = ChannelStore.shared.channel(id) else { return nil }
+        return (try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: l.invitePk, expiresAt: UInt64(max(0, l.expiresAt)),
+                                                                  name: c.name, wakeId: Data(), relays: Array(c.relays.prefix(3)))))
+            .map { c.isRoom ? $0.replacingOccurrences(of: "/channel#", with: "/room#") : $0 }
+    }
     // The creator, or a current administrator (§5.7).
     static func isStaff(_ c: ChannelRec) -> Bool { isMine(c.id) || (!c.isRoom && c.iAmAdmin) }
 

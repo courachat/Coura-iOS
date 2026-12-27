@@ -17,7 +17,7 @@ struct ChannelOwn: Codable, Equatable {
     var approve: Bool? = nil
     var pending: [OwnMember]? = nil
 }
-struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool }
+struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil }
 struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
 
 @MainActor
@@ -145,7 +145,7 @@ enum ChannelCreator {
         var item: [String: Any] = ["t": "link", "closed": closed, "keys": keys, "blocked": [String]()]
         if let end = c.endsAt { item["room"] = true; item["ends_at"] = end }
         if full { item["full"] = true }
-        if l.kind == "single" { item["single"] = true; item["used"] = false }
+        if l.kind == "single" { item["single"] = true; item["used"] = l.usedBy != nil }
         if o.approve == true { item["approval"] = true }
         if !closed {
             item["relays"] = c.relays
@@ -196,6 +196,15 @@ enum ChannelCreator {
                       let j = try? couraChannelOpenJoin(inviteSk: l.inviteSk, sealed: content),
                       !o.answered.contains(j.ephPubHex), !j.kemPk.isEmpty else { continue }
                 o.answered.append(j.ephPubHex)
+                // A single-use link admits one pseudonym, then says it is used (§3.4).
+                if l.kind == "single", let i = o.links.firstIndex(where: { $0.invitePk == l.invitePk }) {
+                    if let used = o.links[i].usedBy, used != j.memberPkHex { continue }
+                    if o.links[i].usedBy == nil {
+                        o.links[i].usedBy = j.memberPkHex
+                        save(id, o)
+                        await publishLinkItem(id, invitePk: l.invitePk, closed: false)
+                    }
+                }
                 if let m = o.members.firstIndex(where: { $0.pk == j.memberPkHex }), o.members[m].joinTs >= Int64(j.ts) { continue }
                 // A full room takes no newcomer (§15).
                 if let max = c.maxMembers, max > 0, !o.members.contains(where: { $0.pk == j.memberPkHex }), o.members.count + 1 >= max { continue }

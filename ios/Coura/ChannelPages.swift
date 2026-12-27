@@ -412,6 +412,9 @@ struct ChannelShareView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
     @State private var items: [Any]?
+    @State private var links: [OwnLink] = []
+    @State private var confirmChange = false
+    @State private var refresh = 0
 
     var body: some View {
         let c = store.channel(channelId)
@@ -435,6 +438,38 @@ struct ChannelShareView: View {
                     Button { if let link, let img = renderQr(link) { items = [img] } } label: {
                         Text("Share QR").font(roboto(14)).foregroundStyle(Palette.textWhite)
                     }
+                    Text(ChannelCreator.isMine(channelId) ? "Anyone who gets this link can join the channel. If it spreads too far, change it."
+                                                          : "Anyone who gets this link can join the channel. If it spreads too far, the creator can change it.")
+                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                    if ChannelCreator.isMine(channelId) {
+                        Button { confirmChange = true } label: { Text("Change link").font(roboto(14, .semibold)).foregroundStyle(Palette.danger) }
+                        HStack(spacing: 10) {
+                            Button { newLink("timed", Int64(Date().timeIntervalSince1970) + 86_400) } label: {
+                                Text("New 24 h link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
+                            }
+                            Spacer()
+                            Button { newLink("single", 0) } label: {
+                                Text("New single-use link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
+                            }
+                        }
+                        let now = Int64(Date().timeIntervalSince1970)
+                        let active = links.filter { !$0.closed && $0.kind != "permanent" && ($0.expiresAt == 0 || $0.expiresAt > now) && $0.usedBy == nil }
+                        if !active.isEmpty {
+                            Text("Active links").font(roboto(13, .bold)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(active, id: \.invitePk) { l in
+                                HStack {
+                                    Text(l.kind == "timed" ? "Link valid 24 h" : "Single-use link").font(roboto(14)).foregroundStyle(Palette.textWhite)
+                                    Spacer()
+                                    Button { if let s = ChannelCreator.linkString(channelId, l) { items = [s] } } label: { Image(systemName: "square.and.arrow.up").foregroundStyle(Palette.textWhite) }
+                                    Button { Task { _ = await ChannelCreator.closeLink(channelId, invitePk: l.invitePk); load() } } label: {
+                                        Text("Close").font(roboto(13, .semibold)).foregroundStyle(Palette.danger)
+                                    }
+                                    .padding(.leading, 12)
+                                }
+                                .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+                            }
+                        }
+                    }
                 }
                 .padding(24)
             }
@@ -443,6 +478,27 @@ struct ChannelShareView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: Binding(get: { items != nil }, set: { if !$0 { items = nil } })) {
             ActivityView(items: items ?? []).presentationDetents([.medium, .large])
+        }
+        .onAppear(perform: load)
+        .id(refresh)
+        .overlay {
+            if confirmChange {
+                DeleteConfirmDialog(title: "Change link", message: "The current link will stop working. Current subscribers keep their access.",
+                                    confirmLabel: "Change link", onCancel: { confirmChange = false }) {
+                    confirmChange = false
+                    guard let p = ChannelCreator.own(channelId)?.links.last(where: { $0.kind == "permanent" && !$0.closed }) else { return }
+                    Task { _ = await ChannelCreator.closeLink(channelId, invitePk: p.invitePk, replace: true); load(); refresh += 1 }
+                }
+            }
+        }
+    }
+
+    private func load() { links = ChannelCreator.own(channelId)?.links ?? [] }
+
+    private func newLink(_ kind: String, _ expires: Int64) {
+        Task {
+            if let l = await ChannelCreator.createLink(channelId, kind: kind, expiresAt: expires) { items = [l] }
+            load()
         }
     }
 }
