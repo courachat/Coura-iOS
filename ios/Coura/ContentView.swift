@@ -316,6 +316,7 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     GroupRecovery.shared.tick(inbox: inbox, groups: groups, me: me)
                     LongTexts.shared.register(chats: chats, groups: groups)
+                    Notifier.shared.register(account: account, chats: chats, groups: groups)
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).

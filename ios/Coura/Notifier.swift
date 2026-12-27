@@ -12,9 +12,28 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var openConversation: String?
     var appActive = true
     private var counts: [String: Int] = [:]
+    // The stores a reply or "Mark as read" from a notification acts on (registered by ContentView).
+    private weak var account: Account?
+    private weak var chats: ChatStore?
+    private weak var groups: GroupStore?
+    func register(account: Account, chats: ChatStore, groups: GroupStore) { self.account = account; self.chats = chats; self.groups = groups }
+
+    // Android's notification buttons: Reply and Mark as read on a message, Call back on a missed call.
+    private func categories() {
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: String(localized: "Reply", bundle: AppLanguage.bundle), options: [],
+                                                  textInputButtonTitle: String(localized: "Send", bundle: AppLanguage.bundle),
+                                                  textInputPlaceholder: String(localized: "Reply…", bundle: AppLanguage.bundle))
+        let read = UNNotificationAction(identifier: "read", title: String(localized: "Mark as read", bundle: AppLanguage.bundle), options: [])
+        let back = UNNotificationAction(identifier: "callback", title: String(localized: "Call back", bundle: AppLanguage.bundle), options: [.foreground])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "message", actions: [reply, read], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "missed", actions: [back], intentIdentifiers: []),
+        ])
+    }
 
     func requestPermission() {
         UNUserNotificationCenter.current().delegate = self
+        categories()
         // The UI tests cannot answer the system question.
         guard !ProcessInfo.processInfo.arguments.contains("-uitestReset") else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -42,8 +61,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = groupName ?? sender
             content.body = groupName != nil ? "\(sender): \(text)" : text
         }
+        // Reply and Mark as read, except for a locked chat or when nothing of it shows.
+        if !ChatLock.shared.isLocked(conversation) && mode != "none" { content.categoryIdentifier = "message" }
         let req = UNNotificationRequest(identifier: conversation, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+    }
+
+    // A call nobody answered (Android notif_call_missed), with Call back.
+    func missedCall(peer: String, name: String, video: Bool) {
+        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true, !ChatLock.shared.isLocked(peer) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Missed call", bundle: AppLanguage.bundle)
+        content.body = name
+        content.sound = .default
+        content.categoryIdentifier = "missed"
+        content.userInfo = ["conversation": peer, "callType": video ? "video" : "audio"]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + peer, content: content, trigger: nil))
     }
 
     // Something new for the account put away (AccountVault.watchOthers): its name, nothing else.
@@ -66,9 +99,49 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // A tap opens its conversation.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let conv = response.notification.request.content.userInfo["conversation"] as? String
-        Task { @MainActor in if let conv { CallLinkSignals.shared.openChat = conv } }
-        completionHandler()
+        let info = response.notification.request.content.userInfo
+        let conv = info["conversation"] as? String
+        let action = response.actionIdentifier
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
+        let callType = info["callType"] as? String ?? "audio"
+        Task { @MainActor in
+            guard let conv else { completionHandler(); return }
+            switch action {
+            case "read": self.markRead(conv)
+            case "reply": if let t = typed { await self.reply(conv, text: t) }
+            case "callback": CallSession.shared.start(peer: conv, type: callType)
+            default: CallLinkSignals.shared.openChat = conv
+            }
+            completionHandler()
+        }
+    }
+
+    private func markRead(_ conv: String) {
+        if conv.hasPrefix("GRP-") { groups?.markRead(conv) } else { chats?.markRead(conv) }
+        clear(conv)
+    }
+
+    // A reply typed in the notification: sent like one typed in the conversation.
+    private func reply(_ conv: String, text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let account, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let mid = UUID().uuidString.lowercased(), ts = Int64(Date().timeIntervalSince1970 * 1000)
+        markRead(conv)
+        if conv.hasPrefix("GRP-"), let groups, let g = groups.group(conv) {
+            groups.add(.init(id: mid, senderId: id, text: t, ts: ts, sent: true, status: "sending", expiresAt: g.ttl.map { ts + $0 * 1000 }), group: conv)
+            let ok = await GroupMessenger.sendText(t, groupId: conv, members: g.members, messageId: mid, ts: ts,
+                                                   me: GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store),
+                                                   relays: RelayPool(), ttl: g.ttl)
+            groups.setStatus(ok ? "sent" : "error", message: mid, group: conv)
+        } else if let chats {
+            let ttl = chats.effectiveTtl(conv)
+            _ = chats.add(.init(id: mid, text: t, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }), peer: conv)
+            do {
+                _ = try await Messenger.sendText(t, to: conv, myId: id, myPubkeyHex: pub, privkey: sk, store: account.store,
+                                                 relays: RelayPool(), messageId: mid, ts: ts, ttl: ttl)
+                chats.setStatus("sent", message: mid, peer: conv)
+            } catch { chats.setStatus("error", message: mid, peer: conv) }
+        }
     }
 
     // The conversation was read: its notification and count go.

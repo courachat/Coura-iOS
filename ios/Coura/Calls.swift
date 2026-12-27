@@ -33,6 +33,8 @@ final class CallLog: ObservableObject {
     func add(_ e: CallLogEntry) {
         entries.insert(e, at: 0)
         save()
+        // A call to me that nobody answered: its notification, with Call back.
+        if e.missed && !e.outgoing && !e.isGroup { Notifier.shared.missedCall(peer: e.peerId, name: e.name, video: e.callType == "video") }
     }
 
     func delete(_ ids: Set<String>) {
