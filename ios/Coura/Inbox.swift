@@ -104,7 +104,10 @@ final class Inbox: ObservableObject {
                         if let mid = obj["messageId"] as? String { delivered.insert(mid) }
                         continue
                     }
-                    if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
+                    if obj["isViewOnceOpenedReceipt"] as? Bool == true {
+                        controls.append(Control(from: env.from, type: "viewOnceOpened", body: obj, ts: ts)); continue
+                    }
+                    if obj["isReadReceipt"] != nil { continue }
                     if let type = obj["type"] as? String, ["deleted", "edited", "react", "pin", "poll_vote", "poll_close", "group_react", "group_msg_edited", "group_msg_deleted", "group_clear_discussion", "group_pin", "group_poll_vote", "group_poll_close"].contains(type) {
                         controls.append(Control(from: env.from, type: type, body: obj, ts: ts))
                         continue

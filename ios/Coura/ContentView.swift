@@ -68,6 +68,11 @@ struct SessionRunner: ViewModifier {
     private func apply(_ c: Inbox.Control) -> Bool {
         // The peer chose this conversation's delay: a neutral line when it changes ("-1" alone,
         // "follow your default", is always followed by the actual delay).
+        // The peer opened one of my view-once messages.
+        if c.type == "viewOnceOpened" {
+            if let mid = c.body["messageId"] as? String { chats.setOpened(mid, peer: c.from) }
+            return true
+        }
         if c.type == "conversation-ttl-update" {
             guard chats.conversation(c.from) != nil else { return true }
             let received = (c.body["messageTtl"] as? NSNumber)?.int64Value ?? -1

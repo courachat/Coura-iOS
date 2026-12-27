@@ -15,6 +15,8 @@ struct Attachment: Codable, Equatable {
     var duration: Int?            // seconds (voice, audio, video)
     var width: Int?
     var height: Int?
+    // Opened once by its recipient, then gone ("isViewOnce").
+    var viewOnce: Bool? = nil
 
     var isVoice: Bool { kind == "audio" }
 
@@ -29,7 +31,8 @@ struct Attachment: Codable, Equatable {
                           url: (o["fileUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 }, key: o["fileKey"] as? String,
                           inline: o["fileData"] as? String, local: nil,
                           duration: voice ? num("voiceDur") : (num("audioDurationSec") ?? num("videoDurationSec")),
-                          width: num("imageWidth") ?? num("videoWidth"), height: num("imageHeight") ?? num("videoHeight"))
+                          width: num("imageWidth") ?? num("videoWidth"), height: num("imageHeight") ?? num("videoHeight"),
+                          viewOnce: o["isViewOnce"] as? Bool == true ? true : nil)
     }
 
     static func kindOf(mime: String) -> String {
@@ -56,6 +59,7 @@ struct Attachment: Codable, Equatable {
         else if kind == "video" { if let width { o["videoWidth"] = width }; if let height { o["videoHeight"] = height }; if let d = duration { o["videoDurationSec"] = d } }
         else if kind == "audiofile", let d = duration { o["audioDurationSec"] = d }
         if !caption.isEmpty { o["caption"] = caption }
+        if viewOnce == true { o["isViewOnce"] = true }
         return o
     }
 

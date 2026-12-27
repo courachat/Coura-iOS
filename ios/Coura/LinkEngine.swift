@@ -421,7 +421,8 @@ final class LinkEngine: ObservableObject {
                 out.controls.append(Inbox.Control(from: convId, type: type, body: j, ts: ts)); return
             }
             if j["isDeliveryReceipt"] as? Bool == true { if let id = j["messageId"] as? String { out.delivered.append(id) }; return }
-            if j["isReadReceipt"] != nil || j["isViewOnceOpenedReceipt"] != nil { return }
+            if j["isViewOnceOpenedReceipt"] as? Bool == true { out.controls.append(Inbox.Control(from: convId, type: "viewOnceOpened", body: j, ts: ts)); return }
+            if j["isReadReceipt"] != nil { return }
         }
         out.messages.append(Inbox.Message(id: msgId, from: convId, text: text, ts: ts, replyTo: inner["replyTo"] as? String, ttl: ttl,
                                           poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner)))

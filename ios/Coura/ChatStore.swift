@@ -32,6 +32,8 @@ final class ChatStore: ObservableObject {
         var keyed: String? = nil
         // A keyed file: where its encrypted file is (the key and name are in "keyed").
         var keyedFileUrl: String? = nil
+        // A view-once message opened (by me if received, by the peer if sent).
+        var opened: Bool? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
@@ -130,6 +132,13 @@ final class ChatStore: ObservableObject {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
         conversations[i].messages[j].poll = json
+        save()
+    }
+
+    func setOpened(_ id: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        conversations[i].messages[j].opened = true
         save()
     }
 

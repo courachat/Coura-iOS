@@ -32,6 +32,8 @@ struct ChatView: View {
     // A message about to be pinned: its duration is asked first.
     @State private var pinAsk: String?
     @State private var viewing: Attachment?
+    @State private var viewOnceMode = false
+    @State private var viewOnceOpen: (ChatStore.Message, URL)?
     @State private var showCallMenu = false
     @State private var sharingFile: URL?
     // The "+" sheet and what it opens (Android attach sheet).
@@ -133,7 +135,8 @@ struct ChatView: View {
                 if keyMode.enabled { KeyFieldRow() }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
+                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) },
+                         viewOnce: keyMode.enabled ? nil : $viewOnceMode)
             }
         }
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
@@ -252,6 +255,14 @@ struct ChatView: View {
         .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
             if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
         }
+        .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0, let o = viewOnceOpen { ViewOnce.discard(o.0, peer: peerId, chats: chats); viewOnceOpen = nil } })) {
+            if let o = viewOnceOpen {
+                ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") {
+                    ViewOnce.discard(o.0, peer: peerId, chats: chats)
+                    viewOnceOpen = nil
+                }
+            }
+        }
         .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
             if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
         }
@@ -314,6 +325,18 @@ struct ChatView: View {
     // (Android opens documents with the phone's viewer).
     private func openFile(_ m: ChatStore.Message) {
         guard let f = m.file else { return }
+        // View-once: the sender never opens it again; the recipient once, then it is gone.
+        if f.viewOnce == true {
+            if m.sent { Toast.shared.show("You can't view this sent message again"); return }
+            if m.opened == true { return }
+            if let url = f.localURL, FileManager.default.fileExists(atPath: url.path) {
+                ViewOnce.markOpened(m, peer: peerId, chats: chats, account: account)
+                viewOnceOpen = (m, url)
+            } else {
+                MediaDownloads.shared.fetch(f, message: m.id, peer: peerId, chats: chats)
+            }
+            return
+        }
         guard let url = f.localURL, FileManager.default.fileExists(atPath: url.path) else {
             MediaDownloads.shared.fetch(f, message: m.id, peer: peerId, chats: chats); return
         }
@@ -373,6 +396,8 @@ struct ChatView: View {
                 draft = m.text
             })
         }
+        // View-once: never copied, shared or forwarded.
+        if msgs.contains(where: { $0.file?.viewOnce == true }) { list.removeAll { ["copy", "share", "forward"].contains($0.id) } }
         return list
     }
 
@@ -493,8 +518,11 @@ struct ChatView: View {
         let peer = peerId
         let store = account.store
         ProfilePhotos.shared.sendTo(peer, account: account, chats: chats)
+        let once = viewOnceMode
+        viewOnceMode = false
         Task {
-            guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,
                             expiresAt: ttl.map { ts + $0 * 1000 }, file: local), peer: peer)
             guard let up = await FileSender.upload(local, accountSk: sk) else {
@@ -842,6 +870,9 @@ struct MessageBubble: View {
             if let quote {
                 ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap).padding(.horizontal, 4).padding(.top, 4)
             }
+            if f.viewOnce == true {
+                ViewOnceBubble(message: message, file: f, onOpen: { onFile?() })
+            } else {
             switch f.kind {
             case "audio":
                 VoiceBubble(message: message, file: f, avatarId: message.sent ? (myId ?? "") : (avatarId ?? peerFallback),
@@ -857,6 +888,7 @@ struct MessageBubble: View {
                 AudioFileBubble(message: message, file: f, onDownload: { onFile?() })
             default:
                 DocumentBubble(message: message, file: f, onOpen: { onFile?() })
+            }
             }
         }
     }
@@ -906,6 +938,8 @@ struct InputBar: View {
     var onCamera: () -> Void = {}
     // A recorded voice message and its length in seconds.
     var onVoice: (Data, Int) -> Void = { _, _ in }
+    // The view-once switch (Android ViewOnceToggleBadge), in a conversation only.
+    var viewOnce: Binding<Bool>? = nil
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
     @AppStorage("coura.pref.enterSends") private var enterSends = false
     @Environment(\.colorScheme) private var scheme
@@ -924,6 +958,9 @@ struct InputBar: View {
                 recordingBar.frame(maxWidth: .infinity)
             } else {
                 field(dark: dark, empty: empty)
+            }
+            if let viewOnce, !recording {
+                ViewOnceToggleBadge(isOn: viewOnce.wrappedValue) { viewOnce.wrappedValue.toggle() }.padding(.bottom, 11)
             }
             // Mic (hold to record) or send: blue in the light theme; in the dark theme the mic is light grey.
             Group {
