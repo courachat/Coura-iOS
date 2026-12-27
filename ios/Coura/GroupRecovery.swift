@@ -225,6 +225,7 @@ struct GroupRejoinOfferView: View {
                             .frame(maxWidth: .infinity).frame(height: 40)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2))
                     }
+                    .accessibilityIdentifier("rejoinDecline")
                     Button(action: onJoin) {
                         Text("Join").font(roboto(13, .medium)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 40)

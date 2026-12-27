@@ -118,6 +118,8 @@ final class SendTests: XCTestCase {
             sleep(1)
         }
         if app.buttons["msgsel-close"].exists { app.buttons["msgsel-close"].tap() }
+        // A group offered back after the recovery (rejoin offer) may cover the screen.
+        if app.buttons["rejoinDecline"].exists { app.buttons["rejoinDecline"].tap(); sleep(1) }
         // Search in the conversation, from the ⋮ menu.
         app.buttons["chatMenu"].tap()
         sleep(1)

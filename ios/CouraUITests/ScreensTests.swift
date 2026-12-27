@@ -12,6 +12,8 @@ final class ScreensTests: XCTestCase {
     }
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     private func tap(_ id: String, wait: TimeInterval = 10) {
+        // A group offered back after the recovery may cover the screen: declined.
+        if app.buttons["rejoinDecline"].exists { app.buttons["rejoinDecline"].tap(); sleep(1) }
         let e = any(id)
         XCTAssertTrue(e.waitForExistence(timeout: wait), id + " shows")
         e.tap()
@@ -50,10 +52,6 @@ final class ScreensTests: XCTestCase {
         tap("settings-profile")
         shot("92-profile.png")
         back()
-
-        tap("settings-destroy")
-        shot("93-destroy-account.png")
-        if any("destroyCancel").exists { any("destroyCancel").tap(); sleep(1) }
 
         tap("settings-privacy")
         shot("94-privacy.png")
@@ -107,5 +105,12 @@ final class ScreensTests: XCTestCase {
             sleep(1)
             shot("107-back-in-coura.png")
         }
+
+        // Last: Settings → Destroy account (at the bottom of the list), shown then cancelled.
+        if app.buttons["back"].firstMatch.exists { back() }
+        app.swipeUp(); sleep(1)
+        tap("settings-destroy")
+        shot("108-destroy-account.png")
+        if any("destroyCancel").exists { any("destroyCancel").tap(); sleep(1) }
     }
 }
