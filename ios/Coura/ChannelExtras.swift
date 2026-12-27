@@ -53,6 +53,58 @@ struct ChannelAvatarView: View {
 }
 
 extension ChannelCreator {
+    // The creator, or a current administrator (§5.7).
+    static func isStaff(_ c: ChannelRec) -> Bool { isMine(c.id) || (!c.isRoom && c.iAmAdmin) }
+
+    // An item on the channel from the staff: the creator with the channel key, an administrator
+    // with its pseudonym and attestation; both from their weekly outer key (§4.2b).
+    static func staffWrap(_ c: ChannelRec, content: String, at: Int64, expiration: Int64?) -> ChannelWrappedFfi? {
+        if let o = own(c.id) { return wrapItem(c, o, content: content, at: at, expiration: expiration) }
+        guard c.iAmAdmin, let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key),
+              var item = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
+              let a = c.atts?[String(key.g)], let bar = a.firstIndex(of: "|") else { return nil }
+        item["att"] = String(a[..<bar]); item["att_j"] = Int64(a[a.index(after: bar)...]) ?? 0
+        let t = UInt64(ChannelEngine.now())
+        guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
+        return try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
+                                     tag: tag, expiration: expiration.map { UInt64($0) }, kemCt: nil, staffTagKey: ck.tagKey, powBits: 0)
+    }
+
+    // Naming or removing an administrator: the entry in meta (kept with its end), and the
+    // member told on its private channel (§5.6, §5.7).
+    static func setAdmin(_ id: String, member: String, admin: Bool) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id), let m = o.members.first(where: { $0.pk == member }),
+              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: member) else { return }
+        let t = ChannelEngine.now()
+        var admins = c.admins ?? []
+        if admin {
+            guard admins.filter({ $0.until == nil }).count < 20 else { return }
+            admins.removeAll { $0.pk == member && $0.until == nil }
+            admins.append(ChannelAdmin(pk: member, from: t, until: nil, name: nil))
+        } else if let i = admins.firstIndex(where: { $0.pk == member && $0.until == nil }) {
+            admins[i].until = t
+        } else { return }
+        c.admins = admins
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+        var item: [String: Any] = admin ? ["t": "admin", "since": t, "relays": c.relays, "staff_sk": o.staffSk.map { String(format: "%02x", $0) }.joined()]
+                                         : ["t": "unadmin", "until": t]
+        if admin, let link = permanentLink(id) { item["link"] = link }
+        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(item), createdAt: UInt64(t), publishedAt: UInt64(t),
+                                            convKey: m.pq, tag: tag, expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { return }
+        _ = await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer))
+    }
+
+    // Blocking a member (§7.2, by the creator here): its comments hidden everywhere through meta.
+    static func block(_ id: String, member: String) async {
+        guard var c = ChannelStore.shared.channel(id), isMine(id) else { return }
+        var b = c.blocked ?? []
+        if !b.contains(member) { b.append(member) }
+        c.blocked = b
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+    }
     // A file reference of a post (§5.1).
     static func fileRef(_ a: Attachment) -> [String: Any] {
         var f: [String: Any] = ["type": a.kind == "image" || a.kind == "video" || a.kind == "audio" || a.kind == "audiofile" ? a.kind : "file",
@@ -64,7 +116,7 @@ extension ChannelCreator {
 
     // A post with files (and a caption), or a poll; shown at once, then published.
     static func publishItem(_ id: String, text: String, files: [Attachment] = [], poll: PollSpec? = nil) async -> Bool {
-        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return false }
+        guard var c = ChannelStore.shared.channel(id), isStaff(c) else { return false }
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         let expiration = c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))
         var item: [String: Any] = ["t": "post"]
@@ -72,32 +124,32 @@ extension ChannelCreator {
         if !body.isEmpty { item["text"] = body }
         if !files.isEmpty { item["files"] = files.map(fileRef) }
         if let poll { item["poll"] = poll.dict }
-        guard let w = wrapItem(c, o, content: jsonString(item), at: t, expiration: expiration) else { return false }
-        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: id, poll: poll?.json))
+        guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: expiration) else { return false }
+        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json))
         ChannelStore.shared.upsert(c)
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }
 
     // One post's comments closed or opened again, for every reader.
     static func setPostComments(_ id: String, postId: String, open: Bool) async {
-        guard var c = ChannelStore.shared.channel(id), let o = own(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
         c.posts[i].commentsClosed = !open
         ChannelStore.shared.upsert(c)
         let t = ChannelEngine.now()
-        guard let w = wrapItem(c, o, content: jsonString(["t": "comments", "post": postId, "open": open]), at: t,
+        guard let w = staffWrap(c, content: jsonString(["t": "comments", "post": postId, "open": open]), at: t,
                                expiration: c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))) else { return }
         _ = await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer))
     }
 
     // The author closes its poll for everyone.
     static func closePoll(_ id: String, postId: String) async {
-        guard var c = ChannelStore.shared.channel(id), let o = own(id), let i = c.posts.firstIndex(where: { $0.id == postId }),
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }),
               var spec = PollSpec.parse(json: c.posts[i].poll) else { return }
         let t = ChannelEngine.now()
         spec.closedAt = t
         c.posts[i].poll = spec.json
         ChannelStore.shared.upsert(c)
-        guard let w = wrapItem(c, o, content: jsonString(["t": "poll_close", "target": postId]), at: t,
+        guard let w = staffWrap(c, content: jsonString(["t": "poll_close", "target": postId]), at: t,
                                expiration: c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))) else { return }
         _ = await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer))
     }

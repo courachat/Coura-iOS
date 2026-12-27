@@ -261,3 +261,64 @@ struct ChannelRequestsView: View {
         }
     }
 }
+
+// The creator's member list (§7.1): each pseudonym, administrators marked; a tap names or removes
+// an administrator, or blocks the member.
+struct ChannelMembersView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var members: [OwnMember] = []
+    @State private var selected: String?
+
+    var body: some View {
+        let c = store.channel(channelId)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text("Members").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+            }
+            .padding(.horizontal, 4).padding(.vertical, 4)
+            .background(Palette.bgDark2)
+            Divider().overlay(Palette.border)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(members, id: \.pk) { m in
+                        let admin = (c?.admins ?? []).contains { $0.pk == m.pk && $0.until == nil }
+                        let blocked = (c?.blocked ?? []).contains(m.pk)
+                        HStack(spacing: 12) {
+                            ProfileAvatar(id: m.pk, name: roomPseudonym(m.pk), size: 40, fontSize: 14)
+                            Text(roomPseudonym(m.pk)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
+                            Spacer()
+                            if admin {
+                                Text("Admin").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue.opacity(0.12)))
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
+                        .onTapGesture { selected = m.pk }
+                    }
+                }
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { members = ChannelCreator.own(channelId)?.members ?? [] }
+        .overlay {
+            if let pk = selected {
+                let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
+                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin"), ("block", "Block")], danger: ["block"],
+                                 onClose: { selected = nil }) { id in
+                    selected = nil
+                    if id == "admin" { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
+                    if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
+                }
+            }
+        }
+    }
+}

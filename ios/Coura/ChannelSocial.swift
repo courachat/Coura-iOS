@@ -281,7 +281,7 @@ struct ChannelCommentsView: View {
     var body: some View {
         let c = store.channel(channelId)
         let p = c?.posts.first { $0.id == postId }
-        let all = social.comments(channelId, post: postId)
+        let all = social.comments(channelId, post: postId).filter { !(c?.blocked ?? []).contains($0.author) }
         let tops = all.filter { cm in cm.replyTo == nil || !all.contains { $0.id == cm.replyTo } }
         VStack(spacing: 0) {
             HStack(spacing: 0) {

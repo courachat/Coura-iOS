@@ -23,6 +23,9 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var commentsClosed: Bool? = nil
 }
 
+// An administrator (§5.7): a member's pseudonym the creator lets post, from when, until when.
+struct ChannelAdmin: Codable, Equatable { var pk: String; var from: Int64; var until: Int64?; var name: String? }
+
 struct ChannelRec: Codable, Identifiable, Equatable {
     let id: String                     // channel_pk hex
     var name: String
@@ -54,7 +57,13 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var reactionSet: [String]? = nil
     var staffPk: String? = nil
     var picture: Attachment? = nil
+    var admins: [ChannelAdmin]? = nil
+    var blocked: [String]? = nil
+    // The permanent link the creator gave this member as an administrator.
+    var adminLink: String? = nil
     var isRoom: Bool { endsAt != nil }
+    func adminAt(_ pk: String, _ t: Int64) -> Bool { (admins ?? []).contains { $0.pk == pk && $0.from <= t && ($0.until.map { t < $0 } ?? true) } }
+    var iAmAdmin: Bool { (admins ?? []).contains { $0.pk == memberPk && $0.until == nil } }
     var lastActivity: Int64 { posts.filter { !$0.deleted }.map(\.ts).max() ?? createdAt }
     var lastPreview: String {
         guard let p = posts.filter({ !$0.deleted }).max(by: { $0.ts < $1.ts }) else { return "" }
@@ -265,6 +274,12 @@ enum ChannelEngine {
                     var a = c.atts ?? [:]; a[String(g)] = att + "|" + String(day); c.atts = a
                 }
             case "refused": c.joinState = "refused"
+            // Named administrator (§5.6): the permanent link to share; meta says the rest.
+            case "admin", "permanent":
+                c.adminLink = item["link"] as? String
+            case "unadmin":
+                c.adminLink = nil
+                if var a = c.admins, let i = a.firstIndex(where: { $0.pk == c.memberPk }) { a[i].until = (item["until"] as? NSNumber)?.int64Value ?? now(); c.admins = a }
             // The creator's private answer (§5.8).
             case "dm":
                 let text = String((item["text"] as? String ?? "").prefix(4000))
@@ -299,8 +314,12 @@ enum ChannelEngine {
                 guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: e) else { continue }
                 tagToKey[tag] = ck.encKey
                 tagGen[tag] = k.g
-                // Only the channel's weekly outer key writes there (§4.2b); in a room everyone writes.
-                if !c.isRoom { tagAuthors[tag] = try? couraChannelStaffOuterPubkey(staffPkHex: id, tagKey: ck.tagKey, epoch: e) }
+                // Only the staff's weekly outer keys write there (§4.2b): the channel and its
+                // administrators; in a room everyone writes.
+                if !c.isRoom {
+                    let staff = [id] + (c.admins ?? []).map { $0.pk }
+                    tagAuthors[tag] = staff.compactMap { try? couraChannelStaffOuterPubkey(staffPkHex: $0, tagKey: ck.tagKey, epoch: e) }.joined(separator: ",")
+                }
             }
         }
         let tags = Array(tagToKey.keys)
@@ -308,7 +327,7 @@ enum ChannelEngine {
         for chunk in stride(from: 0, to: tags.count, by: 10) {
             let part = Array(tags[chunk..<min(chunk + 10, tags.count)])
             var f: [String: Any] = ["kinds": [1059], "#h": part, "limit": 500]
-            let authors = part.compactMap { tagAuthors[$0] }
+            let authors = part.compactMap { tagAuthors[$0] }.flatMap { $0.split(separator: ",").map(String.init) }
             if !authors.isEmpty { f["authors"] = authors }
             events += await pool(c.relays).query(f, timeout: 8)
         }
@@ -317,6 +336,12 @@ enum ChannelEngine {
             guard let tag = (e["tags"] as? [[String]])?.first(where: { $0.first == "h" && $0.count > 1 })?[1], let key = tagToKey[tag],
                   let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: key),
                   Int64(inner.createdAt) <= nowT + day else { continue }
+            // An administrator's item, while it was one (§5.7).
+            if inner.pubkey != id, !c.isRoom, c.adminAt(inner.pubkey, Int64(inner.createdAt)),
+               let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
+               ["post", "edit", "delete", "comments", "block"].contains(item["t"] as? String ?? "") {
+                inners.append(inner); continue
+            }
             if inner.pubkey != id {
                 // A room member: attested for this key by the channel (§7.4, §15); before the end only.
                 guard c.isRoom, Int64(inner.createdAt) < (c.endsAt ?? 0), let g = tagGen[tag],
@@ -351,6 +376,12 @@ enum ChannelEngine {
                 c.reactionsOpen = item["reactions"] as? Bool ?? true
                 c.reactionSet = item["reaction_set"] as? [String]
                 if let s = item["staff"] as? String { c.staffPk = s }
+                c.admins = ((item["admins"] as? [[String: Any]]) ?? []).compactMap { a in
+                    guard let pk = a["pk"] as? String else { return nil }
+                    return ChannelAdmin(pk: pk, from: (a["from"] as? NSNumber)?.int64Value ?? 0, until: (a["until"] as? NSNumber)?.int64Value,
+                                        name: (a["name"] as? String).map { String($0.prefix(32)) })
+                }
+                if let b = item["blocked"] as? [String] { c.blocked = b }
                 if let pic = item["picture"] as? [String: Any] {
                     if let a = attachment(pic), a.url != c.picture?.url { c.picture = a }
                 } else { c.picture = nil }
@@ -375,8 +406,13 @@ enum ChannelEngine {
                 if let pl = item["poll"] as? [String: Any] { c.posts[i].poll = PollSpec.parse(pl)?.json }
                 c.posts[i].editedAt = at
             // The creator closes or opens one post's comments; its author closes a poll.
+            case "block":
+                guard let m = item["member"] as? String, m != id, !c.adminAt(m, at) else { continue }
+                var b = c.blocked ?? []
+                if !b.contains(m) { b.append(m) }
+                c.blocked = b
             case "comments":
-                guard inner.pubkey == id, let target = item["post"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
+                guard inner.pubkey == id || c.adminAt(inner.pubkey, at), let target = item["post"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
                 c.posts[i].commentsClosed = item["open"] as? Bool == false
             case "poll_close":
                 guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
@@ -535,10 +571,33 @@ struct ChannelView: View {
     @State private var showInbox = false
 
     private var mine: Bool { ChannelCreator.isMine(channelId) }
+    // The creator or a current administrator: writes, manages posts (§5.7).
+    private var staff: Bool { store.channel(channelId).map(ChannelCreator.isStaff) ?? false }
+    @State private var showMembers = false
 
     var body: some View {
+        decorated(main)
+            .overlay { overlays }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        }
+    }
+
+    private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
+        let commentsOn = c?.commentsOpen ?? true
+        var items: [(String, String)] = []
+        if mine || c?.adminLink != nil { items.append(("share", "Share the link")) }
+        if staff { items.append(("file", "Files")) }
+        if mine && c?.isRoom != true { items += [("inbox", "Messages"), ("members", "Members")] }
+        items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
+        if mine && c?.isRoom != true { items.append(("comments", commentsOn ? "Close comments" : "Open comments")) }
+        if mine { items.append(("approve", "Approve new subscribers")) } else { items.append(("leave", "Leave channel")) }
+        return items
+    }
+
+    private var main: some View {
         let c = store.channel(channelId)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
@@ -579,8 +638,8 @@ struct ChannelView: View {
                 .refreshable { await ChannelEngine.sync(channelId) }
             }
             .background(ChatBackground().ignoresSafeArea())
-            // The creator writes here (Android ChatInputBar "Post…"), with files and polls.
-            if mine {
+            // The creator and administrators write here (Android ChatInputBar "Post…"), with files and polls.
+            if staff {
                 HStack(spacing: 4) {
                     Button { picking = true } label: {
                         Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
@@ -612,12 +671,17 @@ struct ChannelView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func decorated<V: View>(_ v: V) -> some View {
+        v
         .task {
             store.markRead(channelId); Notifier.shared.openConversation = channelId
             if mine { await ChannelCreator.admit(channelId); await ChannelSocial.sync(channelId) } else { await ChannelEngine.sync(channelId) }
         }
         .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
+        .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }
@@ -653,72 +717,68 @@ struct ChannelView: View {
             sendDocuments(urls)
         }
         .onDisappear { if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil } }
-        .overlay {
-            if menu {
-                let commentsOn = c?.commentsOpen ?? true
-                DropdownMenuView(items: (mine ? [("share", "Share the link"), ("file", "Files")] + (c?.isRoom == true ? [] : [("inbox", "Messages")]) : [])
-                                 + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
-                                 + (mine && c?.isRoom != true ? [("comments", commentsOn ? "Close comments" : "Open comments")] : [])
-                                 + (mine ? [("approve", "Approve new subscribers")] : [])
-                                 + (mine ? [] : [("leave", "Leave channel")]),
-                                 danger: ["leave"], onClose: { menu = false }) { id in
-                    menu = false
-                    if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
-                    if id == "file" { importing = true }
-                    if id == "inbox" { showInbox = true }
-                    if id == "approve" { let on = ChannelCreator.own(channelId)?.approve != true; if on { Toast.shared.show("People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.") }; Task { await ChannelCreator.setApproval(channelId, on: on) } }
-                    if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
-                    if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
-                    if id == "leave" { confirmLeave = true }
-                }
-            }
-            if let p = postMenu {
-                let poll = PollSpec.parse(json: p.poll)
-                DropdownMenuView(items: [("delete", "Delete")]
-                                 + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
-                                 + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : []),
-                                 danger: ["delete"], onClose: { postMenu = nil }) { id in
-                    postMenu = nil
-                    if id == "delete" { deleteAsk = p.id }
-                    if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
-                    if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
-                }
-            }
-            if let p = reacting, let c {
-                ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.3).ignoresSafeArea().onTapGesture { reacting = nil }
-                    HStack(spacing: 0) {
-                        ForEach(ChannelSocial.reactions(c), id: \.self) { e in
-                            Text(e).font(.system(size: 26)).padding(.horizontal, 6).padding(.vertical, 8)
-                                .onTapGesture {
-                                    reacting = nil
-                                    let current = social.reactions(channelId, post: p.id)[ChannelSocial.me(c)]?.e
-                                    Task { await ChannelSocial.react(channelId, post: p.id, emoji: current == e ? "" : e) }
-                                }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .background(Capsule().fill(Palette.bgDark2))
-                    .padding(.bottom, 80)
-                }
-            }
-            if let pid = deleteAsk {
-                DeleteConfirmDialog(title: "Delete this post?", onCancel: { deleteAsk = nil }) {
-                    deleteAsk = nil
-                    Task { await ChannelCreator.deletePost(channelId, postId: pid) }
-                }
-            }
-            if confirmLeave {
-                DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
-                    confirmLeave = false
-                    Task { await ChannelEngine.leave(channelId) }
-                    ChannelSocialStore.shared.forget(channelId)
-                    dismiss()
-                }
+    }
+
+    @ViewBuilder private var overlays: some View {
+        let c = store.channel(channelId)
+        if menu {
+            let commentsOn = c?.commentsOpen ?? true
+            DropdownMenuView(items: menuItems(c),
+                             danger: ["leave"], onClose: { menu = false }) { id in
+                menu = false
+                if id == "share" { sharing = ChannelCreator.permanentLink(channelId) ?? c?.adminLink }
+                if id == "members" { showMembers = true }
+                if id == "file" { importing = true }
+                if id == "inbox" { showInbox = true }
+                if id == "approve" { let on = ChannelCreator.own(channelId)?.approve != true; if on { Toast.shared.show("People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.") }; Task { await ChannelCreator.setApproval(channelId, on: on) } }
+                if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
+                if id == "comments" { Task { await ChannelCreator.setComments(channelId, open: !commentsOn) } }
+                if id == "leave" { confirmLeave = true }
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        if let p = postMenu {
+            let poll = PollSpec.parse(json: p.poll)
+            DropdownMenuView(items: [("delete", "Delete")]
+                             + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
+                             + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : []),
+                             danger: ["delete"], onClose: { postMenu = nil }) { id in
+                postMenu = nil
+                if id == "delete" { deleteAsk = p.id }
+                if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
+                if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
+            }
+        }
+        if let p = reacting, let c {
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.3).ignoresSafeArea().onTapGesture { reacting = nil }
+                HStack(spacing: 0) {
+                    ForEach(ChannelSocial.reactions(c), id: \.self) { e in
+                        Text(e).font(.system(size: 26)).padding(.horizontal, 6).padding(.vertical, 8)
+                            .onTapGesture {
+                                reacting = nil
+                                let current = social.reactions(channelId, post: p.id)[ChannelSocial.me(c)]?.e
+                                Task { await ChannelSocial.react(channelId, post: p.id, emoji: current == e ? "" : e) }
+                            }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .background(Capsule().fill(Palette.bgDark2))
+                .padding(.bottom, 80)
+            }
+        }
+        if let pid = deleteAsk {
+            DeleteConfirmDialog(title: "Delete this post?", onCancel: { deleteAsk = nil }) {
+                deleteAsk = nil
+                Task { await ChannelCreator.deletePost(channelId, postId: pid) }
+            }
+        }
+        if confirmLeave {
+            DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+                confirmLeave = false
+                Task { await ChannelEngine.leave(channelId) }
+                ChannelSocialStore.shared.forget(channelId)
+                dismiss()
+            }
         }
     }
 
@@ -728,7 +788,7 @@ struct ChannelView: View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 if let spec = PollSpec.parse(json: p.poll) {
-                    PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: mine,
+                    PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
                              shuffleSeed: p.id + ChannelSocial.me(c)) { choices, other, text in
                         Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
                     }
@@ -761,7 +821,7 @@ struct ChannelView: View {
             }
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
             .onLongPressGesture(minimumDuration: 0.4) {
-                if mine { postMenu = p } else if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" { reacting = p }
+                if mine || (staff && p.author == c.memberPk) { postMenu = p } else if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" { reacting = p }
             }
             HStack(spacing: 8) {
                 ChannelReactionRow(channel: c, post: p)

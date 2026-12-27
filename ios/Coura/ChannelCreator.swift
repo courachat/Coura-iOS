@@ -103,7 +103,13 @@ enum ChannelCreator {
     static func publishMeta(_ id: String) async {
         guard let c = ChannelStore.shared.channel(id), let o = own(id) else { return }
         var meta: [String: Any] = ["t": "meta", "name": c.name, "about": c.about, "retention": c.retention, "since": c.since,
-                                   "comments": o.commentsOpen, "reactions": c.reactionsOpen ?? true, "blocked": [String](), "admins": [[String: Any]](),
+                                   "comments": o.commentsOpen, "reactions": c.reactionsOpen ?? true, "blocked": c.blocked ?? [String](),
+                                   "admins": (c.admins ?? []).map { a -> [String: Any] in
+                                       var d: [String: Any] = ["pk": a.pk, "from": a.from]
+                                       if let u = a.until { d["until"] = u }
+                                       if let n = a.name { d["name"] = n }
+                                       return d
+                                   },
                                    "staff": o.staffPk]
         if !c.relays.isEmpty { meta["relays"] = c.relays }
         if let pic = c.picture, pic.url != nil { meta["picture"] = fileRef(pic) }
@@ -156,14 +162,14 @@ enum ChannelCreator {
         return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
     }
 
-    // Deleting one's own post for every reader (§5.2).
+    // Deleting a post for every reader (§5.2): the creator any, an administrator its own.
     static func deletePost(_ id: String, postId: String) async {
-        guard var c = ChannelStore.shared.channel(id), let o = own(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
+        guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
         c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
         ChannelStore.shared.upsert(c)
         let t = ChannelEngine.now()
-        guard let w = wrapItem(c, o, content: jsonString(["t": "delete", "target": postId]), at: t,
-                           expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
+        guard let w = staffWrap(c, content: jsonString(["t": "delete", "target": postId]), at: t,
+                                expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
         _ = await pool(c).publish(Publisher.eventJson(w.outer))
     }
 
