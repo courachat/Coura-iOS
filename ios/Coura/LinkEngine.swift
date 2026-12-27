@@ -87,6 +87,9 @@ final class LinkEngine: ObservableObject {
     func reset() { convs = []; invites = []; save() }
 
     func conv(_ id: String) -> LinkConv? { convs.first { $0.id == id } }
+    // Names a link contact announced: (conversation, previous name, new name).
+    private var nameChanges: [(String, String, String)] = []
+    func takeNameChanges() -> [(String, String, String)] { defer { nameChanges = [] }; return nameChanges }
     private func update(_ c: LinkConv) { if let i = convs.firstIndex(where: { $0.id == c.id }) { convs[i] = c; save() } }
 
     static func ns(_ conv: String) -> String { "link/" + conv }
@@ -395,9 +398,26 @@ final class LinkEngine: ObservableObject {
                 if !c.handshakeConfirmed { c.handshakeConfirmed = true; update(c) }
                 return
             }
+            // This contact's photo and name for me ("My profile for this contact" on their side):
+            // never a message, only how the conversation shows.
+            if type == "link_photo_set" {
+                let data = j["data"] as? String ?? ""
+                let pure = data.components(separatedBy: "base64,").last ?? data
+                ProfilePhotos.shared.setStored(convId, jpeg: Data(base64Encoded: pure))
+                return
+            }
+            if type == "link_photo_removed" { ProfilePhotos.shared.setStored(convId, jpeg: nil); return }
+            if type == "link_name_set" {
+                let name = Self.sanitize(j["data"] as? String ?? "")
+                if !name.isEmpty && name != c.declaredName {
+                    nameChanges.append((convId, c.declaredName, name))
+                    c.declaredName = name; update(c)
+                }
+                return
+            }
             if type == "wake_info" || type == "link_preview_update" || type.hasPrefix("link_") { return }
             if type == "clear_conv" { out.cleared.append(convId); return }
-            if ["deleted", "edited", "react", "pin", "poll_vote", "poll_close"].contains(type) {
+            if ["deleted", "edited", "react", "pin", "poll_vote", "poll_close", "conversation-ttl-update"].contains(type) {
                 out.controls.append(Inbox.Control(from: convId, type: type, body: j, ts: ts)); return
             }
             if j["isDeliveryReceipt"] as? Bool == true { if let id = j["messageId"] as? String { out.delivered.append(id) }; return }

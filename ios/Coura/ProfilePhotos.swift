@@ -58,6 +58,9 @@ final class ProfilePhotos: ObservableObject {
         version += 1
     }
 
+    // A photo kept as it is (a link contact's, or the one I sent to it).
+    func setStored(_ id: String, jpeg: Data?) { save(id, jpeg) }
+
     // Centered square, at most 1024 px, JPEG 85 % (Android compressForUpload).
     static func compress(_ image: UIImage, maxSide: CGFloat = 1024, quality: CGFloat = 0.85) -> Data? {
         let w = image.size.width * image.scale, h = image.size.height * image.scale

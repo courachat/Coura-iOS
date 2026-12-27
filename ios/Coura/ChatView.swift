@@ -489,7 +489,7 @@ struct ChatView: View {
         replyTarget = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        let ttl = ChatPrefs.defaultTtl
+        let ttl = chats.effectiveTtl(peerId)
         let peer = peerId
         let store = account.store
         ProfilePhotos.shared.sendTo(peer, account: account, chats: chats)
@@ -518,7 +518,7 @@ struct ChatView: View {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        let ttl = ChatPrefs.defaultTtl
+        let ttl = chats.effectiveTtl(peerId)
         let text = spec.fallbackText
         chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }, poll: spec.json), peer: peerId)
         let peer = peerId, store = account.store
@@ -555,7 +555,7 @@ struct ChatView: View {
         if !caption.isEmpty { draft = "" }
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        let ttl = ChatPrefs.defaultTtl
+        let ttl = chats.effectiveTtl(peerId)
         let key = keyMode.key, peer = peerId, store = account.store
         Task {
             // Same metadata removal as any photo sent.
@@ -592,7 +592,7 @@ struct ChatView: View {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         // Settings → Chats → Disappearing messages: the delay travels with the message.
-        let ttl = ChatPrefs.defaultTtl
+        let ttl = chats.effectiveTtl(peerId)
         chats.add(.init(id: msgId, text: keyed == nil ? text : "", ts: ts, sent: true, status: "sending", replyTo: replyTo,
                         expiresAt: ttl.map { ts + $0 * 1000 }, preview: keyed == nil ? preview : nil, keyed: keyed), peer: peerId)
         // My profile photo goes along (or its removal), as the privacy setting says.
@@ -634,6 +634,7 @@ struct ChatHeader: View {
     var onContactInfo: () -> Void = {}
     var onMenu: () -> Void = {}
     var onCall: () -> Void = {}
+    @EnvironmentObject var chats: ChatStore
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onBack) {
@@ -644,8 +645,15 @@ struct ChatHeader: View {
             // Avatar and name open the contact info, as on Android.
             HStack(spacing: 0) {
                 ProfileAvatar(id: peerId, name: name, size: 40, fontSize: 16)
-                Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
-                    .lineLimit(1).padding(.leading, 12)
+                // The delay in force here, always in view while writing (Android DisappearingSubtitle).
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    if let ttl = chats.effectiveTtl(peerId) {
+                        Text("⏱ " + String(localized: String.LocalizationValue(ChatPrefs.ttlLabel(ttl)), bundle: AppLanguage.bundle))
+                            .font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    }
+                }
+                .padding(.leading, 12)
                 Spacer()
             }
             .contentShape(Rectangle())

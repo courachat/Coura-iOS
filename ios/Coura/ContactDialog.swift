@@ -34,12 +34,16 @@ struct ContactDialog: View {
                         .accessibilityIdentifier("contactName")
                 }
                 .padding(.top, 20)
+                // A link contact has no COURA ID to show (its conversation id is internal).
+                if !LinkEngine.isLink(prefillId) {
                 field {
                     TextField("", text: $id, prompt: Text("COURA ID (e.g. ABC-DEF-GHI)").foregroundColor(Palette.textMuted))
                         .font(mono(15)).kerning(1).foregroundStyle(existingName != nil ? Palette.textMuted : Palette.textWhite)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .disabled(existingName != nil)
                         .onChange(of: id) { _, v in
+                            // A rename keeps the id exactly as it is.
+                            guard existingName == nil else { return }
                             let raw = String(v.filter { $0.isLetter || $0.isNumber }.uppercased().prefix(9))
                             let formatted = raw.count <= 3 ? raw
                                 : raw.count <= 6 ? "\(raw.prefix(3))-\(raw.dropFirst(3))"
@@ -49,6 +53,7 @@ struct ContactDialog: View {
                         }
                 }
                 .padding(.top, 12)
+                }
                 if !error.isEmpty {
                     Text(error).font(roboto(12)).foregroundStyle(Palette.danger).padding(.top, 6)
                 }

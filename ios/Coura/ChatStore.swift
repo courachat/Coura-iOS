@@ -47,6 +47,9 @@ final class ChatStore: ObservableObject {
         var started: Bool? = nil
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
+        // This conversation's own disappearing delay (seconds, ChatPrefs.ttlNever = off); nil follows
+        // Settings → Chats (Android ConversationEntity.messageTtl).
+        var ttl: Int64? = nil
         var pins: [String: Pin]? = nil
         // Pinned messages still pinned, newest pin first.
         func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
@@ -156,6 +159,21 @@ final class ChatStore: ObservableObject {
         conversations[i].pins = all
         save()
         return true
+    }
+
+    // The delay in force here (its own, else Settings → Chats'), ChatPrefs.ttlNever when off.
+    func ttlSetting(_ peer: String) -> Int64 {
+        conversation(peer)?.ttl ?? (UserDefaults.standard.object(forKey: ChatPrefs.ttlKey) as? Int64 ?? ChatPrefs.ttlNever)
+    }
+    // What a new message carries: the delay, or nil when messages do not disappear.
+    func effectiveTtl(_ peer: String) -> Int64? {
+        let v = ttlSetting(peer)
+        return v >= 1 && v < ChatPrefs.ttlNever ? v : nil
+    }
+    func setTtl(_ ttl: Int64?, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        conversations[i].ttl = ttl
+        save()
     }
 
     // A neutral line at the end of the conversation (never unread, never the list preview).

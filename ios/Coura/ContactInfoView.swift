@@ -13,6 +13,8 @@ struct ContactInfoView: View {
     @State private var showClear = false
     @State private var showLooks = false
     @State private var showVoice = false
+    @State private var showTtl = false
+    @State private var showMyProfile = false
     // The voice in force here: its own, else the general one.
     private var voiceLabel: String {
         switch VoiceDisguise.mode(for: peerId) { case VoiceDisguise.low: return "Low voice"; case VoiceDisguise.high: return "High voice"
@@ -41,12 +43,14 @@ struct ContactInfoView: View {
                     ProfileAvatar(id: peerId, name: name, size: 96, fontSize: 32).padding(.top, 32)
                     Text(name).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
                         .onTapGesture { showRename = true }
-                    Text(peerId).font(mono(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                    if !LinkEngine.isLink(peerId) {
+                        Text(peerId).font(mono(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                    }
                     HStack(spacing: 24) {
                         QuickAction(icon: "ic_chats", label: "Message") { onMessage(peerId) }
                             .accessibilityIdentifier("info-message")
-                        QuickAction(icon: "ic_calls", label: "Audio")
-                        QuickAction(icon: "ic_videocam", label: "Video")
+                        QuickAction(icon: "ic_calls", label: "Audio") { CallSession.shared.start(peer: peerId, type: "audio") }
+                        QuickAction(icon: "ic_videocam", label: "Video") { CallSession.shared.start(peer: peerId, type: "video") }
                     }
                     .padding(.top, 28)
                     Spacer().frame(height: 12)
@@ -63,6 +67,8 @@ struct ContactInfoView: View {
         .background(Palette.infoPage.ignoresSafeArea())
         .navigationDestination(isPresented: $showLooks) { BubbleWallpaperView(convId: peerId) }
         .navigationDestination(isPresented: $showVoice) { VoiceDisguiseView(convId: peerId) }
+        .navigationDestination(isPresented: $showTtl) { ConversationTtlView(peerId: peerId) }
+        .navigationDestination(isPresented: $showMyProfile) { MyProfileForContactView(convId: peerId) }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $forwardCard) {
             ForwardView(texts: [shareCardText], onDismiss: { forwardCard = false })
@@ -105,14 +111,32 @@ struct ContactInfoView: View {
     private func chatCards(conv: ChatStore.Conversation?, blocked: Bool) -> some View {
         let muted = conv?.isMuted ?? false
         Group {
+                    // A link contact: how it appears here, and how I appear to it.
+                    if LinkEngine.isLink(peerId) {
+                        let declared = LinkEngine.shared.conv(peerId)?.declaredName ?? ""
+                        InfoSectionTitle(text: "Contact")
+                        InfoCard {
+                            ActionRow(icon: "coura_edit", label: "Rename") { showRename = true }
+                            if !declared.isEmpty && conv?.name != declared {
+                                InfoRowDivider()
+                                ActionRow(icon: "mo_restart_alt", label: "Reset name") { chats.saveContact(id: peerId, name: declared) }
+                            }
+                            InfoRowDivider()
+                            ActionRow(icon: "mo_person", label: "My profile for this contact") { showMyProfile = true }
+                                .accessibilityIdentifier("info-link-profile")
+                        }
+                    }
                     InfoSectionTitle(text: "Chat")
                     InfoCard {
                         ActionRow(icon: muted ? "ic_bell_off" : "ic_bell", label: muted ? "Unmute" : "Mute") {
                             chats.setMuted(!muted, peer: peerId)
                         }
                         InfoRowDivider()
-                        ValueActionRow(icon: "mo_timer", label: "Disappearing messages", value: "Off", labelSize: 16, valueSize: 13,
+                        ValueActionRow(icon: "mo_timer", label: "Disappearing messages", value: ChatPrefs.ttlLabel(chats.ttlSetting(peerId)), labelSize: 16, valueSize: 13,
                                        valueColor: Palette.textMuted)
+                            .contentShape(Rectangle())
+                            .onTapGesture { showTtl = true }
+                            .accessibilityIdentifier("info-ttl")
                         ValueActionRow(icon: "mo_record_voice_over", label: "Disguise my voice", value: voiceLabel, labelSize: 17, valueSize: 15,
                                        valueColor: Palette.settingsSubText)
                             .onTapGesture { showVoice = true }

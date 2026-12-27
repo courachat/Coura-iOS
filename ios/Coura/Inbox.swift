@@ -180,6 +180,9 @@ final class Inbox: ObservableObject {
                  "call-link-request", "call-link-approved", "call-link-denied", "call-link-cancel",
                  "group-call-join", "group-offer", "group-answer", "group-ice-candidate", "group-call-leave":
                 callSignals.append((env.from, env.payload))
+            // This conversation's disappearing delay, chosen by the peer.
+            case "conversation-ttl-update":
+                controls.append(Control(from: env.from, type: "conversation-ttl-update", body: env.payload, ts: ts))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:

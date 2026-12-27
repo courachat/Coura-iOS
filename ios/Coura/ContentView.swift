@@ -65,6 +65,17 @@ struct SessionRunner: ViewModifier {
     // message received from that sender in their conversation; a reaction, any message of it.
     // True once handled (or impossible), false while its message is missing.
     private func apply(_ c: Inbox.Control) -> Bool {
+        // The peer chose this conversation's delay: a neutral line when it changes ("-1" alone,
+        // "follow your default", is always followed by the actual delay).
+        if c.type == "conversation-ttl-update" {
+            guard chats.conversation(c.from) != nil else { return true }
+            let received = (c.body["messageTtl"] as? NSNumber)?.int64Value ?? -1
+            let after: Int64? = received < 0 ? nil : received
+            let before = chats.conversation(c.from)?.ttl
+            chats.setTtl(after, peer: c.from)
+            if let after, after != before { chats.addNotice(ConversationTtl.notice(after, by: chats.conversation(c.from)?.name ?? c.from), peer: c.from) }
+            return true
+        }
         let at = (c.body["at"] as? NSNumber)?.int64Value ?? c.ts
         // Group instructions: from a member of that group, about a message of it (their own for an
         // edit or a deletion).
@@ -179,6 +190,14 @@ struct SessionRunner: ViewModifier {
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
                     // Link conversations: their own channels; a new one shows under the declared name.
                     inbox.absorb(await LinkEngine.shared.poll())
+                    // A link contact changed the name it shows me: the conversation follows unless I
+                    // renamed it myself; a permanent line says so (never a notification).
+                    for (cid, old, new) in LinkEngine.shared.takeNameChanges() {
+                        if let conv = chats.conversation(cid) {
+                            if conv.name == old || conv.name == String(localized: "Contact", bundle: AppLanguage.bundle) { chats.saveContact(id: cid, name: new) }
+                            chats.addNotice(String(localized: "This contact changed their display name.", bundle: AppLanguage.bundle), peer: cid)
+                        }
+                    }
                     for c in LinkEngine.shared.takeEstablished() {
                         chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : c.declaredName)
                     }
