@@ -576,6 +576,11 @@ struct NewRoomView: View {
     @State private var voice = true
     @State private var approve = false
     @State private var creating = false
+    // An end chosen with "+" (seconds), between 1 hour and 30 days from now; nil: a duration above.
+    @State private var customEnd: Int64?
+    @State private var pickingEnd = false
+    @State private var askMax = false
+    @State private var maxDraft = ""
     private let durations: [(Int64, LocalizedStringKey)] = [(6 * 3600, "6 hours"), (86_400, "24 hours"), (7 * 86_400, "7 days"), (15 * 86_400, "15 days"), (30 * 86_400, "30 days")]
 
     var body: some View {
@@ -606,13 +611,19 @@ struct NewRoomView: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
                 InfoSectionTitle(text: "Room lifetime")
-                InfoCard { chips(durations.map { ($0.0, $0.1) }, selected: duration) { duration = $0 }.padding(14) }
+                InfoCard {
+                    chips(durations.map { ($0.0, $0.1) }, selected: customEnd == nil ? duration : -1,
+                          custom: customEnd.map { String(format: String(localized: "Until %@", bundle: AppLanguage.bundle), endLabel($0)) },
+                          onCustom: { pickingEnd = true }) { duration = $0; customEnd = nil }
+                    .padding(14)
+                }
                 InfoSectionTitle(text: "Participants")
                 InfoCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Maximum number").font(roboto(15)).foregroundStyle(Palette.textWhite)
                         chips([(0, "No limit"), (5, "5"), (10, "10"), (20, "20"), (50, "50")].map { (Int64($0.0), LocalizedStringKey($0.1)) },
-                              selected: Int64(maxMembers)) { maxMembers = Int($0) }
+                              selected: Int64(maxMembers), custom: [0, 5, 10, 20, 50].contains(maxMembers) ? nil : String(maxMembers),
+                              onCustom: { maxDraft = maxMembers > 0 ? String(maxMembers) : ""; askMax = true }) { maxMembers = Int($0) }
                     }
                     .padding(14)
                     Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 14)
@@ -630,6 +641,30 @@ struct NewRoomView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $pickingEnd) {
+            RoomEndPicker(initial: customEnd.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date().addingTimeInterval(2 * 86_400)) { d in
+                pickingEnd = false
+                guard let d else { return }
+                let end = Int64(d.timeIntervalSince1970), now = Int64(Date().timeIntervalSince1970)
+                if end - now < 3600 || end - now > 30 * 86_400 { Toast.shared.show(String(localized: "Choose an end between 1 hour and 30 days from now.", bundle: AppLanguage.bundle)) }
+                else { customEnd = end }
+            }
+            .presentationDetents([.medium])
+        }
+        // A number of one's own: the creator counts, so at least 2 (Android).
+        .alert(String(localized: "Maximum number", bundle: AppLanguage.bundle), isPresented: $askMax) {
+            TextField(String(localized: "E.g. 8", bundle: AppLanguage.bundle), text: Binding(get: { maxDraft }, set: { maxDraft = String($0.filter(\.isNumber).prefix(7)) }))
+                .keyboardType(.numberPad)
+            Button(String(localized: "Cancel", bundle: AppLanguage.bundle), role: .cancel) {}
+            Button(String(localized: "OK", bundle: AppLanguage.bundle)) { if let n = Int(maxDraft), n >= 2 { maxMembers = n } }
+        }
+    }
+
+    private func endLabel(_ secs: Int64) -> String {
+        let f = DateFormatter()
+        f.locale = AppLanguage.locale
+        f.setLocalizedDateFormatFromTemplate("dMMMjjmm")
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(secs)))
     }
 
     private func underlined(_ text: Binding<String>, _ hint: LocalizedStringKey, _ max: Int, size: CGFloat) -> some View {
@@ -641,15 +676,24 @@ struct NewRoomView: View {
         }
     }
 
-    private func chips(_ options: [(Int64, LocalizedStringKey)], selected: Int64, _ pick: @escaping (Int64) -> Void) -> some View {
+    // The choices, then "+" (Android RoomChoiceChips): the custom value shown on it once chosen.
+    private func chips(_ options: [(Int64, LocalizedStringKey)], selected: Int64, custom: String? = nil, onCustom: (() -> Void)? = nil,
+                       _ pick: @escaping (Int64) -> Void) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
             ForEach(options, id: \.0) { value, label in
-                Text(label).font(roboto(14, .medium)).foregroundStyle(selected == value ? .white : Palette.textWhite)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Capsule().fill(selected == value ? Palette.appAccent : Palette.surfaceBg2))
-                    .onTapGesture { pick(value) }
+                chip(Text(label), on: custom == nil && selected == value) { pick(value) }
+            }
+            if let onCustom {
+                chip(Text(verbatim: custom ?? "+"), on: custom != nil, action: onCustom)
             }
         }
+    }
+
+    private func chip(_ label: Text, on: Bool, action: @escaping () -> Void) -> some View {
+        label.font(roboto(14, .medium)).foregroundStyle(on ? .white : Palette.textWhite).lineLimit(1)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Capsule().fill(on ? Palette.appAccent : Palette.surfaceBg2))
+            .onTapGesture(perform: action)
     }
 
     private func switchRow(_ label: LocalizedStringKey, _ note: LocalizedStringKey?, _ on: Binding<Bool>) -> some View {
@@ -669,7 +713,8 @@ struct NewRoomView: View {
         creating = true
         Task {
             if let _ = await ChannelCreator.create(name: name.trimmingCharacters(in: .whitespaces), about: about.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                  retention: 5, comments: false, accountSk: sk, roomSecs: duration, maxMembers: maxMembers,
+                                                  retention: 5, comments: false, accountSk: sk,
+                                                  roomSecs: customEnd.map { max(3600, $0 - Int64(Date().timeIntervalSince1970)) } ?? duration, maxMembers: maxMembers,
                                                   share: share, voice: voice, approve: approve),
                let id = ChannelStore.shared.channels.last?.id {
                 onCreated(id)
@@ -678,6 +723,28 @@ struct NewRoomView: View {
                 Toast.shared.show(String(localized: "Could not create the room. Check your connection.", bundle: AppLanguage.bundle))
             }
         }
+    }
+}
+
+// Date then time, between 1 hour and 30 days from now (Android's date then time dialogs).
+private struct RoomEndPicker: View {
+    let initial: Date
+    let onDone: (Date?) -> Void
+    @State private var date = Date()
+    var body: some View {
+        VStack(spacing: 12) {
+            DatePicker("", selection: $date, in: Date().addingTimeInterval(3600)...Date().addingTimeInterval(30 * 86_400),
+                       displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.wheel).labelsHidden()
+            HStack {
+                Button { onDone(nil) } label: { Text("Cancel").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue) }
+                Spacer()
+                Button { onDone(date) } label: { Text("OK").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue) }
+            }
+            .padding(.horizontal, 24)
+        }
+        .padding(.vertical, 16)
+        .onAppear { date = initial }
     }
 }
 
