@@ -25,7 +25,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String) }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String), newChannel }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -143,7 +143,9 @@ struct MainView: View {
                 case .contactInfo(let id): ContactInfoView(peerId: id, onMessage: openChatFromInfo, onDeleted: { path = [] })
                 case .contactCard(let id): ContactInfoView(peerId: id, fromContacts: true, onMessage: openChatFromInfo, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
-                case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
+                case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] },
+                                                            onNewChannel: { path = [.newChannel] })
+                case .newChannel: NewChannelView(onCreated: { id in path = [.channel(id)] })
                 case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) }, onLeft: { path = [] })
                 // Leaving the group goes back to the list.
                 case .encryptFile: EncryptFileView()

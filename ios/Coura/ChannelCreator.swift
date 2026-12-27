@@ -1,0 +1,266 @@
+import SwiftUI
+
+// Channels, creator side (CHANNELS.md, Android ChannelManager.createChannel / createLink /
+// publishMeta / publishLinkItem / publishPost and the admission of join packets): a channel made
+// here, its permanent link, its meta, text posts, and readers admitted automatically with a
+// welcome under the hybrid post-quantum key.
+struct ChannelOwn: Codable, Equatable {
+    var channelSk: Data
+    var staffSk: Data
+    var staffPk: String
+    var links: [OwnLink]
+    var members: [OwnMember]
+    var answered: [String] = []        // join packets answered, by throwaway key
+    var commentsOpen = true
+    var lastJoinScan: Int64 = 0
+}
+struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool }
+struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
+
+@MainActor
+enum ChannelCreator {
+    static let keepLongest: Int64 = 20 * 365 * 86_400
+
+    private static func ownKey(_ id: String) -> String { "coura.channelOwn." + id }
+    static func own(_ id: String) -> ChannelOwn? {
+        guard let d = UserDefaults.standard.data(forKey: ownKey(id)) else { return nil }
+        return try? JSONDecoder().decode(ChannelOwn.self, from: d)
+    }
+    static func save(_ id: String, _ o: ChannelOwn) {
+        if let d = try? JSONEncoder().encode(o) { UserDefaults.standard.set(d, forKey: ownKey(id)) }
+    }
+    static func isMine(_ id: String) -> Bool { own(id) != nil }
+
+    static func retentionSecs(_ code: Int) -> Int64? {
+        switch code { case 1: return 30 * 86_400; case 2: return 182 * 86_400; case 3: return 365 * 86_400
+                      case 4: return 7 * 86_400; case 5: return 86_400; default: return nil }
+    }
+
+    private static func pool(_ c: ChannelRec) -> RelayPool { RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays) }
+
+    // A new channel: its keys, meta and permanent link; the link to share.
+    static func create(name: String, about: String, retention: Int, comments: Bool, accountSk: Data) async -> String? {
+        let channel = couraChannelRandomKeypair()
+        let staff = couraChannelRandomKeypair()
+        let contentKey = couraChannelRandomContentKey()
+        let t = ChannelEngine.now()
+        guard let member = try? couraChannelMemberKeypair(accountSk: accountSk, channelPkHex: channel.publicHex) else { return nil }
+        var rec = ChannelRec(id: channel.publicHex, name: name, about: about, memberSk: member.secret, memberPk: member.publicHex,
+                             keys: [ChannelKey(g: 0, key: contentKey, from: t)], relays: [], joinState: "member", createdAt: t)
+        rec.since = t
+        rec.retention = retention
+        ChannelStore.shared.upsert(rec)
+        save(rec.id, ChannelOwn(channelSk: channel.secret, staffSk: staff.secret, staffPk: staff.publicHex, links: [], members: [], commentsOpen: comments))
+        await publishMeta(rec.id)
+        return await createLink(rec.id, kind: "permanent", expiresAt: 0)
+    }
+
+    static func createLink(_ id: String, kind: String, expiresAt: Int64) async -> String? {
+        guard let c = ChannelStore.shared.channel(id), var o = own(id) else { return nil }
+        let invite = couraChannelRandomKeypair()
+        o.links.append(OwnLink(inviteSk: invite.secret, invitePk: invite.publicHex, kind: kind, expiresAt: expiresAt, closed: false))
+        save(id, o)
+        await publishLinkItem(id, invitePk: invite.publicHex, closed: false)
+        return try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: invite.publicHex, expiresAt: UInt64(expiresAt),
+                                                                 name: c.name, wakeId: Data(), relays: Array(c.relays.prefix(3))))
+    }
+
+    // The current permanent link, to share.
+    static func permanentLink(_ id: String) -> String? {
+        guard let c = ChannelStore.shared.channel(id), let o = own(id), let l = o.links.last(where: { $0.kind == "permanent" && !$0.closed }) else { return nil }
+        return try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: l.invitePk, expiresAt: 0, name: c.name,
+                                                                 wakeId: Data(), relays: Array(c.relays.prefix(3))))
+    }
+
+    private static func keysJson(_ c: ChannelRec) -> [[String: Any]] {
+        c.keys.map { ["g": $0.g, "key": $0.key.map { String(format: "%02x", $0) }.joined(), "from": $0.from] }
+    }
+
+    // Wraps an item on the channel: the current generation, this week's tag, the weekly staff key (§4.2b).
+    private static func wrap(_ c: ChannelRec, _ o: ChannelOwn, content: String, at: Int64, expiration: Int64?) -> ChannelWrappedFfi? {
+        guard let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key) else { return nil }
+        let t = UInt64(ChannelEngine.now())
+        guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
+        return (try? couraChannelWrap(signingSk: o.channelSk, content: content, createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
+                                      tag: tag, expiration: expiration.map { UInt64($0) }, kemCt: nil, staffTagKey: ck.tagKey, powBits: 0))
+    }
+
+    static func publishMeta(_ id: String) async {
+        guard let c = ChannelStore.shared.channel(id), let o = own(id) else { return }
+        var meta: [String: Any] = ["t": "meta", "name": c.name, "about": c.about, "retention": c.retention, "since": c.since,
+                                   "comments": o.commentsOpen, "reactions": true, "blocked": [String](), "admins": [[String: Any]](),
+                                   "staff": o.staffPk]
+        if !c.relays.isEmpty { meta["relays"] = c.relays }
+        let t = max(ChannelEngine.now(), c.metaAt + 1)
+        guard let w = wrap(c, o, content: jsonString(meta), at: t, expiration: t + ChannelEngine.metaTtl) else { return }
+        var rec = c; rec.metaAt = t; ChannelStore.shared.upsert(rec)
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+
+    // The link's state on relays (§3.4): its keys, so it works while this phone is off.
+    static func publishLinkItem(_ id: String, invitePk: String, closed: Bool) async {
+        guard let c = ChannelStore.shared.channel(id), let o = own(id), let l = o.links.first(where: { $0.invitePk == invitePk }) else { return }
+        var item: [String: Any] = ["t": "link", "closed": closed, "keys": closed ? [] : keysJson(c), "blocked": [String]()]
+        if l.kind == "single" { item["single"] = true; item["used"] = false }
+        if !closed {
+            item["relays"] = c.relays
+            item["preview"] = ["name": c.name, "about": c.about]
+        }
+        let t = UInt64(ChannelEngine.now())
+        let expiration = l.expiresAt > 0 ? UInt64(l.expiresAt) : t + UInt64(keepLongest)
+        guard let linkKey = try? couraChannelLinkKey(invitePkHex: invitePk), let joinTag = try? couraChannelJoinTag(invitePkHex: invitePk),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(item), createdAt: t, publishedAt: t, convKey: linkKey,
+                                            tag: joinTag, expiration: expiration, kemCt: nil, staffTagKey: nil, powBits: 0) else { return }
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+
+    // A text post (§5.1); shown at once, published under the current week's tag.
+    static func publishPost(_ id: String, text: String) async -> Bool {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return false }
+        let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
+        let expiration = t + (retentionSecs(c.retention) ?? keepLongest)
+        guard let w = wrap(c, o, content: jsonString(["t": "post", "text": String(text.prefix(4096))]), at: t, expiration: expiration) else { return false }
+        c.posts.append(ChannelPost(id: w.inner.id, text: text, files: [], ts: t))
+        ChannelStore.shared.upsert(c)
+        return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+    }
+
+    // Deleting one's own post for every reader (§5.2).
+    static func deletePost(_ id: String, postId: String) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
+        c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
+        ChannelStore.shared.upsert(c)
+        let t = ChannelEngine.now()
+        guard let w = wrap(c, o, content: jsonString(["t": "delete", "target": postId]), at: t,
+                           expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+
+    // Admission (§6): every open link's join packets, each answered once with a welcome (all keys)
+    // under the hybrid key made from the reader's Kyber key.
+    static func admit(_ id: String) async {
+        guard let c = ChannelStore.shared.channel(id), var o = own(id) else { return }
+        let open = o.links.filter { !$0.closed && ($0.expiresAt == 0 || $0.expiresAt > ChannelEngine.now()) }
+        let since = max(0, o.lastJoinScan - 3 * 86_400)
+        for l in open {
+            guard let tag = try? couraChannelJoinTag(invitePkHex: l.invitePk) else { continue }
+            let events = await pool(c).query(["kinds": [1059], "#h": [tag], "since": since, "limit": 500])
+            for e in events {
+                guard let content = e["content"] as? String, content.hasPrefix("1."),
+                      let j = try? couraChannelOpenJoin(inviteSk: l.inviteSk, sealed: content),
+                      !o.answered.contains(j.ephPubHex), !j.kemPk.isEmpty else { continue }
+                o.answered.append(j.ephPubHex)
+                if let m = o.members.firstIndex(where: { $0.pk == j.memberPkHex }), o.members[m].joinTs >= Int64(j.ts) { continue }
+                guard let pq = try? couraChannelMemberEncapsulate(channelSk: o.channelSk, memberPkHex: j.memberPkHex, kemPk: j.kemPk) else { continue }
+                let now = ChannelEngine.now()
+                o.members.removeAll { $0.pk == j.memberPkHex }
+                o.members.append(OwnMember(pk: j.memberPkHex, joinedAt: now, pq: pq.conv, kemCt: pq.kemCt, joinTs: Int64(j.ts)))
+                save(id, o)
+                await welcome(c, o, memberPk: j.memberPkHex)
+            }
+        }
+        o.lastJoinScan = ChannelEngine.now()
+        save(id, o)
+    }
+
+    private static func welcome(_ c: ChannelRec, _ o: ChannelOwn, memberPk: String) async {
+        guard let m = o.members.first(where: { $0.pk == memberPk }), let key = c.keys.max(by: { $0.g < $1.g }),
+              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: memberPk) else { return }
+        let t = ChannelEngine.now()
+        let day = ((m.joinedAt + 86_399) / 86_400) * 86_400
+        var body: [String: Any] = ["t": "welcome", "keys": keysJson(c), "relays": c.relays]
+        if let att = try? couraChannelAttest(channelSk: o.channelSk, memberPkHex: memberPk, generation: UInt32(key.g), joinedDay: UInt64(day)) {
+            body["att"] = att.base64EncodedString(); body["att_g"] = key.g; body["att_j"] = day
+        }
+        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(body), createdAt: UInt64(t), publishedAt: UInt64(t),
+                                            convKey: m.pq, tag: tag, expiration: nil, kemCt: m.kemCt, staffTagKey: nil, powBits: 0) else { return }
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+}
+
+// "New channel" (Android NewChannelScreen): name, description, how long posts last, comments.
+struct NewChannelView: View {
+    let onCreated: (String) -> Void
+    @EnvironmentObject var account: Account
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var about = ""
+    @State private var retention = 3
+    @State private var comments = true
+    @State private var creating = false
+    private let durations: [(Int, LocalizedStringKey)] = [(5, "24 hours"), (4, "7 days"), (1, "30 days"), (2, "6 months"), (3, "1 year"), (0, "As long as possible")]
+
+    var body: some View {
+        let can = !name.trimmingCharacters(in: .whitespaces).isEmpty && !creating
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 32, height: 32) }
+                    Text("New channel").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
+                    Spacer()
+                    Button(action: create) {
+                        HStack(spacing: 8) {
+                            if creating { ProgressView().tint(.white).scaleEffect(0.7); Text("Creating…") } else { Text("Create →") }
+                        }
+                        .font(roboto(14, .semibold)).foregroundStyle(can || creating ? .white : Palette.textMuted)
+                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .background(Capsule().fill(can || creating ? Palette.appAccent : Palette.border))
+                    }
+                    .disabled(!can)
+                    .accessibilityIdentifier("createChannel")
+                }
+                .padding(.vertical, 16)
+                field($name, "Channel name", 64)
+                field($about, "Description (optional)", 512)
+                Text("Post duration").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                ForEach(durations, id: \.0) { code, label in
+                    HStack(spacing: 12) {
+                        ZStack {
+                            if retention == code { Circle().fill(Palette.appAccent); Circle().fill(.white).frame(width: 9, height: 9) }
+                            else { Circle().stroke(Palette.textMuted, lineWidth: 2) }
+                        }
+                        .frame(width: 20, height: 20)
+                        Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle()).onTapGesture { retention = code }
+                }
+                Text("Public servers may delete posts earlier.").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                HStack {
+                    Text("Allow comments").font(roboto(15)).foregroundStyle(Palette.textWhite)
+                    Spacer()
+                    CouraSwitch(isOn: $comments)
+                }
+                Text("Invite-only: only people with the link can join the channel. If the link leaks, change it.")
+                    .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(4)
+            }
+            .padding(.horizontal, 20)
+        }
+        .background(Palette.bgDark2.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func field(_ text: Binding<String>, _ hint: LocalizedStringKey, _ max: Int) -> some View {
+        TextField("", text: Binding(get: { text.wrappedValue }, set: { text.wrappedValue = String($0.prefix(max)) }),
+                  prompt: Text(hint).foregroundColor(Palette.textMuted), axis: .vertical)
+            .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
+            .padding(.horizontal, 14).padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+    }
+
+    private func create() {
+        guard let sk = account.privateKey() else { return }
+        creating = true
+        Task {
+            if let _ = await ChannelCreator.create(name: name.trimmingCharacters(in: .whitespaces), about: about.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                  retention: retention, comments: comments, accountSk: sk),
+               let id = ChannelStore.shared.channels.last?.id {
+                onCreated(id)
+            } else {
+                creating = false
+                Toast.shared.show(String(localized: "Couldn't create the channel. Check your connection.", bundle: AppLanguage.bundle))
+            }
+        }
+    }
+}

@@ -53,7 +53,10 @@ final class ChannelStore: ObservableObject {
     func save() {
         if let d = try? JSONEncoder().encode(channels) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
-    func reset() { channels = []; save() }
+    func reset() {
+        for c in channels { UserDefaults.standard.removeObject(forKey: "coura.channelOwn." + c.id); UserDefaults.standard.removeObject(forKey: "coura.channelPq." + c.id) }
+        channels = []; save()
+    }
     func channel(_ id: String) -> ChannelRec? { channels.first { $0.id == id } }
     func upsert(_ c: ChannelRec) {
         if let i = channels.firstIndex(where: { $0.id == c.id }) { channels[i] = c } else { channels.append(c) }
@@ -417,6 +420,9 @@ struct ChannelView: View {
     @State private var menu = false
     @State private var confirmLeave = false
     @State private var viewing: Attachment?
+    @State private var draft = ""
+    @State private var sharing: String?
+    @State private var deleteAsk: String?
 
     var body: some View {
         let c = store.channel(channelId)
@@ -457,17 +463,52 @@ struct ChannelView: View {
                 .refreshable { await ChannelEngine.sync(channelId) }
             }
             .background(ChatBackground().ignoresSafeArea())
+            // The creator writes here (Android ChatInputBar "Post…").
+            if ChannelCreator.isMine(channelId) {
+                HStack(spacing: 8) {
+                    TextField("", text: $draft, prompt: Text("Post…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
+                        .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
+                        .accessibilityIdentifier("channelPostField")
+                    Button {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        draft = ""
+                        Task { if !(await ChannelCreator.publishPost(channelId, text: text)) { Toast.shared.show(String(localized: "Not sent", bundle: AppLanguage.bundle)) } }
+                    } label: {
+                        SendGlyph().fill(.white).frame(width: 20, height: 20).frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
+                    }
+                    .accessibilityIdentifier("channelPostSend")
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task { store.markRead(channelId); Notifier.shared.openConversation = channelId; await ChannelEngine.sync(channelId) }
+        .task {
+            store.markRead(channelId); Notifier.shared.openConversation = channelId
+            if ChannelCreator.isMine(channelId) { await ChannelCreator.admit(channelId) } else { await ChannelEngine.sync(channelId) }
+        }
+        .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
+            ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
+        }
         .onDisappear { if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil } }
         .overlay {
             if menu {
-                DropdownMenuView(items: [("mute", (c?.muted ?? false) ? "Unmute" : "Mute"), ("leave", "Leave channel")],
+                DropdownMenuView(items: (ChannelCreator.isMine(channelId) ? [("share", "Share the link")] : [])
+                                 + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
+                                 + (ChannelCreator.isMine(channelId) ? [] : [("leave", "Leave channel")]),
                                  danger: ["leave"], onClose: { menu = false }) { id in
                     menu = false
+                    if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
                     if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
                     if id == "leave" { confirmLeave = true }
+                }
+            }
+            if let pid = deleteAsk {
+                DeleteConfirmDialog(title: "Delete this post?", onCancel: { deleteAsk = nil }) {
+                    deleteAsk = nil
+                    Task { await ChannelCreator.deletePost(channelId, postId: pid) }
                 }
             }
             if confirmLeave {
@@ -511,6 +552,7 @@ struct ChannelView: View {
         }
         .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
         .frame(maxWidth: 330, alignment: .leading)
+        .onLongPressGesture(minimumDuration: 0.4) { if ChannelCreator.isMine(channelId) { deleteAsk = p.id } }
     }
 
     // A file of a post: fetched, then a photo or a video opens here.

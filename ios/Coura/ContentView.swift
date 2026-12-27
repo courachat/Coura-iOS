@@ -298,7 +298,10 @@ struct SessionRunner: ViewModifier {
                     chats.sweepExpired()
                     // Channels: read again every minute or so (Android keeps a live subscription).
                     if Int(Date().timeIntervalSince1970) % 60 < 6 {
-                        for c in ChannelStore.shared.channels { await ChannelEngine.sync(c.id) }
+                        for c in ChannelStore.shared.channels {
+                            // My own channels: the readers who joined get their welcome.
+                            if ChannelCreator.isMine(c.id) { await ChannelCreator.admit(c.id) } else { await ChannelEngine.sync(c.id) }
+                        }
                     }
                     try? await Task.sleep(nanoseconds: CallSession.shared.active || GroupCallEngine.shared.active ? 1_500_000_000 : 5_000_000_000)
                 }
