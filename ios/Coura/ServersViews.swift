@@ -5,7 +5,7 @@ import Network
 // off with a long press), the user's own (up to 4), and whether the built-in ones are used at all.
 // Never left with no relay.
 enum RelaySettings {
-    struct Custom: Codable, Equatable { var address: String; var name: String; var active: Bool }
+    struct Custom: Codable, Equatable { var address: String; var name: String; var active: Bool; var username: String? = nil; var credential: String? = nil }
     private static let useKey = "coura.relays.useDefaults", disabledKey = "coura.relays.disabled", customKey = "coura.relays.custom"
     static let maxOwn = 4
     static var allKeys: [String] { [useKey, disabledKey, customKey] }
@@ -395,7 +395,7 @@ struct AddRelayView: View {
 // The same rules for the file and call servers (Android FileTransferManager defaults,
 // IceServerConfig): built-in ones each switchable, the user's own, never none left.
 struct ServerList {
-    struct Custom: Codable, Equatable { var address: String; var name: String; var active: Bool }
+    struct Custom: Codable, Equatable { var address: String; var name: String; var active: Bool; var username: String? = nil; var credential: String? = nil }
     let prefix: String
     let defaults: [String]
     let maxOwn: Int
@@ -429,14 +429,14 @@ struct ServerList {
         guard let t = custom.first(where: { $0.address == a }), t.active else { return false }
         return !custom.contains { $0.active && $0.address != a } && (enabledDefaults.isEmpty || !useDefaults)
     }
-    func add(_ a: String, name: String, active: Bool) {
+    func add(_ a: String, name: String, active: Bool, username: String? = nil, credential: String? = nil) {
         var l = custom
         guard !l.contains(where: { $0.address == a }) else { return }
-        l.append(Custom(address: a, name: name, active: active)); save(l)
+        l.append(Custom(address: a, name: name, active: active, username: username, credential: credential)); save(l)
     }
     func setActive(_ a: String, _ on: Bool) -> Bool {
         if !on && leavesNone(a) { return false }
-        save(custom.map { $0.address == a ? Custom(address: a, name: $0.name, active: on) : $0 })
+        save(custom.map { c in var n = c; if c.address == a { n.active = on }; return n })
         if !custom.contains(where: \.active) && !useDefaults { _ = setUseDefaults(true) }
         return true
     }
@@ -627,14 +627,18 @@ struct AddOtherServerView: View {
     @State private var name = ""
     @State private var turn = true
     @State private var active = true
+    @State private var username = ""
+    @State private var password = ""
+    @State private var testing = false
+    @State private var tested: Bool?
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: kind == .files ? "Add a file server" : "Add a STUN/TURN server")
+            PageHeader(title: kind == .files ? "Add a file server" : "Add a call server")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Address").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
-                    TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "turn.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
+                    Text(kind == .files ? "Address" : "ADDRESS (host:port)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
+                    TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "my-server.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
                         .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .keyboardType(.URL).padding(.horizontal, 16).frame(height: 56)
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
@@ -644,15 +648,7 @@ struct AddOtherServerView: View {
                             .padding(.horizontal, 16).frame(height: 56)
                             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
                     } else {
-                        HStack(spacing: 8) {
-                            ForEach([("STUN", false), ("TURN", true)], id: \.0) { label, isTurn in
-                                Text(label).font(roboto(14, .medium)).foregroundStyle(turn == isTurn ? .white : Palette.textWhite)
-                                    .frame(maxWidth: .infinity).frame(height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(turn == isTurn ? Palette.appAccent : Palette.surfaceBg))
-                                    .onTapGesture { turn = isTurn }
-                            }
-                        }
-                        .padding(.top, 16)
+                        callForm
                     }
                     HStack {
                         Text(kind == .files ? "Use for uploads" : "Use this server").font(roboto(16)).foregroundStyle(Palette.textWhite)
@@ -675,6 +671,69 @@ struct AddOtherServerView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    private func label(_ text: LocalizedStringKey) -> some View {
+        Text(text).font(roboto(13, .bold)).foregroundStyle(Palette.textWhite.opacity(0.45)).padding(.top, 20).padding(.bottom, 8)
+    }
+    private func field(_ text: Binding<String>, secure: Bool = false, prompt: String = "") -> some View {
+        Group {
+            if secure { SecureField("", text: text) } else {
+                TextField("", text: text, prompt: Text(prompt).foregroundColor(Palette.textWhite.opacity(0.35)))
+            }
+        }
+        .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
+        .padding(.horizontal, 16).frame(height: 56)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))
+        .onChange(of: text.wrappedValue) { _, _ in tested = nil }
+    }
+
+    @ViewBuilder private var callForm: some View {
+        HStack(spacing: 0) {
+            ForEach([("TURN", true), ("STUN", false)], id: \.0) { name, isTurn in
+                Text(name).font(roboto(14, .semibold)).foregroundStyle(turn == isTurn ? .white : Palette.textWhite)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(turn == isTurn ? Palette.appAccent : Color.clear))
+                    .contentShape(Rectangle())
+                    .onTapGesture { turn = isTurn; tested = nil }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg))
+        .padding(.top, 16)
+        Text(turn ? "Relays the call when a direct connection is impossible. Required to use only your own servers."
+                  : "Only helps discover your public address. Not enough on many mobile networks.")
+            .font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.55)).lineSpacing(3).padding(.top, 8)
+        if turn {
+            label("USERNAME")
+            field($username)
+            label("PASSWORD")
+            field($password, secure: true)
+            Text("Kept only on this phone, in COURA's private storage.")
+                .font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.55)).lineSpacing(3).padding(.top, 8)
+        }
+        Button {
+            let a = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !a.isEmpty else { Toast.shared.show("⚠ Address required"); return }
+            testing = true; tested = nil
+            let type = turn ? "turn" : "stun", u = username, p = password
+            Task {
+                let ok = await IceTest.run(address: a, type: type, username: u, password: p)
+                testing = false; tested = ok
+                Toast.shared.show(ok ? "✓ Server reachable" : "⚠ Server unreachable")
+            }
+        } label: {
+            Text(LocalizedStringKey(testing ? "Testing…" : tested == true ? "✓ Server reachable" : tested == false ? "⚠ Server unreachable — try again" : "Test the server"))
+                .font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .overlay(Capsule().stroke(Palette.border, lineWidth: 1))
+        }
+        .disabled(testing)
+        .padding(.top, 20)
+        .accessibilityIdentifier("testIceServer")
+        if turn {
+            Text("For TURN, the test checks the username and password too (not just whether the server answers).")
+                .font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.55)).lineSpacing(3).padding(.top, 8)
+        }
+    }
+
     private func add() {
         let a = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !a.isEmpty else { Toast.shared.show("⚠ Address required"); return }
@@ -685,7 +744,9 @@ struct AddOtherServerView: View {
             ServerList.files.add(a.hasSuffix("/upload") ? a : a + "/upload", name: name.trimmingCharacters(in: .whitespaces), active: active)
         } else {
             // The type is kept as the name of a call server (shown "TURN · host:port").
-            ServerList.calls.add(a, name: turn ? "turn" : "stun", active: active)
+            let u = username.trimmingCharacters(in: .whitespaces)
+            ServerList.calls.add(a, name: turn ? "turn" : "stun", active: active,
+                                 username: turn && !u.isEmpty ? u : nil, credential: turn && !password.isEmpty ? password : nil)
         }
         Toast.shared.show("✓ Server added")
         dismiss()

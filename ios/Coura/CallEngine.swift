@@ -422,7 +422,12 @@ enum IceServers {
         }
         // The user's own servers (Network → Calls).
         for s in ServerList.calls.custom where s.active {
-            out.append(LKRTCIceServer(urlStrings: [s.address.hasPrefix("stun:") || s.address.hasPrefix("turn:") ? s.address : "stun:" + s.address]))
+            let bare = s.address.hasPrefix("stun:") || s.address.hasPrefix("turn:") ? String(s.address.dropFirst(5)) : s.address
+            if s.name == "turn" {
+                // A TURN server relays only with its login; STUN from the same address either way.
+                out.append(LKRTCIceServer(urlStrings: ["turn:" + bare], username: s.username ?? "", credential: s.credential ?? ""))
+            }
+            out.append(LKRTCIceServer(urlStrings: ["stun:" + bare]))
         }
         return out
     }

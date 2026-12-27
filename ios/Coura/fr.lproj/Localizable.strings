@@ -1961,3 +1961,4 @@
 "You were a member of “%@”" = "Vous faisiez partie de « %@ »";
 "%@ left the group" = "%@ a quitté le groupe";
 "%@ is now the main admin" = "%@ est maintenant l’admin principal";
+"Kept only on this phone, in COURA's private storage." = "Conservé uniquement sur ce téléphone, dans le stockage privé de COURA.";
