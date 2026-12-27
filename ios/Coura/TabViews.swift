@@ -39,7 +39,12 @@ struct ContactsTab: View {
                                 .frame(width: 48, height: 48)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                                    Text(c.id).font(mono(14)).kerning(1.5).foregroundStyle(Palette.textMuted)
+                                    // A contact met through a link has no ID to show (Android contact_via_link).
+                                    if LinkEngine.isLink(c.id) {
+                                        Text("Link contact").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                                    } else {
+                                        Text(c.id).font(mono(14)).kerning(1.5).foregroundStyle(Palette.textMuted)
+                                    }
                                 }
                                 .padding(.leading, 14)
                                 Spacer()

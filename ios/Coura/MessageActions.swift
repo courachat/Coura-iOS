@@ -384,7 +384,7 @@ struct ForwardView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !recents.isEmpty {
                         section("Recent")
-                        ForEach(recents) { c in row(id: c.id, name: c.name, sub: c.id, isGroup: false) }
+                        ForEach(recents) { c in row(id: c.id, name: c.name, sub: LinkEngine.isLink(c.id) ? String(localized: "Link contact", bundle: AppLanguage.bundle) : c.id, isGroup: false) }
                     }
                     if !gs.isEmpty {
                         section("Groups")
@@ -392,7 +392,7 @@ struct ForwardView: View {
                     }
                     if !contacts.isEmpty {
                         section("All my contacts")
-                        ForEach(contacts) { c in row(id: c.id, name: c.name, sub: c.id, isGroup: false) }
+                        ForEach(contacts) { c in row(id: c.id, name: c.name, sub: LinkEngine.isLink(c.id) ? String(localized: "Link contact", bundle: AppLanguage.bundle) : c.id, isGroup: false) }
                     }
                     if recents.isEmpty && gs.isEmpty && contacts.isEmpty {
                         Text(q.isEmpty ? "No contacts or groups" : "No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
