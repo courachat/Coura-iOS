@@ -72,6 +72,8 @@ enum AccountVault {
             Keychain.delete("coura.vault." + id + "." + k)
         }
         try? fm.removeItem(at: source)
+        // Watched again from scratch the next time it is put away.
+        UserDefaults.standard.removeObject(forKey: "coura.vault.seen." + id)
     }
 
     // To the other account; COURA restarts on it.
@@ -96,6 +98,24 @@ enum AccountVault {
             exit(0)
         } catch {
             Toast.shared.show("Something went wrong. Try again.")
+        }
+    }
+
+    // The account put away is not running, but its mailbox is watched on the relays with its public
+    // key (kept in the Keychain under its vault name): something new for it is announced, so nothing
+    // is missed while the other account is shown. Opening it needs switching to it.
+    static func watchOthers() async {
+        guard !Net.blocked else { return }
+        for s in stored {
+            guard let pub = Keychain.string("coura.vault." + s.id + ".coura.pubkey") else { continue }
+            let key = "coura.vault.seen." + s.id
+            let now = Int(Date().timeIntervalSince1970)
+            guard let since = UserDefaults.standard.object(forKey: key) as? Int else { UserDefaults.standard.set(now, forKey: key); continue }
+            let events = await RelayPool().query(["kinds": [1059], "#p": [pub], "since": since + 1], timeout: 6)
+            let newest = events.compactMap { $0["created_at"] as? Int }.filter { $0 > since }.max()
+            guard let newest else { continue }
+            UserDefaults.standard.set(newest, forKey: key)
+            Notifier.shared.otherAccount(id: s.id, name: s.name)
         }
     }
 

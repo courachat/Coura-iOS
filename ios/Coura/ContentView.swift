@@ -358,6 +358,7 @@ struct SessionRunner: ViewModifier {
                         await ProfilePhotos.shared.retryPending(account: account, chats: chats, groups: groups)
                     }
                     if Int(Date().timeIntervalSince1970) % 60 < 6 {
+                        await AccountVault.watchOthers()
                         ChannelStore.shared.sweepRooms()
                         for c in ChannelStore.shared.channels {
                             // My own channels: the readers who joined get their welcome; a room's

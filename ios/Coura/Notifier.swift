@@ -46,6 +46,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    // Something new for the account put away (AccountVault.watchOthers): its name, nothing else.
+    func otherAccount(id: String, name: String) {
+        guard UserDefaults.standard.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }
+        let content = UNMutableNotificationContent()
+        content.threadIdentifier = "account-" + id
+        content.sound = .default
+        content.title = name
+        content.body = String(localized: "New notification", bundle: AppLanguage.bundle)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "account-" + id, content: content, trigger: nil))
+    }
+
     // Shown as a banner while COURA is open too (another conversation than the one on screen).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
