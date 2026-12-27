@@ -19,6 +19,7 @@ struct MyProfileView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab = 0
     @State private var qrShare: UIImage?
+    @State private var scanning = false
     // The name a link contact sees (Android MyLinkDisplayName), apart from the ID profile's.
     @AppStorage("coura.linkDisplayName") private var linkName = ""
     @AppStorage("coura.linkNameAsked") private var linkNameAsked = false
@@ -39,8 +40,12 @@ struct MyProfileView: View {
                 Text("My profile").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                     .padding(.leading, 4)
                 Spacer()
-                Image(systemName: "qrcode.viewfinder").font(.system(size: 22))
-                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                // Scan a contact's QR code (Android MyProfileScreen scanner).
+                Button { scanning = true } label: {
+                    Image(systemName: "qrcode.viewfinder").font(.system(size: 22))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("profileScan")
             }
             .padding(.horizontal, 4).padding(.vertical, 8)
             .background(Palette.bgDark2)
@@ -83,6 +88,9 @@ struct MyProfileView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $scanning) {
+            QrScannerView(onResult: { raw in scanning = false; scanned(raw) }, onDismiss: { scanning = false })
+        }
         .sheet(isPresented: Binding(get: { qrShare != nil }, set: { if !$0 { qrShare = nil } })) {
             if let qrShare { ActivityView(items: [qrShare]).presentationDetents([.medium, .large]) }
         }
@@ -120,6 +128,32 @@ struct MyProfileView: View {
     private var myId: String { account.couraId ?? "" }
 
     // No photo yet: the picker; otherwise the photo fullscreen, with change and delete.
+    // A scanned code: an invitation connects, another COURA link opens as from another app, a
+    // contact's ID (or "add" link) is looked up and its conversation opens.
+    private func scanned(_ raw: String) {
+        if CouraLink.isType(raw, "invite") { CallLinkSignals.shared.connect(raw); return }
+        if NewConversationView.isOtherCouraLink(raw) { CallLinkSignals.shared.open(raw); return }
+        var text = raw.trimmingCharacters(in: .whitespaces)
+        for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+        }
+        let id = (text.split(separator: "/").first.map(String.init) ?? "").uppercased()
+        guard id.range(of: "^[A-Z0-9]{3}-[A-Z0-9]{3}(-[A-Z0-9]{3})?$", options: .regularExpression) != nil else {
+            Toast.shared.show("⚠ Invalid QR code"); return
+        }
+        if id == account.couraId { Toast.shared.show("⚠ This is your own QR code, not a contact's"); return }
+        Task {
+            do {
+                _ = try await Messenger.fetchPeer(id, relays: RelayPool())
+                Toast.shared.show(String(format: String(localized: "✓ Contact scanned: %@", bundle: AppLanguage.bundle), id))
+                dismiss()
+                CallLinkSignals.shared.openChat = id
+            } catch {
+                Toast.shared.show(String(localized: "✗ ID not found", bundle: AppLanguage.bundle))
+            }
+        }
+    }
+
     // A one-time QR code or link to share; asked for a name first, once, when there is none.
     private func shareOneTime(_ kind: String) {
         if linkName.isEmpty && !linkNameAsked { askName = kind; return }
