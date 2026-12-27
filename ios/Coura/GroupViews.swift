@@ -24,6 +24,9 @@ struct GroupChatView: View {
     @State private var query = ""
     @State private var searchPos = 0
     @State private var pickDate = false
+    @State private var showCallMenu = false
+    @State private var choosing = false
+    @ObservedObject private var calls = GroupCallEngine.shared
     var onLeft: () -> Void = {}
 
     // A member shows under the name this phone gave them, else their ID.
@@ -63,8 +66,15 @@ struct GroupChatView: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onInfo)
                 .accessibilityIdentifier("groupTitle")
-                Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                // A call going on here that I am not in: the green icon joins it directly.
+                let ongoing = calls.activeCalls[groupId].flatMap { calls.roomId == groupId ? nil : $0 }
+                Button {
+                    if let ongoing { calls.join(groupId, type: ongoing.callType, title: group?.name ?? "") } else { showCallMenu = true }
+                } label: {
+                    Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
+                        .foregroundStyle(ongoing != nil ? Color(hex: 0x00a884) : Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("groupCall")
                 Button { showMenu = true } label: {
                     Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
@@ -74,6 +84,11 @@ struct GroupChatView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
+            }
+            if let call = calls.activeCalls[groupId], calls.roomId != groupId, !calls.dismissed.contains(groupId), let me = account.couraId {
+                GroupActiveCallBanner(groupName: group?.name ?? "", call: call, myId: me, nameOf: displayName,
+                                      onJoin: { calls.join(groupId, type: call.callType, title: group?.name ?? "") },
+                                      onDecline: { calls.dismissBanner(groupId) })
             }
             let pinned = group?.pinnedIds() ?? []
             if !pinned.isEmpty {
@@ -124,6 +139,12 @@ struct GroupChatView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
         .overlay {
+            if showCallMenu {
+                GroupCallMenu(onClose: { showCallMenu = false }) { id in
+                    showCallMenu = false
+                    if id == "choose" { choosing = true } else { calls.join(groupId, type: id, title: group?.name ?? "") }
+                }
+            }
             if showMenu {
                 let admin = group?.adminId == account.couraId
                 DropdownMenuView(items: [("info", "Group info")] + (admin ? [("add", "Add a member")] : []) +
@@ -165,6 +186,13 @@ struct GroupChatView: View {
             }
             if let id = pinAsk {
                 PinDurationDialog(onDismiss: { pinAsk = nil }) { dur in pinAsk = nil; setPin(id, pinned: true, dur: dur) }
+            }
+        }
+        .fullScreenCover(isPresented: $choosing) {
+            GroupCallSelectView(members: (group?.members ?? []).filter { $0 != account.couraId }, nameOf: displayName,
+                                onBack: { choosing = false }) { ids, type in
+                choosing = false
+                calls.join(groupId, type: type, title: group?.name ?? "", targets: ids)
             }
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {

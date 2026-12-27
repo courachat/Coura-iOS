@@ -56,6 +56,9 @@ struct CallLinkRecord: Codable, Identifiable, Equatable {
     var anchorId: String?
     var createdAt: Int64
     var validated = false
+    // Who may join: me as host and the people I approved; as a guest, the host and me.
+    var members: [String]? = nil
+    var hostId: String? = nil
     var id: String { roomId }
 }
 
@@ -80,7 +83,7 @@ final class CallLinks: ObservableObject {
     // Confirmed links of the last 24 h (getAllActiveCallLinks).
     var active: [CallLinkRecord] {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        return links.filter { $0.validated && ($0.createdAt == 0 || now - $0.createdAt <= 86_400_000) }
+        return links.filter { $0.validated && $0.hostId == nil && ($0.createdAt == 0 || now - $0.createdAt <= 86_400_000) }
     }
 
     func link(_ roomId: String) -> CallLinkRecord? { links.first { $0.roomId == roomId } }
@@ -110,6 +113,13 @@ final class CallLinks: ObservableObject {
     }
 
     func reset() { links = []; save() }
+
+    // Someone else's room, joined through their link: kept for its members only.
+    func addGuest(_ r: CallLinkRecord) {
+        links.removeAll { $0.roomId == r.roomId }
+        links.append(r)
+        save()
+    }
 
     static func code(host: String, _ r: CallLinkRecord) -> String {
         let raw = "\(host)|\(r.roomId)|\(r.requiresApproval ? "1" : "0")|\(r.callType)|\(r.anchorId ?? "")|\(r.createdAt)"

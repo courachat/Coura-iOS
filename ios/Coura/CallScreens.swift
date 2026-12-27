@@ -71,21 +71,9 @@ struct CallOverlay: View {
             let name = chats.conversation(peer)?.name ?? peer
             let _ = { session.peerName = name }()
             if session.minimized {
-                VStack {
-                    Button { session.minimized = false } label: {
-                        HStack(spacing: 8) {
-                            Image("mi_call").renderingMode(.template).resizable().frame(width: 16, height: 16)
-                            Text(name).font(roboto(14, .semibold)).lineLimit(1)
-                            Spacer()
-                            CallTimer(since: session.connectedAt).font(mono(13))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Color(hex: 0x06d6a0))
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
+                CallMiniBubble(title: name, since: session.connectedAt, video: session.callType == "video", muted: session.muted,
+                               cameraOn: session.cameraOn, onRestore: { session.minimized = false }, onMic: { session.toggleMic() },
+                               onCam: { session.toggleCamera() }, onEnd: { session.end() })
             } else if session.status == .ringing && !session.outgoing {
                 IncomingCallScreen(peerId: peer, name: name, video: session.callType == "video")
             } else if session.callType == "video" {

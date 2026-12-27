@@ -1,0 +1,338 @@
+import SwiftUI
+
+// COURA links (Android CouraLink): https://link.courachat.org/<type>/<code>, or the older
+// coura://<type>/<code>; "add" (an ID), "call" (a call link), "join" and "invite".
+enum CouraLink {
+    static let host = "link.courachat.org"
+
+    static func strip(_ raw: String, type: String) -> String? {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["coura://\(type)/", "https://\(host)/\(type)/", "https://link.coura-app.org/\(type)/"]
+        where t.lowercased().hasPrefix(prefix.lowercased()) {
+            return String(t.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
+    static func isType(_ raw: String, _ type: String) -> Bool { strip(raw, type: type) != nil }
+
+    // A message that is only one link, shown as a card (Android "standalone" links).
+    static func standalone(_ text: String) -> (type: String, link: String)? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.contains(" "), !t.contains("\n") else { return nil }
+        for type in ["call", "invite", "add", "join"] where isType(t, type) { return (type, t) }
+        return nil
+    }
+}
+
+// A decoded call link (Android DecodedCallLink).
+struct DecodedCallLink {
+    let hostAlias: String
+    let roomId: String
+    let requiresApproval: Bool
+    let callType: String
+    let anchorId: String?
+    let createdAt: Int64
+    var isExpired: Bool { createdAt > 0 && Int64(Date().timeIntervalSince1970 * 1000) - createdAt > 86_400_000 }
+
+    init?(_ raw: String) {
+        let code = (CouraLink.strip(raw, type: "call") ?? raw).trimmingCharacters(in: .whitespaces)
+        var b64 = code.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64), let s = String(data: data, encoding: .utf8) else { return nil }
+        let p = s.components(separatedBy: "|")
+        guard p.count >= 3, !p[0].isEmpty, !p[1].isEmpty else { return nil }
+        hostAlias = p[0].uppercased(); roomId = p[1]; requiresApproval = p[2] == "1"
+        callType = p.count > 3 ? p[3] : "audio"
+        anchorId = p.count > 4 && !p[4].isEmpty ? p[4] : nil
+        createdAt = p.count > 5 ? Int64(p[5]) ?? 0 : 0
+    }
+}
+
+// Opening links and the call link handshake (Android MainActivity deep links + CallLinkManager):
+// a call link is checked (expiry), confirmed ("Join this call?"), then joined at once or asked to
+// its host when it needs approval.
+@MainActor
+final class CallLinkSignals: ObservableObject {
+    static let shared = CallLinkSignals()
+    @Published var confirm: DecodedCallLink?
+    @Published var waiting: (host: String, roomId: String)?
+    @Published var incoming: (from: String, roomId: String, callType: String)?
+    @Published var openChat: String?
+    private var pendingHosts: [String: String] = [:]
+
+    func open(_ url: URL) { open(url.absoluteString) }
+
+    func open(_ raw: String) {
+        if let code = CouraLink.strip(raw, type: "add") {
+            let id = code.split(separator: "/").first.map(String.init)?.uppercased() ?? ""
+            if !id.isEmpty { openChat = id }
+            return
+        }
+        if CouraLink.isType(raw, "call") { openCall(raw); return }
+        if let u = URL(string: raw), u.scheme == "https" || u.scheme == "http" { UIApplication.shared.open(u) }
+    }
+
+    private func openCall(_ raw: String) {
+        guard let d = DecodedCallLink(raw) else { Toast.shared.show(String(localized: "Invalid call link", bundle: AppLanguage.bundle)); return }
+        let me = GroupCallEngine.shared.identity?.id
+        if d.hostAlias != me {
+            if d.isExpired { Toast.shared.show(String(localized: "⚠ This call link has expired", bundle: AppLanguage.bundle)); return }
+            confirm = d
+        } else {
+            join(d)
+        }
+    }
+
+    func join(_ d: DecodedCallLink) {
+        confirm = nil
+        guard let me = GroupCallEngine.shared.identity?.id else { return }
+        let title = String(localized: "Call via link", bundle: AppLanguage.bundle)
+        if d.hostAlias == me {
+            if CallLinks.shared.link(d.roomId) != nil { GroupCallEngine.shared.join(d.roomId, type: d.callType, title: title) }
+            else { Toast.shared.show(String(localized: "Couldn't join this call", bundle: AppLanguage.bundle)) }
+            return
+        }
+        if d.requiresApproval {
+            pendingHosts[d.roomId] = d.hostAlias
+            waiting = (d.hostAlias, d.roomId)
+            Task { await send(d.hostAlias, ["type": "call-link-request", "groupId": d.roomId, "callType": d.callType]) }
+            return
+        }
+        ensureGuestRoom(d.roomId, host: d.hostAlias, type: d.callType)
+        GroupCallEngine.shared.join(d.roomId, type: d.callType, title: title)
+    }
+
+    // My own copy of someone else's room: its host and me (ensureLocalVirtualGroup).
+    private func ensureGuestRoom(_ roomId: String, host: String, type: String) {
+        guard let me = GroupCallEngine.shared.identity?.id else { return }
+        if var r = CallLinks.shared.link(roomId) {
+            var m = r.members ?? [host]
+            if !m.contains(me) { m.append(me) }
+            r.members = m
+            CallLinks.shared.update(r)
+        } else {
+            CallLinks.shared.addGuest(CallLinkRecord(roomId: roomId, name: CallLinks.unnamed, callType: type, requiresApproval: false,
+                                                     anchorId: nil, createdAt: 0, validated: false, members: [host, me], hostId: host))
+        }
+    }
+
+    func cancelWaiting() {
+        guard let w = waiting else { return }
+        waiting = nil
+        Task { await send(w.host, ["type": "call-link-cancel", "groupId": w.roomId]) }
+    }
+
+    func accept() {
+        guard let r = incoming else { return }
+        incoming = nil
+        if var link = CallLinks.shared.link(r.roomId) {
+            var m = link.members ?? [GroupCallEngine.shared.identity?.id ?? ""]
+            if !m.contains(r.from) { m.append(r.from) }
+            link.members = m
+            CallLinks.shared.update(link)
+        }
+        Task { await send(r.from, ["type": "call-link-approved", "groupId": r.roomId, "callType": r.callType]) }
+    }
+
+    func deny() {
+        guard let r = incoming else { return }
+        incoming = nil
+        Task { await send(r.from, ["type": "call-link-denied", "groupId": r.roomId]) }
+    }
+
+    func handle(from: String, payload p: [String: Any]) {
+        let type = p["type"] as? String ?? ""
+        guard let roomId = p["groupId"] as? String, !roomId.isEmpty else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = (p["ts"] as? NSNumber)?.int64Value ?? now
+        guard now - ts <= 30_000 else { return }
+        switch type {
+        case "call-link-request":
+            guard CallLinks.shared.link(roomId)?.hostId == nil, CallLinks.shared.link(roomId) != nil else { return }
+            incoming = (from, roomId, p["callType"] as? String ?? "audio")
+        case "call-link-approved":
+            // Only the host the request went to may approve it.
+            if let host = pendingHosts[roomId], host != from { return }
+            pendingHosts[roomId] = nil
+            waiting = nil
+            let callType = p["callType"] as? String ?? "audio"
+            ensureGuestRoom(roomId, host: from, type: callType)
+            GroupCallEngine.shared.join(roomId, type: callType, title: String(localized: "Call via link", bundle: AppLanguage.bundle))
+        case "call-link-denied":
+            pendingHosts[roomId] = nil
+            waiting = nil
+            Toast.shared.show(String(localized: "⚠ Request declined by the host", bundle: AppLanguage.bundle))
+        case "call-link-cancel":
+            if incoming?.roomId == roomId { incoming = nil }
+        default: break
+        }
+    }
+
+    private func send(_ to: String, _ body: [String: Any]) async {
+        guard let me = GroupCallEngine.shared.identity else { return }
+        var payload = body
+        payload["from"] = me.id; payload["to"] = to; payload["ts"] = Int64(Date().timeIntervalSince1970 * 1000)
+        _ = try? await Messenger.sendPayload(payload, to: to, myPubkeyHex: me.pub, privkey: me.sk, relays: RelayPool())
+    }
+}
+
+// The link dialogs above everything: "Join this call?", waiting for the host, a join request.
+struct LinkOverlays: View {
+    @ObservedObject var links = CallLinkSignals.shared
+    var body: some View {
+        ZStack {
+            if let d = links.confirm {
+                MaterialAlert(title: "Join this call?", confirm: "Join", titleSize: 17, onDismiss: { links.confirm = nil },
+                              onConfirm: { links.join(d) }) {
+                    Text(d.callType == "video" ? "This link opens a video call. Your microphone and camera turn on as soon as you join."
+                         : "This link opens an audio call. Your microphone turns on as soon as you join.")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(4)
+                }
+            }
+            if links.waiting != nil {
+                ZStack {
+                    Color.black.opacity(0.7).ignoresSafeArea()
+                    VStack(spacing: 0) {
+                        ProgressView().tint(Palette.accentBlue).scaleEffect(1.3).frame(width: 32, height: 32)
+                        Text("Waiting for approval…").font(roboto(15, .medium)).foregroundStyle(Palette.textWhite).padding(.top, 14)
+                        Button { links.cancelWaiting() } label: { Text("Cancel").font(roboto(14)).foregroundStyle(Palette.textMuted) }
+                            .padding(.top, 16)
+                    }
+                    .padding(24).frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(Palette.dialogBg))
+                    .padding(.horizontal, 40)
+                }
+            }
+            if let r = links.incoming {
+                ZStack {
+                    Color.black.opacity(0.5).ignoresSafeArea()
+                    VStack(spacing: 0) {
+                        ProfileAvatar(id: r.from, size: 56)
+                        Text(r.from).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
+                        Text("wants to join your call").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                        HStack(spacing: 10) {
+                            Button { links.deny() } label: {
+                                Text("Decline").font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
+                                    .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+                            }
+                            Button { links.accept() } label: {
+                                Text("Accept").font(roboto(14, .medium)).foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 20)
+                    }
+                    .padding(24)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(Palette.dialogBg))
+                    .padding(.horizontal, 40)
+                }
+            }
+        }
+    }
+}
+
+// A message that is only a call link: a card with "Join the call" (Android StandaloneCallLinkCard).
+struct CallLinkCard: View {
+    let link: String
+    let sent: Bool
+    @State private var name: String?
+    var body: some View {
+        let d = DecodedCallLink(link)
+        let video = d?.callType == "video"
+        VStack(spacing: 0) {
+            Image(video ? "ic_videocam" : "ic_calls").renderingMode(.template).resizable().frame(width: 28, height: 28)
+                .foregroundStyle(Palette.accentBlue)
+                .frame(width: 56, height: 56)
+                .background(Circle().fill(sent ? Color.white.opacity(0.9) : Palette.accentBlue.opacity(0.2)))
+            Text(name ?? String(localized: video ? "Video call" : "Voice call", bundle: AppLanguage.bundle))
+                .font(roboto(14, .semibold)).foregroundStyle(sent ? .white : Palette.textWhite).padding(.top, 10)
+            Text(video ? "COURA video call invitation" : "COURA voice call invitation").font(roboto(11, .semibold))
+                .foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted).padding(.top, 6)
+            Text("Valid for 24h").font(roboto(11)).foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted)
+            Button { CallLinkSignals.shared.open(link) } label: {
+                Text("Join the call").font(roboto(13, .semibold)).foregroundStyle(sent ? Palette.appAccent : .white)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(sent ? Color.white : Palette.appAccent))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 12)
+        }
+        .frame(minWidth: 220, maxWidth: 260)
+        .task {
+            // The name of the call: kept once known, else read from the link's anchor.
+            guard let d, name == nil else { return }
+            let key = "coura.callname." + d.roomId
+            if let n = UserDefaults.standard.string(forKey: key) { name = n; return }
+            if let r = CallLinks.shared.link(d.roomId), r.name != CallLinks.unnamed { name = r.name; return }
+            guard let anchor = d.anchorId else { return }
+            for delay: UInt64 in [0, 3, 6] {
+                if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+                let events = await RelayPool().query(["ids": [anchor], "kinds": [CallLinks.kindAnchor]])
+                if let content = events.first?["content"] as? String,
+                   let o = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] {
+                    if let n = o["name"] as? String, !n.isEmpty, n != CallLinks.unnamed {
+                        name = n; UserDefaults.standard.set(n, forKey: key)
+                    }
+                    return
+                }
+            }
+        }
+    }
+}
+
+// A message that is only an "add" or "invite" link (Android StandaloneInviteLinkCard).
+struct InviteLinkCard: View {
+    let link: String
+    let sent: Bool
+    let senderName: String
+    var showValidity = true
+    var body: some View {
+        VStack(spacing: 0) {
+            Image("mi_link").renderingMode(.template).resizable().frame(width: 28, height: 28).foregroundStyle(Palette.accentBlue)
+                .frame(width: 56, height: 56)
+                .background(Circle().fill(sent ? Color.white.opacity(0.9) : Palette.accentBlue.opacity(0.2)))
+            Text("Invitation link").font(roboto(14, .semibold)).foregroundStyle(sent ? .white : Palette.textWhite).padding(.top, 10)
+            Text(sent ? String(localized: "Join me on COURA", bundle: AppLanguage.bundle)
+                 : String(format: String(localized: "%@ invited you to chat on COURA", bundle: AppLanguage.bundle), senderName))
+                .font(roboto(13, .semibold)).multilineTextAlignment(.center)
+                .foregroundStyle(sent ? Color.white.opacity(0.85) : Palette.textWhite).padding(.top, 6)
+            if showValidity {
+                Text("Valid 24h · single use").font(roboto(11)).foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted)
+            }
+            Button { CallLinkSignals.shared.open(link) } label: {
+                Text("Join").font(roboto(13, .semibold)).foregroundStyle(sent ? Palette.appAccent : .white)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(sent ? Color.white : Palette.appAccent))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 12)
+        }
+        .frame(minWidth: 220, maxWidth: 260)
+    }
+}
+
+// Links in a message, clickable (Android LinkifiedText): web addresses and COURA links,
+// underlined; a COURA link opens in the app (see the openURL action in ContentView).
+func linkified(_ text: String, sent: Bool) -> AttributedString {
+    var out = AttributedString(text)
+    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return out }
+    let ns = text as NSString
+    var found: [(NSRange, URL)] = detector.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+        m.url.map { (m.range, $0) }
+    }
+    // coura://… is not a link for the detector.
+    if let re = try? NSRegularExpression(pattern: #"coura://[^\s]+"#) {
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            if let u = URL(string: ns.substring(with: m.range)) { found.append((m.range, u)) }
+        }
+    }
+    for (range, url) in found {
+        guard let r = Range(range, in: text), let a = Range(r, in: out) else { continue }
+        out[a].link = url
+        out[a].underlineStyle = .single
+        out[a].foregroundColor = sent ? .white : Palette.accentBlue
+    }
+    return out
+}

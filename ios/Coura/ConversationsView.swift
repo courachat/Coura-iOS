@@ -19,6 +19,7 @@ struct MainView: View {
     @State private var callSelected: Set<String> = []
     @State private var showCallDelete = false
     @ObservedObject private var calls = CallSession.shared
+    @ObservedObject private var linkSignals = CallLinkSignals.shared
     @State private var showConvDelete = false
     @State private var lockAfterSetup: [String]? = nil
     @ObservedObject private var lock = ChatLock.shared
@@ -52,7 +53,12 @@ struct MainView: View {
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab(selected: $callSelected, query: query, searching: searching,
-                                           onStartCall: { id, type in calls.start(peer: id, type: type) },
+                                           onStartCall: { id, type in
+                                               // A group or a call link: the group call; else a one-to-one call.
+                                               if id.hasPrefix("LINK-") { GroupCallEngine.shared.join(id, type: type, title: String(localized: "Call via link", bundle: AppLanguage.bundle)) }
+                                               else if let g = groups.group(id) { GroupCallEngine.shared.join(id, type: type, title: g.name) }
+                                               else { calls.start(peer: id, type: type) }
+                                           },
                                            onOpenChat: { path.append(.chat($0)) },
                                            onNewConversation: { path.append(.newConversation) })
                     case "contacts": ContactsTab(onOpen: { path.append(.contactCard($0)) }, onAdd: { showAddContact = true },
@@ -108,6 +114,12 @@ struct MainView: View {
             }
             // Leaving the locked chats screen (or the app) hides them again.
             .onChange(of: path) { _, p in if !p.contains(.lockedChats) { lock.revealed = false } }
+            // An "add" link opens that ID's conversation.
+            .onChange(of: linkSignals.openChat) { _, id in
+                guard let id else { return }
+                linkSignals.openChat = nil
+                if id != account.couraId { path = [.chat(id)] }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background && lock.revealed { lock.revealed = false; path.removeAll() }
             }

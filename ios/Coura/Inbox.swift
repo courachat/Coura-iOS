@@ -137,7 +137,8 @@ final class Inbox: ObservableObject {
                 wipeCommands.append((env.payload["ts"] as? NSNumber)?.int64Value ?? 0)
             // Call signaling (Android CallSignalManager / CallLinkManager): handled by the call engine.
             case "call-offer", "call-answer", "ice-candidate", "call-end", "call-reject", "call-timeout",
-                 "call-link-request", "call-link-approved", "call-link-denied", "call-link-cancel":
+                 "call-link-request", "call-link-approved", "call-link-denied", "call-link-cancel",
+                 "group-call-join", "group-offer", "group-answer", "group-ice-candidate", "group-call-leave":
                 callSignals.append((env.from, env.payload))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }

@@ -23,6 +23,14 @@ struct ContentView: View {
             // The app lock covers everything while locked (Android LockScreen).
             MainView().modifier(SessionRunner())
                 .overlay { CallOverlay() }
+                .overlay { GroupCallOverlay() }
+                .overlay { LinkOverlays() }
+                // COURA links opened from outside (coura://…) or tapped in a message.
+                .onOpenURL { CallLinkSignals.shared.open($0) }
+                .environment(\.openURL, OpenURLAction { url in
+                    if url.scheme == "coura" || url.host == CouraLink.host { CallLinkSignals.shared.open(url); return .handled }
+                    return .systemAction
+                })
                 .overlay { if lock.locked { LockScreenView() } }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
@@ -135,6 +143,12 @@ struct SessionRunner: ViewModifier {
                 }
                 CallEngine.shared.identity = (id, pub, sk, account.store)
                 CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
+                GroupCallEngine.shared.identity = (id, pub, sk)
+                GroupCallEngine.shared.isContact = CallEngine.shared.isContact
+                GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
+                GroupCallEngine.shared.members = { [groups] gid in
+                    groups.group(gid)?.members ?? CallLinks.shared.link(gid).map { $0.members ?? [$0.hostId ?? id] } ?? []
+                }
                 while !Task.isCancelled {
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
@@ -222,9 +236,14 @@ struct SessionRunner: ViewModifier {
                         }
                     }
                     // Call signals; during a call the relays are read more often.
-                    for s in inbox.takeCallSignals() { CallEngine.shared.handle(from: s.from, payload: s.payload) }
+                    for s in inbox.takeCallSignals() {
+                        let t = s.payload["type"] as? String ?? ""
+                        if t.hasPrefix("group-") { GroupCallEngine.shared.handle(from: s.from, payload: s.payload) }
+                        else if t.hasPrefix("call-link-") { CallLinkSignals.shared.handle(from: s.from, payload: s.payload) }
+                        else { CallEngine.shared.handle(from: s.from, payload: s.payload) }
+                    }
                     chats.sweepExpired()
-                    try? await Task.sleep(nanoseconds: CallSession.shared.active ? 1_500_000_000 : 5_000_000_000)
+                    try? await Task.sleep(nanoseconds: CallSession.shared.active || GroupCallEngine.shared.active ? 1_500_000_000 : 5_000_000_000)
                 }
             }
     }

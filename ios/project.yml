@@ -32,6 +32,9 @@ targets:
         NSFaceIDUsageDescription: COURA uses Face ID to unlock the app when you turn on the app lock.
         NSPhotoLibraryUsageDescription: COURA reads only the photos and videos you pick, to send them or to find a QR code in them.
         UIBackgroundModes: [audio]
+        CFBundleURLTypes:
+          - CFBundleURLName: org.courachat.coura
+            CFBundleURLSchemes: [coura]
         NSMicrophoneUsageDescription: COURA uses the microphone for voice messages and calls.
     settings:
       base:

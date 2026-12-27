@@ -609,10 +609,18 @@ struct MessageBubble: View {
                     ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap)
                         .padding(.horizontal, -8).padding(.top, -3).padding(.bottom, 2)
                 }
-                Text(message.text)
-                    .font(roboto(MessageFontSize.size(settings.messageFontSize)))
-                    .foregroundStyle(message.sent ? .white : Palette.textWhite)
-                    .fixedSize(horizontal: false, vertical: true)
+                // A message that is only a COURA link: its card (Android standalone link cards).
+                if let l = CouraLink.standalone(message.text), l.type == "call" {
+                    CallLinkCard(link: l.link, sent: message.sent).padding(.vertical, 4)
+                } else if let l = CouraLink.standalone(message.text), l.type == "invite" || l.type == "add" {
+                    InviteLinkCard(link: l.link, sent: message.sent, senderName: senderName ?? peerFallback,
+                                   showValidity: l.type == "invite").padding(.vertical, 4)
+                } else {
+                    Text(linkified(message.text, sent: message.sent))
+                        .font(roboto(MessageFontSize.size(settings.messageFontSize)))
+                        .foregroundStyle(message.sent ? .white : Palette.textWhite)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 4) {
                     // "edited" before the time once its author changed the text.
                     if pinnedMark { Text("📌").font(.system(size: 11)) }
