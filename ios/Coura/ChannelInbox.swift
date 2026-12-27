@@ -296,6 +296,7 @@ struct ChannelMembersView: View {
     @State private var selected: String?
     @State private var naming: String?
     @State private var removing: String?
+    @State private var makingAdmin: String?
     @State private var showAll = false
 
     var body: some View {
@@ -361,14 +362,15 @@ struct ChannelMembersView: View {
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
-                DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin")] + (admin ? [("rename", "Rename")] : [])
+                DropdownMenuView(items: [("admin", admin ? "Remove administrator" : "Make administrator")] + (admin ? [("rename", "Rename")] : [])
                                  + [("remove", "Remove from channel"), ("block", "Block")],
                                  danger: ["block", "remove"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
                     if id == "admin" {
                         if !admin && (c?.admins ?? []).filter({ $0.until == nil }).count >= 20 { Toast.shared.show("20 administrators at most") }
-                        else { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
+                        else if admin { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: false) } }
+                        else { makingAdmin = pk }
                     }
                     if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
                     if id == "remove" { removing = pk }
@@ -382,9 +384,23 @@ struct ChannelMembersView: View {
                     Task { await ChannelCreator.removeMember(channelId, memberPk: pk); members = ChannelCreator.own(channelId)?.members ?? [] }
                 }
             }
+            if let pk = makingAdmin {
+                GroupTextDialog(title: "Make administrator", hint: "Administrator name", initial: "", maxLength: 32,
+                                note: "This name appears under their posts when signing is on.", onCancel: { makingAdmin = nil }) { value in
+                    makingAdmin = nil
+                    Task {
+                        await ChannelCreator.setAdmin(channelId, member: pk, admin: true)
+                        if !value.isEmpty {
+                            await ChannelCreator.update(channelId) { ch in
+                                if var a = ch.admins, let i = a.firstIndex(where: { $0.pk == pk && $0.until == nil }) { a[i].name = value; ch.admins = a }
+                            }
+                        }
+                    }
+                }
+            }
             if let pk = naming {
-                GroupTextDialog(title: "Rename", hint: "Rename", initial: c?.admins?.first(where: { $0.pk == pk && $0.until == nil })?.name ?? "",
-                                maxLength: 32, onCancel: { naming = nil }) { value in
+                GroupTextDialog(title: "Rename", hint: "Administrator name", initial: c?.admins?.first(where: { $0.pk == pk && $0.until == nil })?.name ?? "",
+                                maxLength: 32, note: "This name appears under their posts when signing is on.", onCancel: { naming = nil }) { value in
                     naming = nil
                     Task { await ChannelCreator.update(channelId) { ch in
                         if var a = ch.admins, let i = a.firstIndex(where: { $0.pk == pk && $0.until == nil }) { a[i].name = value.isEmpty ? nil : value; ch.admins = a }

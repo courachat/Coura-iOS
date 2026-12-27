@@ -231,6 +231,8 @@ struct GroupTextDialog: View {
     let initial: String
     let maxLength: Int
     var multiline = false
+    // The line under the title (a group's name and description are seen by every member).
+    var note: LocalizedStringKey = "Visible to all members"
     let onCancel: () -> Void
     let onSave: (String) -> Void
     @State private var text = ""
@@ -241,7 +243,7 @@ struct GroupTextDialog: View {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onCancel)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
-                Text("Visible to all members").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                Text(note).font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                 ZStack(alignment: .topLeading) {
                     if text.isEmpty { Text(hint).font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, multiline ? 8 : 0) }
                     if multiline {
