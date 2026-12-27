@@ -24,6 +24,9 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     // Multilingual post (§5.1): the same post in other languages; one is shown, the reader's.
     var lang: String? = nil
     var langs: [String: String]? = nil
+    // Staff side (§5.9): readers who received it, and who saw it.
+    var recvCount: Int? = nil
+    var seenCount: Int? = nil
     var shownText: String {
         let code = AppLanguage.locale.language.languageCode?.identifier ?? "en"
         if lang == code { return text }
@@ -81,6 +84,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     // Posts in several languages (§5.1, meta "multilang").
     var multiLang: Bool? = nil
     var dmVoice: Bool? = nil
+    // The staff key an administrator was given, to count receipts (§5.9).
+    var staffSk: Data? = nil
     var dmLabel: String? = nil
     var isRoom: Bool { endsAt != nil }
     func adminAt(_ pk: String, _ t: Int64) -> Bool { (admins ?? []).contains { $0.pk == pk && $0.from <= t && ($0.until.map { t < $0 } ?? true) } }
@@ -257,6 +262,8 @@ enum ChannelEngine {
         await syncMember(id)
         await syncPosts(id)
         await ChannelSocial.sync(id)
+        await ChannelViews.send(id)
+        if let c = ChannelStore.shared.channel(id), c.iAmAdmin { await ChannelViews.count(id) }
         if let c = ChannelStore.shared.channel(id), let pic = c.picture, pic.localURL == nil { ChannelPictures.fetch(id, pic) }
     }
 
@@ -298,6 +305,9 @@ enum ChannelEngine {
             // Named administrator (§5.6): the permanent link to share; meta says the rest.
             case "admin", "permanent":
                 c.adminLink = item["link"] as? String
+                if let s = (item["staff_sk"] as? String).flatMap({ Data(hexString: $0) }) { c.staffSk = s }
+            case "staff":
+                if let s = (item["staff_sk"] as? String).flatMap({ Data(hexString: $0) }) { c.staffSk = s }
             case "unadmin":
                 c.adminLink = nil
                 if var a = c.admins, let i = a.firstIndex(where: { $0.pk == c.memberPk }) { a[i].until = (item["until"] as? NSNumber)?.int64Value ?? now(); c.admins = a }
@@ -784,7 +794,12 @@ struct ChannelView: View {
             guard case .success(let urls) = result else { return }
             sendDocuments(urls)
         }
-        .onDisappear { if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil } }
+        .onDisappear {
+            if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil }
+            // What was seen here goes in the next receipt (§5.9).
+            let id = channelId
+            Task { await ChannelViews.send(id) }
+        }
     }
 
     @ViewBuilder private var overlays: some View {
@@ -895,11 +910,13 @@ struct ChannelView: View {
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
                     Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                    if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 7).padding(.bottom, 3)
             }
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
+            .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
             .onLongPressGesture(minimumDuration: 0.4) {
                 if mine || (staff && p.author == c.memberPk) { postMenu = p } else if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" { reacting = p }
             }

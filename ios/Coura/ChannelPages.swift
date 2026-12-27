@@ -551,6 +551,7 @@ struct ChannelStatsView: View {
                     tile("Posts", posts.count)
                     tile("Comments", comments)
                     tile("Reactions", reactions)
+                    tile("Views", posts.reduce(0) { $0 + ($1.seenCount ?? 0) })
                 }
                 .padding(20)
             }
