@@ -471,3 +471,71 @@ struct ForwardView: View {
         }
     }
 }
+
+// Search inside a conversation (Android ChatSearchBar): back, the field, then "n/N" with up (older)
+// and down (more recent), or, while empty, "Go to a date".
+struct ChatSearchBar: View {
+    @Binding var query: String
+    let count: Int
+    let pos: Int
+    let onOlder: () -> Void
+    let onNewer: () -> Void
+    let onPickDate: () -> Void
+    let onClose: () -> Void
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onClose) {
+                Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("searchClose")
+            TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
+                .font(roboto(16)).foregroundStyle(Palette.textWhite).focused($focused)
+                .accessibilityIdentifier("chatSearchField")
+            if !query.isEmpty {
+                Text(count == 0 ? "No results" : "\(pos + 1)/\(count)").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    .padding(.horizontal, 4)
+                Button(action: onOlder) {
+                    Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(pos < count - 1 ? Palette.textWhite : Palette.textMuted).frame(width: 40, height: 40)
+                }
+                .disabled(pos >= count - 1)
+                Button(action: onNewer) {
+                    Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(pos > 0 ? Palette.textWhite : Palette.textMuted).frame(width: 40, height: 40)
+                }
+                .disabled(pos <= 0)
+            } else {
+                Button(action: onPickDate) {
+                    Image(systemName: "calendar").font(.system(size: 20)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityLabel(Text("Go to a date"))
+            }
+        }
+        .padding(.horizontal, 4).padding(.vertical, 10)
+        .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+        .onAppear { focused = true }
+    }
+}
+
+// Picks a day up to today (Android ChatDatePicker); answers its local midnight.
+struct ChatDatePicker: View {
+    let onPick: (Date) -> Void
+    let onDismiss: () -> Void
+    @State private var day = Date()
+    var body: some View {
+        MaterialAlert(title: "Go to a date", confirm: "OK", background: Palette.dialogBg, onDismiss: onDismiss,
+                      onConfirm: { onPick(Calendar.current.startOfDay(for: day)) }) {
+            DatePicker("", selection: $day, in: ...Date(), displayedComponents: .date)
+                .datePickerStyle(.graphical).tint(Palette.appAccent)
+        }
+    }
+}
+
+// Messages matching a search, the most recent first (as Android's searchMatches).
+func searchMatches<M>(_ messages: [M], _ query: String, text: (M) -> String, id: (M) -> String) -> [String] {
+    let q = query.trimmingCharacters(in: .whitespaces)
+    guard !q.isEmpty else { return [] }
+    return messages.reversed().filter { text($0).localizedCaseInsensitiveContains(q) }.map(id)
+}

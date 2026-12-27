@@ -429,19 +429,20 @@
 "Type their ID, or search a saved contact by name, then tap LINK to check it and set up the encrypted connection." = "Tapez son ID, ou cherchez un contact déjà enregistré par son nom, puis appuyez sur LIER pour vérifier et établir la connexion chiffrée.";
 "LINK" = "LIER";
 "No ID handy, or want to stay pseudonymous? Tap \"Scan a contact's QR code\", or \"Share a one-time link\" valid 24 hours: either one sets up a separate, disposable identity just for that person, instead of linking with your permanent ID." = "Pas d'ID sous la main, ou vous préférez rester pseudonyme ? Appuyez sur « Scanner le QR d'un contact », ou « Partager un lien unique » valable 24 heures : l'un comme l'autre crée une identité à part, jetable, rien que pour cette personne, au lieu de vous lier avec votre ID permanent.";
-"Scan a contact's QR code" = "« Scanner le QR d'un contact »";
-"Share a one-time link" = "« Partager un lien unique »";
+"\"Scan a contact's QR code\"" = "« Scanner le QR d'un contact »";
+"\"Share a one-time link\"" = "« Partager un lien unique »";
 "separate, disposable identity" = "identité à part, jetable";
 "Once linked, you can send your first message right away." = "Une fois lié, vous pouvez envoyer votre premier message tout de suite.";
 "linked" = "lié";
 "Prefer to start a group instead? Tap \"New group\" on the same screen — up to 1,000 members." = "Vous préférez créer un groupe ? Appuyez sur « Nouveau groupe » sur le même écran — jusqu'à 1 000 membres.";
-"New group" = "« Nouveau groupe »";
+"\"New group\"" = "« Nouveau groupe »";
 "To save this person as a contact, open the ⋮ menu inside the conversation and choose \"Add to contacts\"." = "Pour sauvegarder cette personne comme contact, ouvrez le menu ⋮ dans la conversation et choisissez « Ajouter aux contacts ».";
-"Add to contacts" = "« Ajouter aux contacts »";
+"\"Add to contacts\"" = "« Ajouter aux contacts »";
 "Add a contact" = "Ajouter un contact";
 "Save an ID in your address book" = "Enregistrer un ID dans votre carnet";
 "Save a person's ID under the name of your choice, to find them easily. This doesn't start any conversation." = "Enregistrez l'ID d'une personne sous le nom de votre choix, pour la retrouver facilement. Cela ne démarre aucune conversation.";
 "In the Contacts tab, tap ⋮ then \"Add a contact\"." = "Dans l'onglet Contacts, appuyez sur ⋮ puis « Ajouter un contact ».";
+"\"Add a contact\"" = "« Ajouter un contact »";
 "Enter their ID and the name you want to save them under, then save." = "Saisissez son ID et le nom sous lequel vous voulez l'enregistrer, puis enregistrez.";
 "To write to them, start a conversation (see Start a conversation)." = "Pour lui écrire, démarre une conversation (voir Démarrer une conversation).";
 "Already chatting with someone? In the conversation, open the ⋮ menu and choose \"Add to contacts\"." = "Vous discutez déjà avec quelqu'un ? Dans la conversation, ouvrez le menu ⋮ et choisissez « Ajouter aux contacts ».";
@@ -456,7 +457,7 @@
 "Tap 📋 Copy the code and keep it somewhere safe." = "Appuyez sur 📋 Copier le code et sauvegardez-le dans un endroit sûr.";
 "📋 Copy the code" = "📋 Copier le code";
 "On a new phone, choose \"I already have an account\" and paste your code." = "Sur un nouveau téléphone, choisissez « J'ai déjà un compte » et collez votre code.";
-"I already have an account" = "« J'ai déjà un compte »";
+"\"I already have an account\"" = "« J'ai déjà un compte »";
 "Send a message" = "Envoyer un message";
 "Text, files, photos, videos and voice messages" = "Texte, fichiers, photos, vidéos et messages vocaux";
 "COURA supports several kinds of messages, all end-to-end encrypted." = "COURA supporte plusieurs types de messages, tous chiffrés de bout en bout.";
@@ -471,13 +472,14 @@
 "Green ✓✓ means your message was read by the recipient." = "Les ✓✓ verts indiquent que votre message a été lu par le destinataire.";
 "Green ✓✓" = "✓✓ verts";
 "When you save a received file, you can pick \"Encrypted .coura\" instead of a normal save — it then stays unreadable outside COURA without the password you set (see .coura files)." = "Quand vous sauvegardez un fichier reçu, vous pouvez choisir « Chiffré .coura » plutôt qu'une sauvegarde normale — il reste alors illisible hors de COURA sans le mot de passe que vous avez défini (voir Fichiers .coura).";
-"Encrypted .coura" = "« Chiffré .coura »";
+"\"Encrypted .coura\"" = "« Chiffré .coura »";
 "Set how long messages last" = "Configurer la durée de vie des messages";
 "You can make your messages disappear automatically after a delay you choose: for all your chats, or for one conversation or group." = "Vous pouvez faire disparaître vos messages automatiquement après un délai que vous choisissez : pour toutes vos discussions, ou pour une conversation ou un groupe en particulier.";
 "By default, messages never disappear. Disappearing messages are never copied into a backup." = "Par défaut, les messages ne disparaissent jamais. Les messages éphémères ne sont jamais copiés dans une sauvegarde.";
 "Go to Settings → Chats." = "Allez dans Paramètres → Discussions.";
 "Settings → Chats" = "Paramètres → Discussions";
 "Find \"Disappearing messages\" and choose the delay." = "Trouvez « Messages éphémères » et choisissez le délai.";
+"\"Disappearing messages\"" = "« Messages éphémères »";
 "Choose between: Off, 5 min, 30 min, 1 hour, 6 hours, 12 hours, 24 hours, 7 days, 15 days or 30 days." = "Choisissez entre : Désactivés, 5 min, 30 min, 1 heure, 6 heures, 12 heures, 24 heures, 7 jours, 15 jours ou 30 jours.";
 "Off, 5 min, 30 min, 1 hour, 6 hours, 12 hours, 24 hours, 7 days, 15 days or 30 days" = "Désactivés, 5 min, 30 min, 1 heure, 6 heures, 12 heures, 24 heures, 7 jours, 15 jours ou 30 jours";
 "This delay applies to every chat without a custom delay. For a specific chat, set it in the contact's info or the group info." = "Ce délai s'applique à toutes les discussions sans durée personnalisée. Pour une discussion précise, réglez-le dans la fiche du contact ou les infos du groupe.";
@@ -543,7 +545,7 @@
 "Choose participants" = "Choisir des participants";
 "Want an ad-hoc call with people who may not even be saved contacts? Open the Calls tab and tap Create a call link instead — it opens a separate \"room\" that anyone who opens the link can join." = "Vous voulez un appel ponctuel avec des personnes qui ne sont peut-être même pas encore des contacts enregistrés ? Allez plutôt dans l'onglet Appels et appuyez sur Créer un lien d'appel — ça ouvre une « room » séparée que n'importe qui ouvrant le lien peut rejoindre.";
 "Create a call link" = "Créer un lien d'appel";
-"room" = "« room »";
+"\"room\"" = "« room »";
 "During any call, you can share your screen — COURA's own interface stays hidden from the other participants the whole time." = "Pendant n'importe quel appel, vous pouvez partager votre écran — l'interface de COURA reste cachée aux autres participants pendant tout le partage.";
 "share your screen" = "partager votre écran";
 "All calls are end-to-end encrypted with WebRTC, and a group call can have up to 75 participants." = "Tous les appels sont chiffrés de bout en bout via WebRTC, et un appel de groupe peut réunir jusqu'à 75 participants.";
@@ -556,6 +558,7 @@
 "Go to Settings → Privacy." = "Allez dans Paramètres → Confidentialité.";
 "Settings → Privacy" = "Paramètres → Confidentialité";
 "Turn on \"Key mode\" here, or do it faster from any conversation's ⋮ menu." = "Activez le toggle « Mode avec clé » ici, ou plus vite depuis le menu ⋮ de n'importe quelle conversation.";
+"\"Key mode\"" = "« Mode avec clé »";
 "A field appears in the input bar — enter your secret key, known only to you and your contact." = "Un champ apparaît dans la barre de saisie — entrez votre clé secrète, connue de vous et de votre contact uniquement.";
 "secret key" = "clé secrète";
 "Send your message. The recipient will see a padlock and must enter the same key to decrypt it." = "Envoyez votre message. Le destinataire verra un cadenas et devra entrer la même clé pour déchiffrer.";
@@ -583,6 +586,7 @@
 "Useful for reading sensitive messages without leaving any network connection trace from COURA." = "Utile pour consulter des messages sensibles sans laisser de trace de connexion réseau depuis COURA.";
 "Go to Settings → Network and servers and turn on \"COURA airplane mode\"." = "Allez dans Paramètres → Réseau et serveurs et activez le toggle « Mode avion COURA ».";
 "Settings → Network and servers" = "Paramètres → Réseau et serveurs";
+"\"COURA airplane mode\"" = "« Mode avion COURA »";
 "You can also turn it on from the ⋮ menu at the top of the Chats tab — look for \"COURA airplane mode\"." = "Vous pouvez aussi l'activer depuis le menu ⋮ en haut de l'onglet Discussions — cherchez « Mode avion COURA ».";
 "COURA cuts its connection — you can read messages already received, but you won't get new ones." = "COURA coupe sa connexion — vous pouvez consulter vos messages déjà reçus mais vous n'en recevrez plus de nouveaux.";
 "messages already received" = "messages déjà reçus";
@@ -611,7 +615,7 @@
 "In a conversation, tap the ⋮ (3 dots) icon at the top right." = "Dans une conversation, appuyez sur l'icône ⋮ (3 points) en haut à droite.";
 "⋮ (3 dots)" = "⋮ (3 points)";
 "Select \"Verify security code\" in the menu." = "Sélectionnez « Vérifier le code de sécurité » dans le menu.";
-"Verify security code" = "« Vérifier le code de sécurité »";
+"\"Verify security code\"" = "« Vérifier le code de sécurité »";
 "A fingerprint code unique to the two of you is shown. Compare it with your contact in person, by phone or through another channel." = "Un code d'empreinte unique à votre paire s'affiche. Comparez-le avec votre contact en personne, par téléphone ou par un autre canal.";
 "Compare it with your contact" = "Comparez-le avec votre contact";
 "If the codes match, the conversation is secure. If not, stop the conversation." = "Si les codes correspondent, la communication est sécurisée. Sinon, arrêtez la conversation.";
@@ -623,7 +627,8 @@
 "Turn on disguise mode in Settings → Privacy → Disguise mode." = "Activez le mode camouflage dans Paramètres → Confidentialité → Mode camouflage.";
 "Settings → Privacy → Disguise mode" = "Paramètres → Confidentialité → Mode camouflage";
 "Choose the cover identity: \"Notes\" (notepad) or \"Tasks\" (to-do list)." = "Choisissez l'identité de couverture : « Notes » (bloc-notes) ou « Tâches » (liste de tâches).";
-"Tasks" = "« Tâches »";
+"\"Notes\"" = "« Notes »";
+"\"Tasks\"" = "« Tâches »";
 "COURA now opens as that ordinary app, with working features (create notes or tasks)." = "COURA s'ouvre désormais comme cette app ordinaire, avec de vraies fonctionnalités (créer des notes ou des tâches).";
 "working features" = "fonctionnalités";
 "To get to COURA: triple tap the title of the displayed app, then authenticate." = "Pour accéder à COURA : appuyez trois fois sur le titre de l'app affichée, puis authentifiez-vous.";
@@ -662,8 +667,9 @@
 "COURA lets you clear a conversation's content on both sides — yours AND your contact's — at the same time." = "COURA permet d'effacer le contenu d'une conversation des deux côtés — chez vous ET chez votre contact — simultanément.";
 "Clearing for everyone works even if your contact is offline — the messages are deleted when they reconnect." = "La suppression pour tout le monde fonctionne même si votre contact est hors ligne — les messages seront supprimés à sa reconnexion.";
 "Select \"Clear content\" in the menu." = "Sélectionnez « Effacer le contenu » dans le menu.";
+"\"Clear content\"" = "« Effacer le contenu »";
 "Choose \"Clear for everyone\" to delete it on your contact's side too." = "Choisissez « Effacer pour tout le monde » pour supprimer aussi chez votre contact.";
-"Clear for everyone" = "« Effacer pour tout le monde »";
+"\"Clear for everyone\"" = "« Effacer pour tout le monde »";
 "The content disappears immediately from both devices." = "Le contenu disparaît immédiatement des deux appareils en temps réel.";
 "immediately from both devices" = "immédiatement des deux appareils";
 "Conversation backup" = "Sauvegarde des conversations";
@@ -674,7 +680,7 @@
 "Tap Export, choose \"Messages only\" or \"Messages and attachments\", then where to save the file." = "Appuyez sur Exporter, choisissez « Messages seulement » ou « Messages et pièces jointes », puis l'endroit où enregistrer le fichier.";
 "Export" = "Exporter";
 "On a new phone, choose \"I already have an account\", type your recovery code, then \"Choose the file\": your conversations come back." = "Sur un nouveau téléphone, choisissez « J'ai déjà un compte », tapez votre code de récupération, puis « Choisir le fichier » : vos conversations reviennent.";
-"Choose the file" = "« Choisir le fichier »";
+"\"Choose the file\"" = "« Choisir le fichier »";
 "Disappearing and view-once messages are never backed up, nor are one-time link conversations." = "Les messages éphémères et à vue unique ne sont jamais sauvegardés, ni les conversations par lien unique.";
 "never backed up" = "jamais sauvegardés";
 "After an import, COURA automatically renews the encryption keys with your contacts and groups." = "Après un import, COURA renouvelle automatiquement les clés de chiffrement avec vos contacts et vos groupes.";
@@ -734,7 +740,8 @@
 "“Bubble shape” offers four styles: Classic, Pointed, Rounded and Minimal." = "« Forme des bulles » propose quatre styles : Classique, Pointue, Arrondie et Sobre.";
 "“Bubble shape”" = "« Forme des bulles »";
 "To customize a single conversation differently, open its ⋮ menu, tap \"View contact\", then turn on \"Customize this conversation\"." = "Pour personnaliser une seule conversation différemment, ouvrez son menu ⋮, appuyez sur « Voir le contact », puis activez « Personnaliser cette discussion ».";
-"View contact" = "« Voir le contact »";
+"\"View contact\"" = "« Voir le contact »";
+"\"Customize this conversation\"" = "« Personnaliser cette discussion »";
 "App icon changes the icon and name shown on your home screen: the COURA whale in several colors, or a decoy — Calculator, Weather, Notes or Calendar." = "Icône de l'application change l'icône et le nom affichés sur votre écran d'accueil : la baleine COURA en plusieurs couleurs, ou un leurre — Calculatrice, Météo, Notes ou Calendrier.";
 "This icon change is purely cosmetic — tapping any of them still opens the real COURA directly. For a hidden cover app instead, see Disguise mode in Settings → Privacy." = "Ce changement d'icône est purement cosmétique — appuyer sur n'importe laquelle ouvre directement le vrai COURA. Pour une vraie app de couverture cachée, voir Mode camouflage dans Paramètres → Confidentialité.";
 "Create a group, invite members, manage admins" = "Créer un groupe, inviter des membres, gérer les admins";
@@ -756,12 +763,17 @@
 "If a direct Tor connection is blocked on your network, COURA automatically falls back to bridges — no configuration needed. Under Tor, COURA reaches its own relay and file server through their .onion addresses: that connection stays entirely inside the Tor network, with no exit node. Other servers are reached through Tor at their usual address." = "Si une connexion Tor directe est bloquée sur votre réseau, COURA bascule automatiquement sur des ponts (bridges) — aucune configuration nécessaire. Sous Tor, COURA joint son propre relais et son propre serveur de fichiers par leurs adresses .onion : la connexion reste entièrement dans le réseau Tor, sans nœud de sortie. Les autres serveurs sont joints par Tor à leur adresse habituelle.";
 "Go to Settings → Network and servers." = "Allez dans Paramètres → Réseau et serveurs.";
 "Turn on \"Tor\". You'll need to restart the app for it to take effect." = "Activez « Tor ». Il faudra redémarrer l'app pour que cela prenne effet.";
+"\"Tor\"" = "« Tor »";
 "Once connected, a 🧅 indicator confirms Tor is active and your IP is hidden." = "Une fois connecté, un indicateur 🧅 confirme que Tor est actif et que votre IP est masquée.";
 "All calls (see Calls & group calls) are disabled while Tor is on — the audio/video connection itself would otherwise expose your IP, link-based or not." = "Tous les appels (voir Appels & Appels de groupe) sont désactivés quand Tor est actif — la connexion audio/vidéo elle-même exposerait votre IP, lien ou pas.";
 "Below Tor, SERVERS lists three categories: Messages (the Nostr relays carrying your encrypted messages), Files (Blossom servers, where your encrypted attachments are uploaded), and Calls (STUN/TURN, used to set up the audio/video connection)." = "Sous Tor, SERVEURS liste trois catégories : Messages (les relais Nostr qui transportent vos messages chiffrés), Fichiers (serveurs Blossom, où vos pièces jointes chiffrées sont envoyées), et Appels (STUN/TURN, utilisés pour établir la connexion audio/vidéo).";
 "SERVERS" = "SERVEURS";
 "Each category shows its built-in servers plus a YOURS section for the ones you add — tap \"Add a relay\", \"Add a file server\" or \"Add a STUN/TURN server\" at the bottom of that screen." = "Chaque catégorie affiche ses serveurs prédéfinis plus une section LES VÔTRES pour ceux que vous ajoutez — appuyez sur « Ajouter un relais », « Ajouter un serveur de fichiers » ou « Ajouter un serveur STUN/TURN » en bas de l'écran.";
+"\"Add a relay\"" = "« Ajouter un relais »";
+"\"Add a file server\"" = "« Ajouter un serveur de fichiers »";
+"\"Add a STUN/TURN server\"" = "« Ajouter un serveur STUN/TURN »";
 "Turning off \"Use built-in relays\" (or servers) switches to only your own — add at least one first, or that category stops working." = "Désactiver « Utiliser les relais prédéfinis » (ou les serveurs) bascule sur les vôtres uniquement — ajoutez-en au moins un avant, sinon cette catégorie ne fonctionne plus.";
+"\"Use built-in relays\"" = "« Utiliser les relais prédéfinis »";
 "Getting started, messaging, security" = "Démarrage, messagerie, sécurité";
 "Learn" = "Apprendre";
 "Get in touch" = "Nous contacter";
@@ -890,6 +902,7 @@
 "Join my Coura call: %@" = "Rejoignez mon appel Coura : %1$@";
 "Share the call link" = "Partager le lien d'appel";
 "Clear call history" = "Effacer l'historique des appels";
+"New group" = "Nouveau groupe";
 "Airplane mode: " = "Mode avion : ";
 "Airplane mode:" = "Mode avion :";
 "Waiting for approval…" = "En attente d'approbation…";
@@ -946,6 +959,8 @@
 "✓ Contact scanned: %@" = "✓ Contact scanné : %1$@";
 "⚠ Invalid QR code" = "⚠ QR code invalide";
 "ID, NAME OR LINK" = "ID, NOM OU LIEN";
+"Scan a contact's QR code" = "Scanner le QR d'un contact";
+"Share a one-time link" = "Partager un lien unique";
 "Share my COURA link" = "Partager mon lien COURA";
 "⚠ Couldn't create the invitation link" = "⚠ Impossible de créer le lien d'invitation";
 "No saved contacts" = "Aucun contact enregistré";
@@ -1003,6 +1018,7 @@
 "Scan" = "Scanner";
 "Clear content?" = "Effacer le contenu ?";
 "Clear for me" = "Effacer pour moi";
+"Clear for everyone" = "Effacer pour tout le monde";
 "Unblock %@?" = "Débloquer %1$@ ?";
 "Block %@?" = "Bloquer %1$@ ?";
 "You'll receive their messages again." = "Vous recevrez à nouveau ses messages.";
@@ -1019,6 +1035,7 @@
 "Actions" = "Actions";
 "Unmute" = "Désactiver la sourdine";
 "Mute" = "Mettre en sourdine";
+"Verify security code" = "Vérifier le code de sécurité";
 "Edit" = "Modifier";
 "COURA contact — %@: %@" = "Contact COURA — %1$@ : %2$@";
 "Share contact" = "Partager le contact";
@@ -1107,6 +1124,7 @@
 "Downloads (COURA)" = "Téléchargements (COURA)";
 "Standard" = "Normal";
 "Saved on your device" = "Enregistré sur votre appareil";
+"Encrypted .coura" = "Chiffré .coura";
 "Saved on your device, readable\nonly in COURA with your key" = "Enregistré sur votre appareil, lisible\nuniquement dans COURA avec votre clé";
 "Encryption key" = "Clé de chiffrement";
 "Enter a key." = "Entrez une clé.";
@@ -1128,6 +1146,8 @@
 "No downloaded file to save" = "Aucun fichier téléchargé à enregistrer";
 "⚠ View-once messages can't be forwarded" = "⚠ Les messages à vue unique ne peuvent pas être transférés";
 "⚠ View-once messages can't be shared" = "⚠ Les messages à vue unique ne peuvent pas être partagés";
+"View contact" = "Voir le contact";
+"Add to contacts" = "Ajouter aux contacts";
 "Key shared with the recipient" = "Clé partagée avec le destinataire";
 "Loading preview…" = "Chargement de l'aperçu…";
 "Message…" = "Message…";
@@ -1271,6 +1291,7 @@
 "Overdue" = "En retard";
 "Today" = "Aujourd'hui";
 "Tomorrow" = "Demain";
+"Tasks" = "Tâches";
 "Authenticate to continue" = "Authentifiez-vous pour continuer";
 "⚠ No security code set — action not possible" = "⚠ Aucun code de sécurité configuré — action impossible";
 "Hide statistics" = "Masquer les statistiques";
@@ -1316,6 +1337,7 @@
 "Welcome to COURA" = "Bienvenue sur COURA";
 "End-to-end encrypted messaging.\nNo personal data required." = "Messagerie sécurisée de bout en bout.\nAucune donnée personnelle requise.";
 "New user" = "Nouvel utilisateur";
+"I already have an account" = "J'ai déjà un compte";
 "Can't verify your identity on this screen." = "Impossible de vérifier l'identité sur cet écran.";
 "Authentication failed, try again." = "Authentification échouée, réessayez.";
 "COURA locked" = "COURA verrouillé";
@@ -1591,6 +1613,7 @@
 "coura-backup" = "coura-sauvegarde";
 "Replace the history?" = "Remplacer l'historique ?";
 "This account's conversations, contacts and settings on this phone will be replaced by those in the backup. This phone becomes the only one using this account." = "Les conversations, contacts et réglages de ce compte sur ce téléphone seront remplacés par ceux de la sauvegarde. Ce téléphone devient le seul à utiliser ce compte.";
+"Choose the file" = "Choisir le fichier";
 "Copying the history" = "Copie de l'historique";
 "Encrypting" = "Chiffrement";
 "Backup complete" = "Sauvegarde terminée";

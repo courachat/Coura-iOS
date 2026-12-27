@@ -21,13 +21,22 @@ struct ChatView: View {
     @State private var forwardTexts: [String]?
     @State private var shareText: String?
     @State private var highlight: String?
+    @State private var searching = false
+    @State private var query = ""
+    @State private var searchPos = 0
+    @State private var pickDate = false
+    @State private var jumpDay: Date?
 
     var body: some View {
         let conv = chats.conversation(peerId)
         let messages = conv?.messages ?? []
         let selectedMsgs = messages.filter { selected.contains($0.id) }
         VStack(spacing: 0) {
-            if selected.isEmpty {
+            if searching && selected.isEmpty {
+                ChatSearchBar(query: $query, count: matches.count, pos: searchPos,
+                              onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
+                              onClose: { searching = false; query = ""; highlight = nil })
+            } else if selected.isEmpty {
                 ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
                            onContactInfo: onContactInfo, onMenu: { showMenu = true })
                 Divider().overlay(Palette.border)
@@ -54,6 +63,13 @@ struct ChatView: View {
                         if let last = chats.conversation(peerId)?.messages.last {
                             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
+                    }
+                    // The current search result, centered and highlighted.
+                    .onChange(of: query) { _, _ in searchPos = 0; showMatch(proxy) }
+                    .onChange(of: searchPos) { _, _ in showMatch(proxy) }
+                    .onChange(of: jumpDay) { _, day in
+                        guard let day, let m = messages.first(where: { $0.ts >= Int64(day.timeIntervalSince1970 * 1000) }) else { return }
+                        withAnimation { proxy.scrollTo(m.id, anchor: .top) }
                     }
                 }
                 // Reactions offered while exactly one message is selected, at the top of the feed.
@@ -88,6 +104,7 @@ struct ChatView: View {
                     case "contact":
                         if (conv?.name ?? peerId) != peerId { onContactInfo() } else { showAddContact = true }
                     case "clear": showClear = true
+                    case "search": searching = true
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
                     default: break
                     }
@@ -95,6 +112,9 @@ struct ChatView: View {
             }
             if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
             if showAddContact { ContactDialog(prefillId: peerId, onClose: { showAddContact = false }) }
+            if pickDate {
+                ChatDatePicker(onPick: { d in pickDate = false; jumpDay = d }, onDismiss: { pickDate = false })
+            }
             if deleting {
                 MessageDeleteDialog(allMine: !selectedMsgs.isEmpty && selectedMsgs.allSatisfy(\.sent),
                                     onForMe: { deleteSelected(forEveryone: false) },
@@ -173,6 +193,14 @@ struct ChatView: View {
             })
         }
         return list
+    }
+
+    private var matches: [String] { searchMatches(chats.conversation(peerId)?.messages ?? [], query, text: { $0.text }, id: { $0.id }) }
+    private func showMatch(_ proxy: ScrollViewProxy) {
+        let list = matches
+        guard searchPos >= 0, searchPos < list.count else { highlight = nil; return }
+        highlight = list[searchPos]
+        withAnimation { proxy.scrollTo(list[searchPos], anchor: .center) }
     }
 
     private func replyAuthor(_ m: ChatStore.Message) -> String {

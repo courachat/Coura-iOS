@@ -74,7 +74,7 @@ final class Inbox: ObservableObject {
                         continue
                     }
                     if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
-                    if let type = obj["type"] as? String, ["deleted", "edited", "react", "group_react", "group_msg_edited", "group_msg_deleted"].contains(type) {
+                    if let type = obj["type"] as? String, ["deleted", "edited", "react", "group_react", "group_msg_edited", "group_msg_deleted", "group_clear_discussion"].contains(type) {
                         controls.append(Control(from: env.from, type: type, body: obj, ts: ts))
                         continue
                     }

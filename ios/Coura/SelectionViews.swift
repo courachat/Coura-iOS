@@ -88,6 +88,9 @@ struct DeleteConfirmDialog: View {
 struct DropdownMenuView: View {
     let items: [(id: String, label: String)]
     var top: CGFloat = 56
+    var corner: CGFloat = 4
+    // Items drawn in red (Leave…).
+    var danger: Set<String> = []
     let onClose: () -> Void
     let onSelect: (String) -> Void
     var body: some View {
@@ -96,7 +99,7 @@ struct DropdownMenuView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.id) { item in
                     Button { onSelect(item.id) } label: {
-                        Text(LocalizedStringKey(item.label)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                        Text(LocalizedStringKey(item.label)).font(roboto(15)).foregroundStyle(danger.contains(item.id) ? Color(hex: 0xff5555) : Palette.textWhite)
                             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
                             .contentShape(Rectangle())
                     }
@@ -106,8 +109,8 @@ struct DropdownMenuView: View {
             }
             .padding(.vertical, 8)
             .fixedSize()
-            .background(RoundedRectangle(cornerRadius: 4).fill(Palette.dialogBg)
-                .shadow(color: .black.opacity(0.2), radius: 4, y: 2))
+            .background(RoundedRectangle(cornerRadius: corner).fill(Palette.dialogBg)
+                .shadow(color: .black.opacity(0.2), radius: corner > 4 ? 8 : 4, y: 2))
             .padding(.top, top).padding(.trailing, 8)
         }
     }
@@ -164,5 +167,58 @@ struct LockedChatsView: View {
             if changeCode { ChatLockCodeDialog(onDismiss: { changeCode = false }) }
         }
         .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+// "Clear the chat?" of a group (Android GroupChatScreen): its administrator clears it for everyone
+// or for themselves; a member only for themselves, after a warning.
+struct GroupClearDialog: View {
+    let amIAdmin: Bool
+    let onForEveryone: () -> Void
+    let onForMe: () -> Void
+    let onCancel: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let secondary = scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onCancel)
+            VStack(spacing: 0) {
+                Text("Clear the chat?").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 20)
+                if amIAdmin {
+                    VStack(spacing: 8) {
+                        Button(action: onForEveryone) {
+                            Text("Clear for everyone").font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
+                                .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                        }
+                        Button(action: onForMe) {
+                            Text("Clear for me").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                        }
+                        .accessibilityIdentifier("clearForMe")
+                        Button(action: onCancel) {
+                            Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 40)
+                        }
+                    }
+                } else {
+                    Text("Clear the whole chat? This cannot be undone.").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                        .multilineTextAlignment(.center).padding(.bottom, 20)
+                    HStack(spacing: 8) {
+                        Button(action: onCancel) {
+                            Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                                .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                        }
+                        Button(action: onForMe) {
+                            Text("Clear").font(roboto(13, .semibold)).foregroundStyle(Color(hex: 0xff5555))
+                                .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(secondary))
+                        }
+                        .accessibilityIdentifier("clearForMe")
+                    }
+                    .padding(.bottom, 12)
+                }
+            }
+            .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 12)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Palette.dialogBg))
+            .padding(.horizontal, 24)
+        }
     }
 }

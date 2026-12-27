@@ -12,6 +12,7 @@ struct GroupInfoView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab = 0
     @State private var confirmLeave = false
+    @State private var confirmClear = false
 
     private func name(_ id: String) -> String {
         if let c = chats.conversation(id), c.name != id { return c.name }
@@ -73,7 +74,7 @@ struct GroupInfoView: View {
                         }
                         InfoSectionTitle(text: "Sensitive actions")
                         InfoCard {
-                            GroupActionRow(icon: "coura_trash_sweep", label: "Clear the chat", danger: true) { groups.clear(groupId) }
+                            GroupActionRow(icon: "coura_trash_sweep", label: "Clear the chat", danger: true) { confirmClear = true }
                             Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
                             GroupActionRow(icon: "mo_logout", label: "Leave the group", danger: true) { confirmLeave = true }
                         }
@@ -84,9 +85,19 @@ struct GroupInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .alert("Leave the group?", isPresented: $confirmLeave) {
-            Button("Cancel", role: .cancel) {}
-            Button("Leave", role: .destructive, action: leave)
+        .overlay {
+            if confirmClear {
+                GroupClearDialog(amIAdmin: group?.adminId == account.couraId,
+                                 onForEveryone: { confirmClear = false; clearForEveryone() },
+                                 onForMe: { confirmClear = false; groups.clear(groupId) },
+                                 onCancel: { confirmClear = false })
+            }
+            if confirmLeave {
+                DeleteConfirmDialog(title: "Leave this group?", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+                    confirmLeave = false
+                    leave()
+                }
+            }
         }
     }
 
@@ -98,15 +109,33 @@ struct GroupInfoView: View {
     }
 
     private func leave() {
-        guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
-              let sk = account.privateKey() else { return }
-        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
-        let members = group.members
-        Task { await GroupMessenger.notifyLeft(groupId: groupId, members: members, me: me, relays: RelayPool()) }
-        groups.delete(groupId)
+        leaveGroup(groups: groups, account: account, groupId: groupId)
         onLeft()
     }
+
+    // The administrator clears it on every member's phone too, one instruction each.
+    private func clearForEveryone() {
+        groups.clear(groupId)
+        guard let g = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let text = jsonString(["type": "group_clear_discussion", "groupId": groupId])
+        let store = account.store
+        for member in g.members where member != id {
+            Task { _ = try? await Messenger.sendText(text, to: member, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+        }
+    }
 }
+
+// Leaving: the members are told, the group leaves this phone (Android leaveGroup).
+@MainActor
+func leaveGroup(groups: GroupStore, account: Account, groupId: String) {
+    guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
+          let sk = account.privateKey() else { return }
+    let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+    let members = group.members
+    Task { await GroupMessenger.notifyLeft(groupId: groupId, members: members, me: me, relays: RelayPool()) }
+    groups.delete(groupId)
+}
+
 
 private struct GroupActionRow: View {
     let icon: String

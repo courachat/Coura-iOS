@@ -105,6 +105,18 @@ final class SendTests: XCTestCase {
             sleep(1)
         }
         if app.buttons["msgsel-close"].exists { app.buttons["msgsel-close"].tap() }
+        // Search in the conversation, from the ⋮ menu.
+        app.buttons["chatMenu"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "chatMenu-search").firstMatch.tap()
+        let chatSearch = app.textFields["chatSearchField"]
+        if chatSearch.waitForExistence(timeout: 3) {
+            chatSearch.typeText("Hello")
+            sleep(1)
+            shot("22-chat-search.png")
+            app.buttons["searchClose"].tap()
+            sleep(1)
+        }
         app.buttons["back"].tap()
         sleep(2)
         shot("25-list.png")
@@ -326,6 +338,18 @@ final class SendTests: XCTestCase {
         shot("71b-group-info.png")
         app.buttons["back"].tap()
         sleep(1)
+        app.buttons["groupMenu"].tap()
+        sleep(1)
+        shot("71c-group-menu.png")
+        app.descendants(matching: .any).matching(identifier: "menu-search").firstMatch.tap()
+        let groupSearch = app.textFields["chatSearchField"]
+        if groupSearch.waitForExistence(timeout: 3) {
+            groupSearch.typeText("group")
+            sleep(1)
+            shot("71d-group-search.png")
+            app.buttons["searchClose"].tap()
+            sleep(1)
+        }
         app.buttons["back"].tap()
         sleep(1)
         shot("72-list-with-group.png")

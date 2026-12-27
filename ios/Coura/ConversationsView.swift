@@ -100,7 +100,7 @@ struct MainView: View {
                 case .contactCard(let id): ContactInfoView(peerId: id, fromContacts: true, onMessage: openChatFromInfo, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
-                case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) })
+                case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) }, onLeft: { path = [] })
                 // Leaving the group goes back to the list.
                 case .encryptFile: EncryptFileView()
                 case .decryptFile: DecryptFileView()

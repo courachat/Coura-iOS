@@ -17,6 +17,14 @@ struct GroupChatView: View {
     @State private var forwardTexts: [String]?
     @State private var shareText: String?
     @State private var highlight: String?
+    @State private var showMenu = false
+    @State private var showClear = false
+    @State private var showLeave = false
+    @State private var searching = false
+    @State private var query = ""
+    @State private var searchPos = 0
+    @State private var pickDate = false
+    var onLeft: () -> Void = {}
 
     // A member shows under the name this phone gave them, else their ID.
     private func displayName(_ id: String) -> String {
@@ -30,6 +38,10 @@ struct GroupChatView: View {
         VStack(spacing: 0) {
             if !selected.isEmpty {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
+            } else if searching {
+                ChatSearchBar(query: $query, count: matches.count, pos: searchPos,
+                              onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
+                              onClose: { searching = false; query = ""; highlight = nil })
             } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
@@ -53,8 +65,11 @@ struct GroupChatView: View {
                 .accessibilityIdentifier("groupTitle")
                 Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
                     .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
-                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                Button { showMenu = true } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("groupMenu")
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
@@ -74,6 +89,13 @@ struct GroupChatView: View {
                 .onChange(of: group?.messages.count ?? 0) { _ in
                     if let last = groups.group(groupId)?.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
+                // The current search result, centered and highlighted.
+                .onChange(of: query) { _, _ in searchPos = 0; showMatch(proxy) }
+                .onChange(of: searchPos) { _, _ in showMatch(proxy) }
+                .onChange(of: jumpDay) { _, day in
+                    guard let day, let m = (groups.group(groupId)?.messages ?? []).first(where: { $0.ts >= Int64(day.timeIntervalSince1970 * 1000) }) else { return }
+                    withAnimation { proxy.scrollTo(m.id, anchor: .top) }
+                }
             }
             .overlay(alignment: .top) {
                 if selectedMsgs.count == 1, let target = selectedMsgs.first, let me = account.couraId {
@@ -92,6 +114,39 @@ struct GroupChatView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { groups.markRead(groupId) }
         .overlay {
+            if showMenu {
+                let admin = group?.adminId == account.couraId
+                DropdownMenuView(items: [("info", "Group info")] + (admin ? [("add", "Add a member")] : []) +
+                                 [("search", "Search"), ("clear", "Clear the chat"), ("mute", (group?.isMuted ?? false) ? "Unmute" : "Mute"),
+                                  ("leave", "Leave the group")],
+                                 top: 64, corner: 14, danger: ["leave"], onClose: { showMenu = false }) { id in
+                    showMenu = false
+                    switch id {
+                    case "info", "add": onInfo()
+                    case "search": searching = true
+                    case "clear": showClear = true
+                    case "mute": groups.setMuted(!(group?.isMuted ?? false), group: groupId)
+                    case "leave": showLeave = true
+                    default: break
+                    }
+                }
+            }
+            if showClear {
+                GroupClearDialog(amIAdmin: group?.adminId == account.couraId,
+                                 onForEveryone: { showClear = false; groups.clear(groupId); sendToMembers(["type": "group_clear_discussion", "groupId": groupId]) },
+                                 onForMe: { showClear = false; groups.clear(groupId) },
+                                 onCancel: { showClear = false })
+            }
+            if showLeave {
+                DeleteConfirmDialog(title: "Leave this group?", confirmLabel: "Leave", onCancel: { showLeave = false }) {
+                    showLeave = false
+                    leaveGroup(groups: groups, account: account, groupId: groupId)
+                    onLeft()
+                }
+            }
+            if pickDate {
+                ChatDatePicker(onPick: { d in pickDate = false; jumpDay = d }, onDismiss: { pickDate = false })
+            }
             if deleting {
                 MessageDeleteDialog(allMine: !selectedMsgs.isEmpty && selectedMsgs.allSatisfy(\.sent),
                                     onForMe: { deleteSelected(forEveryone: false) },
@@ -105,6 +160,15 @@ struct GroupChatView: View {
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
         }
+    }
+
+    @State private var jumpDay: Date?
+    private var matches: [String] { searchMatches(groups.group(groupId)?.messages ?? [], query, text: { $0.text }, id: { $0.id }) }
+    private func showMatch(_ proxy: ScrollViewProxy) {
+        let list = matches
+        guard searchPos >= 0, searchPos < list.count else { highlight = nil; return }
+        highlight = list[searchPos]
+        withAnimation { proxy.scrollTo(list[searchPos], anchor: .center) }
     }
 
     private func author(_ m: GroupStore.Message) -> String {
