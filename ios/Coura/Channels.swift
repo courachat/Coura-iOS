@@ -93,6 +93,20 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var multiLang: Bool? = nil
     // The reader's chosen language for this channel's multilingual posts (the globe under a post).
     var preferredLang: String? = nil
+    // Posts pinned at the top by the channel or an administrator: post id → [pinned 0/1, at ms, until ms (0: always)].
+    var pins: [String: [Int64]]? = nil
+    var pinnedIds: [String] {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return (pins ?? [:]).filter { $0.value.count == 3 && $0.value[0] == 1 && ($0.value[2] == 0 || $0.value[2] > now) }
+            .sorted { $0.value[1] > $1.value[1] }.map(\.key)
+    }
+    // A pin or unpin, the latest wins.
+    mutating func applyPin(_ post: String, pinned: Bool, at: Int64, dur: Int64) {
+        if let cur = pins?[post], cur.count == 3, cur[1] >= at { return }
+        var p = pins ?? [:]
+        p[post] = [pinned ? 1 : 0, at, pinned && dur > 0 ? at + dur * 1000 : 0]
+        pins = p
+    }
     // New subscribers wait for the creator's yes (meta "approve").
     var approve: Bool? = nil
     // In a channel anyone joins without a yes (and not a room with a limit), a poll is for the
@@ -475,6 +489,10 @@ enum ChannelEngine {
                 var b = c.blocked ?? []
                 if !b.contains(m) { b.append(m) }
                 c.blocked = b
+            // The channel or an administrator pins a post at the top.
+            case "pin":
+                guard inner.pubkey == id || c.adminAt(inner.pubkey, at), let target = item["target"] as? String, !target.isEmpty else { continue }
+                c.applyPin(target, pinned: item["pin"] as? Bool ?? true, at: at * 1000, dur: (item["dur"] as? NSNumber)?.int64Value ?? 0)
             case "comments":
                 guard inner.pubkey == id || c.adminAt(inner.pubkey, at), let target = item["post"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
                 c.posts[i].commentsClosed = item["open"] as? Bool == false
@@ -625,6 +643,7 @@ struct ChannelView: View {
     @State private var draft = ""
     @State private var sharing: String?
     @State private var postMenu: ChannelPost?
+    @State private var pinAsk: String?
     @State private var deleteAsk: String?
     @State private var reacting: ChannelPost?
     @State private var commentsFor: String?
@@ -716,6 +735,13 @@ struct ChannelView: View {
                 .padding(10).background(Palette.bgDark2)
             }
             ScrollViewReader { proxy in
+                // Pinned posts: the current one; a tap goes to it.
+                let pinned = (c?.pinnedIds ?? []).compactMap { id in c?.posts.first { $0.id == id && !$0.deleted } }
+                if !pinned.isEmpty {
+                    PinnedBanner(texts: pinned.map { ($0.id, $0.shownText.isEmpty ? "📎" : $0.shownText) }, title: "Pinned post") { id in
+                        withAnimation { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         let posts = (c?.posts ?? []).filter { !$0.deleted && (query.isEmpty || $0.shownText.localizedCaseInsensitiveContains(query) || $0.files.contains { $0.name.localizedCaseInsensitiveContains(query) }) }
@@ -851,13 +877,24 @@ struct ChannelView: View {
             let poll = PollSpec.parse(json: p.poll)
             DropdownMenuView(items: (poll == nil && (p.author ?? channelId) == (c.map { ChannelSocial.me($0) } ?? channelId) ? [("edit", "Edit")] : []) + [("delete", "Delete")]
                              + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
-                             + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : []),
+                             + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : [])
+                             + [("pin", (c?.pinnedIds ?? []).contains(p.id) ? "Unpin" : "Pin")],
                              danger: ["delete"], onClose: { postMenu = nil }) { id in
                 postMenu = nil
                 if id == "delete" { deleteAsk = p.id }
                 if id == "edit" { editingPost = p }
                 if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
                 if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
+                if id == "pin" {
+                    if (c?.pinnedIds ?? []).contains(p.id) { Task { await ChannelCreator.pinPost(channelId, postId: p.id, pinned: false) } }
+                    else { pinAsk = p.id }
+                }
+            }
+        }
+        if let id = pinAsk {
+            PinDurationDialog(title: "How long should this post stay pinned?", onDismiss: { pinAsk = nil }) { dur in
+                pinAsk = nil
+                Task { await ChannelCreator.pinPost(channelId, postId: id, pinned: true, dur: dur) }
             }
         }
         if let p = reacting, let c {
@@ -953,7 +990,7 @@ struct ChannelView: View {
                         .padding(.trailing, 4)
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
-                    Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                    Text(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
                     if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

@@ -153,6 +153,20 @@ extension ChannelCreator {
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }
 
+    // The creator or an administrator pins or unpins a post for every reader (dur: seconds, 0: always).
+    static func pinPost(_ id: String, postId: String, pinned: Bool, dur: Int64 = 0) async {
+        guard var c = ChannelStore.shared.channel(id), isStaff(c), let post = c.posts.first(where: { $0.id == postId }) else { return }
+        let t = ChannelEngine.now()
+        guard let w = staffWrap(c, content: jsonString(["t": "pin", "target": postId, "pin": pinned, "dur": dur]), at: t,
+                               expiration: c.endsAt ?? (post.ts + (retentionSecs(c.retention) ?? keepLongest))) else { return }
+        guard await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0 else {
+            Toast.shared.show("⚠ Unstable connection — try again"); return
+        }
+        c = ChannelStore.shared.channel(id) ?? c
+        c.applyPin(postId, pinned: pinned, at: t * 1000, dur: dur)
+        ChannelStore.shared.upsert(c)
+    }
+
     // One post's comments closed or opened again, for every reader.
     static func setPostComments(_ id: String, postId: String, open: Bool) async {
         guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }

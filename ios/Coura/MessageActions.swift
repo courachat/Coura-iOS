@@ -581,6 +581,7 @@ func searchMatches<M>(_ messages: [M], _ query: String, text: (M) -> String, id:
 // per pinned message when there are several; a tap opens it and moves on to the next.
 struct PinnedBanner: View {
     let texts: [(String, String)]
+    var title: String = "Pinned message"
     let onOpen: (String) -> Void
     @State private var index = 0
     var body: some View {
@@ -599,8 +600,8 @@ struct PinnedBanner: View {
                     RoundedRectangle(cornerRadius: 2).fill(Palette.accentBlue).frame(width: 3, height: 32)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(texts.count > 1 ? "\(String(localized: "Pinned message", bundle: AppLanguage.bundle)) \(i + 1)/\(texts.count)"
-                                         : String(localized: "Pinned message", bundle: AppLanguage.bundle))
+                    Text(texts.count > 1 ? "\(String(localized: String.LocalizationValue(title), bundle: AppLanguage.bundle)) \(i + 1)/\(texts.count)"
+                                         : String(localized: String.LocalizationValue(title), bundle: AppLanguage.bundle))
                         .font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue).lineLimit(1)
                     Text(shown.1).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                 }
@@ -623,12 +624,13 @@ struct PinnedBanner: View {
 // "How long should this message stay pinned?" (Android PinDurationDialog): 24 h, 7 days (chosen
 // by default), 30 days, always.
 struct PinDurationDialog: View {
+    var title: LocalizedStringKey = "How long should this message stay pinned?"
     let onDismiss: () -> Void
     let onPin: (Int64) -> Void
     @State private var chosen: Int64 = 604800
     private let choices: [(Int64, String)] = [(86400, "24 hours"), (604800, "7 days"), (2_592_000, "30 days"), (0, "Always")]
     var body: some View {
-        MaterialAlert(title: "How long should this message stay pinned?", confirm: "Pin", confirmColor: Palette.accentBlue,
+        MaterialAlert(title: title, confirm: "Pin", confirmColor: Palette.accentBlue,
                       background: Palette.dialogBg, titleSize: 18, onDismiss: onDismiss, onConfirm: { onPin(chosen) }) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("You can unpin it at any time.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
