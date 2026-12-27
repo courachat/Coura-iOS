@@ -136,7 +136,7 @@ struct HelpView: View {
                      note: "This subscribes you to the official channel. You can leave it whenever you want.", dest: "team"),
                 Item(icon: "mi_mail", color: 0x22c55e, title: "Email", desc: "contact@courachat.org", url: "mailto:contact@courachat.org"),
             ]),
-            ("Troubleshooting", [Item(icon: "mi_warning", color: 0xef4444, title: "Debug log", desc: "To help us fix a bug")]),
+            ("Troubleshooting", [Item(icon: "mi_warning", color: 0xef4444, title: "Debug log", desc: "To help us fix a bug", dest: "debug")]),
         ]
     }
 
@@ -185,6 +185,7 @@ struct HelpView: View {
                 case "about": AboutCouraView()
                 case "source": SourceCodeView()
                 case "team": TeamChatView()
+                case "debug": DebugLogView()
                 default: LegalView()
                 }
             } label: { content }
