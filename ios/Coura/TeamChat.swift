@@ -96,6 +96,11 @@ struct TeamChatView: View {
     @State private var dms: [ChannelDm] = []
     @State private var draft = ""
     @State private var state = "loading"   // loading / ready / failed
+    @State private var menu = false
+    @State private var confirmClear = false
+    // A channel's private conversation (not the team's): its name, "Private conversation" under it.
+    private var isChannelDm: Bool { channelId != nil && channelId != OfficialChannel.channelId }
+    private var channel: ChannelRec? { resolved.flatMap { ChannelStore.shared.channel($0) } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -104,16 +109,30 @@ struct TeamChatView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text(channelId == nil ? "Write to the team" : (resolved.flatMap { ChannelStore.shared.channel($0)?.name } ?? ""))
-                    .font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                if channelId != nil, let c = channel {
+                    ChannelAvatarView(channel: c, name: c.name, size: 40).padding(.trailing, 10)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        Text("Private conversation").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    }
+                } else {
+                    Text(channelId == nil ? "Write to the team" : (channel?.name ?? ""))
+                        .font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                }
                 Spacer()
+                if resolved != nil {
+                    Button { menu = true } label: {
+                        Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
+                    }
+                }
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
             ScrollView {
                 VStack(spacing: 6) {
-                    Text("The team only sees your pseudonym for this channel, never your ID.")
+                    Text(LocalizedStringKey(isChannelDm ? "The channel's creator only sees your pseudonym for this channel, never your ID." : "The team only sees your pseudonym for this channel, never your ID."))
                         .font(roboto(13)).foregroundStyle(.white).multilineTextAlignment(.center)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Palette.appAccent.opacity(0.25)))
@@ -145,9 +164,30 @@ struct TeamChatView: View {
             }
             .background(ChatBackground().ignoresSafeArea())
             if state == "loading" { ProgressView().tint(Palette.accentBlue).padding(8) }
-            InputBar(text: $draft, onSend: send)
+            // The creator stopped taking subscribers' messages: closed, as on Android.
+            if isChannelDm && channel?.allowDm == false {
+                Text("Private messages are closed.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Palette.bgDark2)
+            } else {
+                InputBar(text: $draft, onSend: send)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if menu {
+                DropdownMenuView(items: [("clear", "Delete the conversation")], danger: [], onClose: { menu = false }) { _ in
+                    menu = false; confirmClear = true
+                }
+            }
+            if confirmClear {
+                DeleteConfirmDialog(title: "Delete this chat?", message: "Messages are erased from this device only.",
+                                    confirmLabel: "Delete", onCancel: { confirmClear = false }) {
+                    confirmClear = false
+                    if let id = resolved { ChannelDms.save(id, []); dms = [] }
+                    dismiss()
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .channelDmsChanged)) { n in
             if let id = n.object as? String, id == resolved { dms = ChannelDms.list(id) }
         }

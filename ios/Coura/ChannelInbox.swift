@@ -101,6 +101,10 @@ struct ChannelInboxView: View {
             Divider().overlay(Palette.border)
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if members.isEmpty {
+                        Text(LocalizedStringKey(ChannelStore.shared.channel(channelId)?.allowDm ?? true ? "No messages yet." : "Allow subscribers’ messages in the channel settings to receive them."))
+                            .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(32)
+                    }
                     ForEach(members, id: \.self) { m in
                         let last = byMember[m]?.max(by: { $0.ts < $1.ts })
                         HStack(spacing: 12) {
@@ -137,6 +141,7 @@ struct CreatorDmView: View {
     @State private var draft = ""
     @State private var menu = false
     @State private var blockAsk = false
+    @State private var confirmClear = false
     private var dmBlocked: Bool { (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(member) }
 
     var body: some View {
@@ -147,7 +152,11 @@ struct CreatorDmView: View {
                 }
                 .accessibilityIdentifier("back")
                 ProfileAvatar(id: member, name: channelPseudonym(member, channelId: channelId), size: 36, fontSize: 13)
-                Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 10)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    Text("Private conversation").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                }
+                .padding(.leading, 10)
                 Spacer()
                 // Block this subscriber's private messages (Android ChannelDmScreens): it stays subscribed.
                 Button { menu = true } label: {
@@ -160,6 +169,9 @@ struct CreatorDmView: View {
             Divider().overlay(Palette.border)
             ScrollView {
                 VStack(spacing: 6) {
+                    if dms.isEmpty {
+                        Text("No messages yet.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 40)
+                    }
                     ForEach(dms) { d in
                         HStack {
                             if d.fromCreator { Spacer(minLength: 60) }
@@ -188,9 +200,19 @@ struct CreatorDmView: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             if menu {
-                DropdownMenuView(items: [("block", dmBlocked ? "Unblock private messages" : "Block")], danger: dmBlocked ? [] : ["block"], onClose: { menu = false }) { _ in
+                DropdownMenuView(items: [("clear", "Delete the conversation"), ("block", dmBlocked ? "Unblock private messages" : "Block")],
+                                 danger: dmBlocked ? [] : ["block"], onClose: { menu = false }) { id in
                     menu = false
+                    if id == "clear" { confirmClear = true; return }
                     if dmBlocked { ChannelCreator.setDmBlocked(channelId, memberPk: member, blocked: false) } else { blockAsk = true }
+                }
+            }
+            if confirmClear {
+                DeleteConfirmDialog(title: "Delete this chat?", message: "Messages are erased from this device only.",
+                                    confirmLabel: "Delete", onCancel: { confirmClear = false }) {
+                    confirmClear = false
+                    ChannelDms.save(channelId, ChannelDms.list(channelId).filter { $0.member != member })
+                    dismiss()
                 }
             }
             if blockAsk {
