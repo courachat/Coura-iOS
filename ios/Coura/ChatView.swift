@@ -490,6 +490,9 @@ struct ChatView: View {
         let peer = peerId
         Task {
             let ok = (try? await Messenger.sendText(text, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil
+            // Not gone (offline): kept and sent again at the next pass (Outbox).
+            // An edit is undone instead (both phones keep the same text).
+            if !ok && body["type"] as? String != "edited" { Outbox.queue(text, to: peer) }
             done(ok)
         }
     }

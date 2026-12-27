@@ -26,12 +26,14 @@ enum Outbox {
         let failedGroup = groups.groups.filter { $0.removedMe != true }.flatMap { g in
             g.messages.filter { $0.sent && stuck($0.status, $0.ts, now) && $0.file == nil && ($0.expiresAt ?? .max) > now }.map { (g, $0) }
         }
-        guard !failed.isEmpty || !failedGroup.isEmpty else { return }
+        let hasPending = !pending.isEmpty
+        guard !failed.isEmpty || !failedGroup.isEmpty || hasPending else { return }
         running = true
         lastPass = Date()
         let store = account.store
         Task {
             defer { running = false }
+            await flush(account: account)
             clog("RETRY", "\(failed.count) failed message(s), \(failedGroup.count) in groups")
             for (peer, m) in failed.sorted(by: { $0.1.ts < $1.1.ts }) {
                 if Net.blocked { return }
@@ -104,5 +106,36 @@ extension Outbox {
                                                    me: me, relays: RelayPool(), ttl: ttl)
             groups.setStatus(ok ? "sent" : "error", message: m.id, group: gid)
         }
+    }
+}
+
+extension Outbox {
+    // Instructions to a contact or member that could not go out (delete for everyone, edit,
+    // reaction, pin, vote…), as Android's pending deletions: kept, after a restart too, and sent
+    // again at the next pass until they go. Kept a week at most.
+    private struct Pending: Codable { let to: String; let text: String; let at: Int64 }
+    private static let pendingKey = "coura.outbox.pending"
+    private static var pending: [Pending] {
+        get { (UserDefaults.standard.data(forKey: pendingKey)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(Array(newValue.suffix(500))), forKey: pendingKey) }
+    }
+
+    static func queue(_ text: String, to: String) {
+        pending.append(Pending(to: to, text: text, at: Int64(Date().timeIntervalSince1970 * 1000)))
+    }
+
+    static func flush(account: Account) async {
+        let list = pending
+        guard !list.isEmpty, !Net.blocked, let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let weekAgo = Int64(Date().timeIntervalSince1970 * 1000) - 7 * 24 * 3600 * 1000
+        var sent = Set<Int>()
+        for (i, p) in list.enumerated() {
+            if p.at < weekAgo { sent.insert(i); continue }
+            if (try? await Messenger.sendText(p.text, to: p.to, myId: myId, myPubkeyHex: pub, privkey: sk, store: account.store,
+                                              relays: RelayPool())) != nil { sent.insert(i) }
+        }
+        // Re-read: instructions added during this pass stay.
+        let done = list.enumerated().filter { sent.contains($0.offset) }.map { $0.element.to + "\u{1}" + $0.element.text + "\u{1}" + String($0.element.at) }
+        pending = pending.filter { !done.contains($0.to + "\u{1}" + $0.text + "\u{1}" + String($0.at)) }
     }
 }

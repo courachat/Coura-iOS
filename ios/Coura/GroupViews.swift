@@ -398,6 +398,7 @@ struct GroupChatView: View {
             var any = false
             for member in members {
                 if (try? await Messenger.sendText(text, to: member, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil { any = true }
+                else if body["type"] as? String != "group_msg_edited" { Outbox.queue(text, to: member) }
             }
             done(any)
         }
