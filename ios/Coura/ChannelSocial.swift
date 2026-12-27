@@ -34,6 +34,7 @@ final class ChannelSocialStore: ObservableObject {
     }
     func reset() { byChannel = [:]; save() }
     func forget(_ channel: String) { byChannel[channel] = nil; save() }
+    func restore(_ channel: String, _ s: State) { byChannel[channel] = s; save() }
 
     func comments(_ channel: String, post: String) -> [ChannelComment] {
         (byChannel[channel]?.comments ?? []).filter { $0.postId == post && !$0.deleted }.sorted { $0.ts < $1.ts }

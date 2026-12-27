@@ -19,6 +19,8 @@ final class BlockList: ObservableObject {
     func isBlocked(_ id: String) -> Bool { contacts[id] != nil }
     func block(_ id: String, name: String) { contacts[id] = name; save() }
     func unblock(_ id: String) { contacts.removeValue(forKey: id); save() }
+    // A backup's list added (the list only grows).
+    func merge(_ other: [String: String]) { for (k, v) in other where contacts[k] == nil { contacts[k] = v }; save() }
     func eraseAll() { contacts = [:]; try? FileManager.default.removeItem(at: url) }
 
     private func save() {

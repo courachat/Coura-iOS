@@ -270,6 +270,9 @@ final class ChatStore: ObservableObject {
         save()
     }
 
+    // A backup's conversations in place of these (ConversationBackupIOS.restore).
+    func restore(_ list: [Conversation]) { conversations = list; save() }
+
     func eraseAll() {
         conversations = []
         try? FileManager.default.removeItem(at: url)

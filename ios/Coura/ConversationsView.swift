@@ -25,7 +25,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String), newChannel, newRoom }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, backup, channel(String), newChannel, newRoom }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -175,7 +175,8 @@ struct MainView: View {
                 case .network: NetworkView()
                 case .invite: InviteFriendView()
                 case .help: HelpView()
-                case .recoveryHub: RecoveryHubView(onOpenCode: { path.append(.recoveryCode) }, onOpenBackup: {})
+                case .backup: BackupView()
+                case .recoveryHub: RecoveryHubView(onOpenCode: { path.append(.recoveryCode) }, onOpenBackup: { path.append(.backup) })
                 case .recoveryCode: RecoveryCodeView()
                 case .channel(let id):
                     if ChannelStore.shared.channel(id)?.isRoom == true { RoomView(channelId: id) } else { ChannelView(channelId: id) }

@@ -1,0 +1,298 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Conversation backup, as Android's ConversationBackup: one account's history in a single .coura
+// file kept wherever the user wants, encrypted (CPA2: Argon2id key from the account's recovery
+// code, ChaCha20-Poly1305 chunks), so the file is noise without that code. Inside: a manifest, the
+// conversations, groups, channels and settings, and optionally the attachments.
+//
+// What never goes in, by design (as on Android): disappearing and view-once messages, every
+// conversation key (sessions renegotiate), identity secrets (they come from the recovery code),
+// device-bound settings (app lock, self-destruct code), and one-time link conversations.
+enum ConversationBackupIOS {
+    static let format = 1
+    static let chunk: UInt32 = 65536
+    static let lastKey = "coura.backup.last"
+
+    enum Failure: Error { case wrongCode, wrongAccount, notBackup, tooNew, failed }
+
+    struct Payload: Codable {
+        var manifest: Manifest
+        var chats: [ChatStore.Conversation]
+        var groups: [GroupStore.Group]
+        var channels: [ChannelRec]
+        var channelOwn: [String: Data]
+        var channelPq: [String: Data]
+        var social: [String: ChannelSocialStore.State]
+        var callLog: [CallLogEntry]
+        var blocked: [String: String]
+        var prefs: [String: String]
+        var files: [String: Data]
+    }
+    struct Manifest: Codable { var format: Int; var platform: String; var account: String; var createdAt: Int64; var withFiles: Bool }
+
+    // Settings carried over (allowlist).
+    private static let prefPrefixes = ["coura.pref.", "coura.privacy.", "coura.theme", "coura.fontSize", "coura.language", "coura.displayName",
+                                       "coura.relays.", "coura.files.", "coura.calls."]
+
+    @MainActor
+    static func export(account: Account, chats: ChatStore, groups: GroupStore, withFiles: Bool) throws -> URL {
+        guard let code = account.recoveryCode, let id = account.couraId else { throw Failure.failed }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        // Disappearing messages stay out; one-time link conversations too.
+        let convs = chats.conversations.filter { !LinkEngine.isLink($0.id) }.map { c -> ChatStore.Conversation in
+            var c = c; c.messages = c.messages.filter { $0.expiresAt == nil }; return c
+        }
+        let grps = groups.groups.map { g -> GroupStore.Group in var g = g; g.messages = g.messages.filter { $0.expiresAt == nil }; return g }
+        let chs = ChannelStore.shared.channels.filter { !$0.isRoom }
+        var own: [String: Data] = [:], pq: [String: Data] = [:]
+        for c in chs {
+            if let d = UserDefaults.standard.data(forKey: "coura.channelOwn." + c.id) { own[c.id] = d }
+            if let d = UserDefaults.standard.data(forKey: "coura.channelPq." + c.id) { pq[c.id] = d }
+        }
+        var prefs: [String: String] = [:]
+        for (k, v) in UserDefaults.standard.dictionaryRepresentation() where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
+            if let d = try? JSONSerialization.data(withJSONObject: ["v": v]), let s = String(data: d, encoding: .utf8) { prefs[k] = s }
+        }
+        var files: [String: Data] = [:]
+        if withFiles {
+            let names = convs.flatMap { $0.messages.compactMap { $0.file?.local } } + grps.flatMap { $0.messages.compactMap { $0.file?.local } }
+            for n in Set(names) { if let d = try? Data(contentsOf: FileTransfer.url(n)) { files[n] = d } }
+        }
+        let payload = Payload(manifest: Manifest(format: format, platform: "ios", account: id, createdAt: now, withFiles: withFiles),
+                              chats: convs, groups: grps, channels: chs, channelOwn: own, channelPq: pq,
+                              social: ChannelSocialStore.shared.byChannel.filter { k, _ in chs.contains { $0.id == k } },
+                              callLog: CallLog.shared.entries, blocked: BlockList.shared.contacts, prefs: prefs, files: files)
+        let plain = try JSONEncoder().encode(payload)
+        let initial = try couraPasswordFileEncryptorNew(password: code, chunkSize: chunk)
+        var out = initial.header
+        var offset = 0
+        repeat {
+            let end = min(offset + Int(chunk), plain.count)
+            out.append(try initial.encryptor.sealChunk(plaintext: plain.subdata(in: offset..<end), isLast: end == plain.count))
+            offset = end
+        } while offset < plain.count
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("coura-backup-" + f.string(from: Date()) + ".coura")
+        try out.write(to: url, options: [.atomic, .completeFileProtection])
+        UserDefaults.standard.set(now, forKey: lastKey)
+        return url
+    }
+
+    static func open(_ data: Data, code: String) throws -> Payload {
+        guard data.count > 36 else { throw Failure.notBackup }
+        let dec = try couraPasswordFileDecryptorNew(password: code, header: data.prefix(36))
+        var plain = Data()
+        var offset = 36
+        let sealed = Int(chunk) + 16
+        do {
+            while offset < data.count {
+                let end = min(offset + sealed, data.count)
+                plain.append(try dec.openChunk(ciphertextWithTag: data.subdata(in: offset..<end), isLast: end == data.count))
+                offset = end
+            }
+        } catch { throw Failure.wrongCode }
+        guard dec.isFinished() else { throw Failure.wrongCode }
+        guard let p = try? JSONDecoder().decode(Payload.self, from: plain) else {
+            if (try? JSONSerialization.jsonObject(with: plain)) != nil { throw Failure.tooNew }
+            throw Failure.notBackup
+        }
+        if p.manifest.format > format { throw Failure.tooNew }
+        return p
+    }
+
+    // The history replaced; groups and channels already here are kept, missing ones added; the
+    // block list only grows.
+    @MainActor
+    static func restore(_ p: Payload, account: Account, chats: ChatStore, groups: GroupStore) throws {
+        guard p.manifest.account == account.couraId else { throw Failure.wrongAccount }
+        for (name, d) in p.files { try? d.write(to: FileTransfer.url(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        chats.restore(p.chats)
+        for g in p.groups where groups.group(g.id) == nil { groups.groups.append(g) }
+        groups.save()
+        for c in p.channels where ChannelStore.shared.channel(c.id) == nil {
+            ChannelStore.shared.upsert(c)
+            if let d = p.channelOwn[c.id] { UserDefaults.standard.set(d, forKey: "coura.channelOwn." + c.id) }
+            if let d = p.channelPq[c.id] { UserDefaults.standard.set(d, forKey: "coura.channelPq." + c.id) }
+        }
+        for (k, s) in p.social where ChannelSocialStore.shared.byChannel[k] == nil { ChannelSocialStore.shared.restore(k, s) }
+        CallLog.shared.restore(p.callLog)
+        BlockList.shared.merge(p.blocked)
+        for (k, s) in p.prefs where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
+            if let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let v = o["v"] {
+                UserDefaults.standard.set(v, forKey: k)
+            }
+        }
+        if let name = UserDefaults.standard.string(forKey: "coura.displayName") { account.displayName = name }
+    }
+
+    static func message(_ e: Error) -> String {
+        switch e as? Failure {
+        case .wrongCode: return "This file does not open with this account's recovery code."
+        case .wrongAccount: return "This backup belongs to another account."
+        case .notBackup: return "This file is not a COURA backup."
+        case .tooNew: return "This backup comes from a newer version of COURA. Update the app, then try again."
+        default: return "Something went wrong. Try again."
+        }
+    }
+}
+
+// Settings → Backup and recovery → Conversation backup (Android BackupScreen).
+struct BackupView: View {
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
+    @State private var choosing = false
+    @State private var step: String?
+    @State private var exported: URL?
+    @State private var importing = false
+    @State private var confirmData: Data?
+    @AppStorage(ConversationBackupIOS.lastKey) private var last: Double = 0
+
+    private var lastLine: String {
+        guard last > 0 else { return String(localized: "No backup yet", bundle: AppLanguage.bundle) }
+        let days = Int((Date().timeIntervalSince1970 * 1000 - last) / 86_400_000)
+        if days <= 0 { return String(localized: "Last backup: today", bundle: AppLanguage.bundle) }
+        return days == 1 ? String(format: String(localized: "Last backup: %lld day ago", bundle: AppLanguage.bundle), days)
+                         : String(format: String(localized: "Last backup: %lld days ago", bundle: AppLanguage.bundle), days)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: "Conversation backup")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(lastLine).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent).padding(.horizontal, 20).padding(.top, 18)
+                    Text("A copy of your conversations in a file you keep wherever you want. It is encrypted with your recovery code: without it, nobody can read it.")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.horizontal, 20)
+                    InfoCard {
+                        row("mo_inventory_2", "Export", "Create a backup file of this account") { choosing = true }
+                            .accessibilityIdentifier("backup-export")
+                        Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 66)
+                        row("mi_download", "Import", "Replace this account's history with a backup") { importing = true }
+                    }
+                    InfoSectionTitle(text: "Good to know")
+                    InfoCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            tip("Keep this file like your recovery code: together, they give access to your conversations.")
+                            tip("Disappearing and view-once messages are never backed up.")
+                            tip("One-time link conversations are not backed up.")
+                            tip("\"Destroy account\" does not erase this file: delete it yourself if needed.")
+                        }
+                        .padding(16)
+                    }
+                }
+                .padding(.bottom, 28)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let d = try? Data(contentsOf: url) { confirmData = d } else { Toast.shared.show("Something went wrong. Try again.") }
+        }
+        .sheet(isPresented: Binding(get: { exported != nil }, set: { if !$0 { exported = nil } })) {
+            ActivityView(items: [exported as Any]).presentationDetents([.medium, .large])
+        }
+        .overlay {
+            if choosing {
+                MaterialAlert(title: "What do you want to back up?", titleSize: 17, onDismiss: { choosing = false }) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        choice("Messages only", "Smaller file. Photos and files are not included.") { export(false) }
+                        choice("Messages and attachments", "Full backup, with photos, videos and files.") { export(true) }
+                    }
+                }
+            }
+            if let data = confirmData {
+                MaterialAlert(title: "Replace the history?", confirm: "Import", titleSize: 17, onDismiss: { confirmData = nil },
+                              onConfirm: { confirmData = nil; restore(data) }) {
+                    Text("This account's conversations, contacts and settings on this phone will be replaced by those in the backup. This phone becomes the only one using this account.")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                }
+            }
+            if let step {
+                ZStack {
+                    Color.black.opacity(0.5).ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        ProgressView().tint(Palette.appAccent)
+                        Text(LocalizedStringKey(step)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
+                    }
+                    .padding(28).background(RoundedRectangle(cornerRadius: 20).fill(Palette.bgDark2))
+                }
+            }
+        }
+    }
+
+    private func export(_ withFiles: Bool) {
+        choosing = false
+        step = "Encrypting"
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            do {
+                let url = try ConversationBackupIOS.export(account: account, chats: chats, groups: groups, withFiles: withFiles)
+                step = nil
+                Toast.shared.show("Backup complete")
+                exported = url
+            } catch {
+                step = nil
+                Toast.shared.show(ConversationBackupIOS.message(error))
+            }
+        }
+    }
+
+    private func restore(_ data: Data) {
+        guard let code = account.recoveryCode else { return }
+        step = "Decrypting"
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            do {
+                let p = try ConversationBackupIOS.open(data, code: code)
+                step = "Restoring"
+                try ConversationBackupIOS.restore(p, account: account, chats: chats, groups: groups)
+                step = nil
+                Toast.shared.show("Import complete")
+            } catch {
+                step = nil
+                Toast.shared.show(ConversationBackupIOS.message(error))
+            }
+        }
+    }
+
+    private func row(_ icon: String, _ title: LocalizedStringKey, _ sub: LocalizedStringKey, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 21, height: 21).foregroundStyle(Palette.appAccent)
+                    .frame(width: 40, height: 40).background(Circle().fill(Palette.appAccent.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
+                    Text(sub).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func tip(_ text: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(Palette.appAccent).frame(width: 6, height: 6).padding(.top, 7)
+            Text(text).font(roboto(14)).foregroundStyle(Palette.textWhite).lineSpacing(3)
+        }
+    }
+
+    private func choice(_ title: LocalizedStringKey, _ body: LocalizedStringKey, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
+                Text(body).font(roboto(13)).foregroundStyle(Palette.textMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+        }
+        .buttonStyle(.plain)
+    }
+}

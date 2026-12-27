@@ -41,6 +41,7 @@ final class CallLog: ObservableObject {
     }
 
     func reset() { entries = []; save() }
+    func restore(_ list: [CallLogEntry]) { entries = list; save() }
 
     private func save() {
         if let d = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(d, forKey: key) }
