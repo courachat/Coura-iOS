@@ -39,6 +39,8 @@ final class GroupStore: ObservableObject {
         var onlyAdmins: Bool? = nil
         var ttl: Int64? = nil
         var removedMe: Bool? = nil
+        // Added, but their app has not taken the group yet (offline, or it may refuse): "Pending".
+        var pending: [String]? = nil
         func isAdmin(_ id: String) -> Bool { id == adminId || (admins ?? []).contains(id) }
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
@@ -200,6 +202,15 @@ final class GroupStore: ObservableObject {
     func setPoll(_ json: String, message mid: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }), let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
         groups[i].messages[j].poll = json
+        save()
+    }
+
+    func setPending(_ ids: [String], _ on: Bool, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        let cur = Set(groups[i].pending ?? [])
+        let next = on ? cur.union(ids) : cur.subtracting(ids)
+        guard next != cur else { return }
+        groups[i].pending = next.isEmpty ? nil : Array(next)
         save()
     }
 

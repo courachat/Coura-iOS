@@ -734,6 +734,7 @@ struct NewGroupView: View {
         let groupName = name.trimmingCharacters(in: .whitespaces)
         let members = [id] + selected
         groups.upsert(id: gid, name: groupName, adminId: id, members: members, description: description)
+        groups.setPending(selected, true, group: gid)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let desc = description
         Task {

@@ -149,10 +149,11 @@ final class GroupRecovery: ObservableObject {
         case "group-add-rejected":
             guard g.isAdmin(me.id), g.members.contains(from) else { return true }
             groups.upsert(id: gid, name: g.name, adminId: g.adminId, members: g.members.filter { $0 != from }, description: g.description)
+            groups.setPending([from], false, group: gid)
             let name = chats.conversation(from).map { $0.name } ?? from
             Toast.shared.show(String(format: String(localized: "%@ could not be added: their setting only accepts groups from their contacts. You can invite them privately.", bundle: AppLanguage.bundle), name))
         case "group-accepted":
-            break
+            groups.setPending([from], false, group: gid)
         // "Clear for everyone" from the group info, administrators only.
         case "group-cleared":
             guard g.isAdmin(from) else { return true }

@@ -113,7 +113,8 @@ struct GroupInfoView: View {
                         ForEach(showAll ? members : Array(members.prefix(5)), id: \.self) { m in
                             let isMe = m == account.couraId
                             MemberRow(id: m, avatarName: isMe ? account.displayName : name(m), label: isMe ? "You" : name(m),
-                                      isAdmin: group?.isAdmin(m) ?? false, accent: accent, photoKey: isMe ? ProfilePhotos.myKey : nil)
+                                      isAdmin: group?.isAdmin(m) ?? false, accent: accent, photoKey: isMe ? ProfilePhotos.myKey : nil,
+                                      pending: !isMe && (group?.pending ?? []).contains(m))
                                 .contentShape(Rectangle())
                                 .onTapGesture { if !isMe { selectedMember = m } }
                         }
@@ -270,6 +271,7 @@ struct GroupInfoView: View {
               let sk = account.privateKey() else { return }
         let existing = g.members
         groups.addMembers(ids, group: groupId)
+        groups.setPending(ids, true, group: groupId)
         for m in ids { groups.addNotice(String(localized: "\(name(m)) joined the group", bundle: AppLanguage.bundle), group: groupId) }
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let gid = groupId
@@ -332,10 +334,14 @@ private struct MemberRow: View {
     let isAdmin: Bool
     let accent: Color
     var photoKey: String? = nil
+    var pending = false
     var body: some View {
         HStack(spacing: 14) {
             ProfileAvatar(id: id, name: avatarName, size: 40, fontSize: 14, photoKey: photoKey)
-            Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                if pending { Text("Pending").font(roboto(12)).foregroundStyle(Palette.textMuted) }
+            }
             Spacer()
             if isAdmin {
                 Text("Admin").font(roboto(12, .semibold)).foregroundStyle(accent)
