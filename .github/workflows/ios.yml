@@ -59,7 +59,7 @@ jobs:
             -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             -destination "id=$UDID" test > build.log 2>&1 \
             || { grep -E "error:|failed|XCTAssert" -A3 build.log | head -n 100; tail -n 40 build.log; exit 1; }
-          grep -E "Test Case|Executed" build.log | tail -n 10
+          grep -E "Test Case|Executed" build.log | tail -n 40
 
       - name: Keep the screenshot
         if: always()
