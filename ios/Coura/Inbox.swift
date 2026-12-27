@@ -8,7 +8,7 @@ import Foundation
 // (sender key).
 @MainActor
 final class Inbox: ObservableObject {
-    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil; var ttl: Int64? = nil; var file: Attachment? = nil }
+    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil; var ttl: Int64? = nil; var file: Attachment? = nil; var poll: String? = nil }
     // Instructions sent inside the session (CouraInitializer's special messages): "deleted",
     // "edited", "react"; the sender is the authenticated one.
     struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
@@ -31,7 +31,7 @@ final class Inbox: ObservableObject {
         return (clearedBy, groupUpdates, wipeCommands)
     }
     struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String }
-    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil }
+    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil }
 
     @Published private(set) var messages: [Message] = []
     // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
@@ -94,7 +94,7 @@ final class Inbox: ObservableObject {
                         continue
                     }
                     if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
-                    if let type = obj["type"] as? String, ["deleted", "edited", "react", "pin", "group_react", "group_msg_edited", "group_msg_deleted", "group_clear_discussion", "group_pin"].contains(type) {
+                    if let type = obj["type"] as? String, ["deleted", "edited", "react", "pin", "poll_vote", "poll_close", "group_react", "group_msg_edited", "group_msg_deleted", "group_clear_discussion", "group_pin", "group_poll_vote", "group_poll_close"].contains(type) {
                         controls.append(Control(from: env.from, type: type, body: obj, ts: ts))
                         continue
                     }
@@ -108,7 +108,8 @@ final class Inbox: ObservableObject {
                     }
                 }
                 messages.append(Message(id: msgId, from: env.from, text: text, ts: ts, replyTo: env.payload["replyTo"] as? String,
-                                        ttl: (env.payload["ttl"] as? NSNumber)?.int64Value))
+                                        ttl: (env.payload["ttl"] as? NSNumber)?.int64Value,
+                                        poll: PollSpec.parse(env.payload["poll"] as? [String: Any])?.json))
             case "group_created":
                 guard let gid = env.payload["groupId"] as? String, let name = env.payload["groupName"] as? String,
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
@@ -185,7 +186,8 @@ final class Inbox: ObservableObject {
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }
         if let text = inner["text"] as? String {
-            groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String))
+            groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String,
+                                              poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json))
         }
         return true
     }

@@ -84,6 +84,17 @@ struct SessionRunner: ViewModifier {
                         groups.addNotice("📌 " + String(localized: "\(name) pinned a message", bundle: AppLanguage.bundle), group: gid)
                     }
                 }
+            // A member's vote; the author closing their own poll (Android group_poll_vote / _close).
+            case "group_poll_vote":
+                if let spec = PollSpec.parse(json: target.poll) {
+                    PollStore.shared.apply("g:" + gid, msg: mid, poll: spec, voter: c.from, choices: (c.body["c"] as? [Int]) ?? [],
+                                           other: c.body["o"] as? Bool ?? false, otherText: c.body["x"] as? String, at: at)
+                }
+            case "group_poll_close":
+                if target.senderId == c.from, !target.sent, var spec = PollSpec.parse(json: target.poll), spec.closedAt == nil || spec.closedAt! > at / 1000 {
+                    spec.closedAt = at / 1000
+                    groups.setPoll(spec.json, message: mid, group: gid)
+                }
             case "group_react":
                 groups.applyReaction(mid, group: gid, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)
             case "group_msg_edited":
@@ -117,6 +128,16 @@ struct SessionRunner: ViewModifier {
             }
         case "react":
             chats.applyReaction(id, peer: c.from, reactor: c.from, emoji: c.body["e"] as? String ?? "", at: at)
+        case "poll_vote":
+            if let spec = PollSpec.parse(json: target.poll) {
+                PollStore.shared.apply("c:" + c.from, msg: id, poll: spec, voter: c.from, choices: (c.body["c"] as? [Int]) ?? [],
+                                       other: c.body["o"] as? Bool ?? false, otherText: c.body["x"] as? String, at: at)
+            }
+        case "poll_close":
+            if !target.sent, var spec = PollSpec.parse(json: target.poll), spec.closedAt == nil || spec.closedAt! > at / 1000 {
+                spec.closedAt = at / 1000
+                chats.setPoll(spec.json, message: id, peer: c.from)
+            }
         default: break
         }
         return true
@@ -175,7 +196,7 @@ struct SessionRunner: ViewModifier {
                         // already past is dropped on arrival (Android ttlAndDeadline).
                         let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
                         if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file), peer: m.from) {
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
@@ -227,7 +248,7 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo),
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll),
                                    group: m.groupId)
                         let members = g.members
                         Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }

@@ -54,9 +54,10 @@ enum GroupMessenger {
     // A text to the group: encrypted once with my sender key, sent to each member. The first
     // message of mine hands my key to everyone first. Returns true once one member got it.
     static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
-                         me: Identity, relays: RelayPool, replyTo: String? = nil) async -> Bool {
+                         me: Identity, relays: RelayPool, replyTo: String? = nil, poll: [String: Any]? = nil) async -> Bool {
         var inner: [String: Any] = ["text": text, "senderId": me.id]
         if let replyTo { inner["replyTo"] = replyTo }
+        if let poll { inner["poll"] = poll }
         return await sendInner(inner, groupId: gid, members: members, messageId: messageId, ts: ts,
                         me: me, relays: relays)
     }

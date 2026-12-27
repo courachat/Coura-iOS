@@ -270,8 +270,10 @@ final class LinkEngine: ObservableObject {
         return await Self.publish(tag: tag, content: sealed, ttl: Self.messageTtl)
     }
 
-    func sendText(_ convId: String, text: String, id: String, ts: Int64, replyTo: String? = nil, ttl: Int64? = nil) async -> Bool {
+    func sendText(_ convId: String, text: String, id: String, ts: Int64, replyTo: String? = nil, ttl: Int64? = nil,
+                  poll: [String: Any]? = nil) async -> Bool {
         var inner: [String: Any] = ["id": id, "ts": ts, "text": text]
+        if let poll { inner["poll"] = poll }
         if let replyTo { inner["replyTo"] = replyTo }
         if let ttl { inner["ttl"] = ttl }
         return await send(convId, inner: inner)
@@ -363,12 +365,13 @@ final class LinkEngine: ObservableObject {
             }
             if type == "wake_info" || type == "link_preview_update" || type.hasPrefix("link_") { return }
             if type == "clear_conv" { out.cleared.append(convId); return }
-            if ["deleted", "edited", "react", "pin"].contains(type) {
+            if ["deleted", "edited", "react", "pin", "poll_vote", "poll_close"].contains(type) {
                 out.controls.append(Inbox.Control(from: convId, type: type, body: j, ts: ts)); return
             }
             if j["isDeliveryReceipt"] as? Bool == true { if let id = j["messageId"] as? String { out.delivered.append(id) }; return }
             if j["isReadReceipt"] != nil || j["isViewOnceOpenedReceipt"] != nil { return }
         }
-        out.messages.append(Inbox.Message(id: msgId, from: convId, text: text, ts: ts, replyTo: inner["replyTo"] as? String, ttl: ttl))
+        out.messages.append(Inbox.Message(id: msgId, from: convId, text: text, ts: ts, replyTo: inner["replyTo"] as? String, ttl: ttl,
+                                          poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json))
     }
 }

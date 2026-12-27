@@ -24,6 +24,8 @@ final class ChatStore: ObservableObject {
         var isSystem: Bool? = nil
         // A file or a voice message (the text is then its caption).
         var file: Attachment? = nil
+        // A poll (PollSpec JSON), shown as its card.
+        var poll: String? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
@@ -49,7 +51,7 @@ final class ChatStore: ObservableObject {
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
         var lastText: String {
-            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + (m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text) } ?? ""
+            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + (PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text) } ?? ""
         }
     }
 
@@ -115,6 +117,13 @@ final class ChatStore: ObservableObject {
     }
 
     // A file once downloaded (or sent): its local copy.
+    func setPoll(_ json: String, message id: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        conversations[i].messages[j].poll = json
+        save()
+    }
+
     func setFile(_ file: Attachment, message id: String, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }

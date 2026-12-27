@@ -40,6 +40,8 @@ struct ChatView: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var galleryItems: [PhotosPickerItem] = []
+    @State private var newPoll = false
+    @ObservedObject private var polls = PollStore.shared
 
     var body: some View {
         let conv = chats.conversation(peerId)
@@ -168,6 +170,7 @@ struct ChatView: View {
                     case "gallery": showGallery = true
                     case "files": showFiles = true
                     case "camera": showCamera = true
+                    case "poll": newPoll = true
                     default: break
                     }
                 }, onClose: { showAttach = false })
@@ -195,6 +198,9 @@ struct ChatView: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
             }
+        }
+        .fullScreenCover(isPresented: $newPoll) {
+            NewPollView(showHideNames: false, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
@@ -242,7 +248,9 @@ struct ChatView: View {
                               pinnedMark: chats.conversation(peerId)?.pinnedIds().contains(m.id) == true,
                               runStart: startsRun(m, all),
                               onFile: selected.isEmpty ? { openFile(m) } : nil,
-                              myId: account.couraId, peerFallback: peerId)
+                              myId: account.couraId, peerFallback: peerId,
+                              pollVotes: m.poll == nil ? [] : polls.votes("c:" + peerId, m.id),
+                              onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) })
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
             }
@@ -431,6 +439,32 @@ struct ChatView: View {
         }
     }
 
+    // A poll: the text apps from before polls show, the poll beside it (Android sendChatPoll).
+    private func sendPoll(_ spec: PollSpec) {
+        guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let msgId = UUID().uuidString.lowercased()
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ttl = ChatPrefs.defaultTtl
+        let text = spec.fallbackText
+        chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }, poll: spec.json), peer: peerId)
+        let peer = peerId, store = account.store
+        Task {
+            let ok = (try? await Messenger.sendText(text, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool(),
+                                                    messageId: msgId, ts: ts, ttl: ttl, poll: spec.dict)) != nil
+            chats.setStatus(ok ? "sent" : "error", message: msgId, peer: peer)
+        }
+    }
+
+    // My vote: kept here, then sent; the "Other" text only to the poll's author (Android sendPollVote).
+    private func vote(_ m: ChatStore.Message, choices: [Int], other: Bool, otherText: String) {
+        guard let me = account.couraId, let spec = PollSpec.parse(json: m.poll) else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        guard polls.apply("c:" + peerId, msg: m.id, poll: spec, voter: me, choices: choices, other: other, otherText: otherText, at: at) else { return }
+        var body: [String: Any] = ["type": "poll_vote", "id": m.id, "c": choices, "o": other, "at": at]
+        if !m.sent && other && !otherText.isEmpty { body["x"] = otherText }
+        sendControl(body)
+    }
+
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
@@ -588,6 +622,8 @@ struct MessageBubble: View {
     var onFile: (() -> Void)? = nil
     var myId: String? = nil
     var peerFallback = ""
+    var pollVotes: [PollVote] = []
+    var onPollVote: (([Int], Bool, String) -> Void)? = nil
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
@@ -611,6 +647,12 @@ struct MessageBubble: View {
                     ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap)
                         .padding(.horizontal, -8).padding(.top, -3).padding(.bottom, 2)
                 }
+                // A poll: its card in place of the text (Android PollMessageBubble).
+                if let spec = PollSpec.parse(json: message.poll) {
+                    PollCard(spec: spec, votes: pollVotes, myId: myId ?? "", isAuthor: message.sent, shuffleSeed: message.id + (myId ?? ""),
+                             onBubble: message.sent, onVote: { c, o, t in onPollVote?(c, o, t) })
+                        .padding(.horizontal, -12).frame(minWidth: 240)
+                } else
                 // A message that is only a COURA link: its card (Android standalone link cards).
                 if let l = CouraLink.standalone(message.text), l.type == "call" {
                     CallLinkCard(link: l.link, sent: message.sent).padding(.vertical, 4)

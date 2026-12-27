@@ -1,0 +1,446 @@
+import SwiftUI
+import CryptoKit
+
+// Polls in two-person chats and groups, as Android's PollSpec / PollCard / NewPollScreen. A poll
+// travels with its message ("poll" beside the text in a chat, inside the group message in a group);
+// votes are instructions ("poll_vote" / "group_poll_vote"), its author closes it ("poll_close").
+struct PollSpec: Equatable {
+    static let maxQuestion = 255, maxDescription = 500, maxOption = 100, maxOptions = 12, maxExplanation = 200, maxOther = 100
+
+    var question: String
+    var description = ""
+    var options: [String]
+    var multi = false
+    var revote = true
+    var shuffle = false
+    var quiz: Int? = nil
+    var explanation = ""
+    var other = false
+    var hideNames = true
+    var endsAt: Int64? = nil
+    var closedAt: Int64? = nil
+    // Kept as received (other languages, photos): sent back unchanged when the poll is closed.
+    var extra: [String: Any] = [:]
+
+    static func == (a: PollSpec, b: PollSpec) -> Bool { a.json == b.json }
+
+    var endTime: Int64? { [endsAt, closedAt].compactMap { $0 }.min() }
+
+    var dict: [String: Any] {
+        var o = extra
+        o["q"] = question; o["o"] = options
+        if !description.isEmpty { o["d"] = description }
+        if multi { o["multi"] = true }
+        if !revote { o["revote"] = false }
+        if shuffle { o["shuffle"] = true }
+        if let quiz { o["quiz"] = quiz; if !explanation.isEmpty { o["expl"] = explanation } }
+        if other { o["other"] = true }
+        if !hideNames { o["names"] = true }
+        if let endsAt { o["ends"] = endsAt }
+        if let closedAt { o["closed"] = closedAt }
+        return o
+    }
+    var json: String { jsonString(dict) }
+
+    // A received poll, checked: bounded texts, 2 to 12 answers, a quiz answer that exists.
+    static func parse(_ o: [String: Any]?) -> PollSpec? {
+        guard let o else { return nil }
+        let clip: (String?, Int) -> String = { s, n in String((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(n)) }
+        let q = clip(o["q"] as? String, maxQuestion)
+        let options = ((o["o"] as? [Any]) ?? []).map { clip($0 as? String, maxOption) }.filter { !$0.isEmpty }.prefix(maxOptions)
+        guard !q.isEmpty, options.count >= 2 else { return nil }
+        let multi = o["multi"] as? Bool ?? false
+        let quizIdx = (o["quiz"] as? NSNumber)?.intValue
+        let quiz = quizIdx.flatMap { $0 >= 0 && $0 < options.count && !multi ? $0 : nil }
+        var extra: [String: Any] = [:]
+        for k in ["langs", "m", "om"] { if let v = o[k] { extra[k] = v } }
+        return PollSpec(question: q, description: clip(o["d"] as? String, maxDescription), options: Array(options), multi: multi,
+                        revote: o["revote"] as? Bool ?? true, shuffle: o["shuffle"] as? Bool ?? false, quiz: quiz,
+                        explanation: quiz != nil ? clip(o["expl"] as? String, maxExplanation) : "",
+                        other: o["other"] as? Bool ?? false, hideNames: !(o["names"] as? Bool ?? false),
+                        endsAt: (o["ends"] as? NSNumber)?.int64Value.flatMap { $0 > 0 ? $0 : nil },
+                        closedAt: (o["closed"] as? NSNumber)?.int64Value.flatMap { $0 > 0 ? $0 : nil }, extra: extra)
+    }
+
+    static func parse(json: String?) -> PollSpec? {
+        guard let json, let o = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+        return parse(o)
+    }
+
+    // The text apps from before polls show.
+    var fallbackText: String {
+        String(format: String(localized: "📊 Poll: %@ — update COURA to vote.", bundle: AppLanguage.bundle), question)
+    }
+}
+
+struct PollVote: Codable, Equatable {
+    var voter: String
+    var choices: [Int]
+    var other: Bool
+    var otherText: String?
+    var at: Int64
+}
+
+// Votes by scope ("c:<peer>" / "g:<group>") and message (Android PollVoteEntity).
+@MainActor
+final class PollStore: ObservableObject {
+    static let shared = PollStore()
+    @Published private(set) var votes: [String: [PollVote]] = [:]   // "<scope>|<msg>"
+    private let key = "coura.pollVotes"
+
+    init() {
+        if let d = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode([String: [PollVote]].self, from: d) { votes = v }
+    }
+    private func save() { if let d = try? JSONEncoder().encode(votes) { UserDefaults.standard.set(d, forKey: key) } }
+    func reset() { votes = [:]; save() }
+
+    func votes(_ scope: String, _ msg: String) -> [PollVote] { votes[scope + "|" + msg] ?? [] }
+
+    // Android applyPollVote: not after its end, never older than the vote kept, a second vote only
+    // when changing is allowed, answers that exist.
+    @discardableResult
+    func apply(_ scope: String, msg: String, poll: PollSpec, voter: String, choices: [Int], other: Bool, otherText: String?, at: Int64) -> Bool {
+        if let end = poll.endTime, at / 1000 > end { return false }
+        var list = votes(scope, msg)
+        let current = list.first { $0.voter == voter }
+        if let current, current.at >= at { return false }
+        if let current, (!current.choices.isEmpty || current.other), !poll.revote { return false }
+        var clean = [Int]()
+        for c in choices where c >= 0 && c < poll.options.count && !clean.contains(c) { clean.append(c) }
+        if !poll.multi { clean = Array(clean.prefix(1)) }
+        let withOther = other && poll.other
+        let text = otherText.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(PollSpec.maxOther)) }
+        list.removeAll { $0.voter == voter }
+        list.append(PollVote(voter: voter, choices: clean, other: withOther, otherText: withOther && !(text ?? "").isEmpty ? text : nil, at: at))
+        votes[scope + "|" + msg] = list
+        save()
+        return true
+    }
+}
+
+// "New poll" (Android NewPollScreen): the question, its description, the answers (a new field once
+// the last is filled), then the settings.
+struct NewPollView: View {
+    let showHideNames: Bool
+    let onDismiss: () -> Void
+    let onSend: (PollSpec) -> Void
+    @State private var question = ""
+    @State private var description = ""
+    @State private var answers: [String] = ["", ""]
+    @State private var multi = false
+    @State private var revote = true
+    @State private var shuffle = false
+    @State private var quiz = false
+    @State private var quizAnswer: Int?
+    @State private var explanation = ""
+    @State private var other = false
+    @State private var hideNames = true
+    @State private var endsAt: Date?
+    @State private var pickingEnd = false
+
+    private var filled: [String] { answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+    private var ready: Bool {
+        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filled.count >= 2
+            && (!quiz || (quizAnswer.map { $0 < answers.count && !answers[$0].trimmingCharacters(in: .whitespaces).isEmpty } ?? false))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: onDismiss) {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                Text("New poll").font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+                Button { if ready { onSend(build()) } } label: {
+                    Text("Send").font(roboto(16, .semibold)).foregroundStyle(ready ? Palette.appAccent : Palette.textMuted).padding(.horizontal, 12)
+                }
+                .disabled(!ready)
+                .accessibilityIdentifier("pollSend")
+            }
+            .padding(.horizontal, 4).padding(.vertical, 6)
+            .background(Palette.bgDark2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    section("Question")
+                    field($question, "Ask a question", PollSpec.maxQuestion, multiline: true).accessibilityIdentifier("pollQuestion")
+                    field($description, "Add a description (optional)", PollSpec.maxDescription, multiline: true).padding(.top, 8)
+                    section("Answers").padding(.top, 20)
+                    if quiz { Text("Tap the circle of the right answer.").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.bottom, 6) }
+                    ForEach(answers.indices, id: \.self) { i in
+                        HStack(spacing: 8) {
+                            if quiz {
+                                Button { if !answers[i].trimmingCharacters(in: .whitespaces).isEmpty { quizAnswer = i } } label: {
+                                    ZStack {
+                                        Circle().stroke(quizAnswer == i ? Color(hex: 0x16A34A) : Palette.textMuted, lineWidth: 2).frame(width: 20, height: 20)
+                                        if quizAnswer == i { Circle().fill(Color(hex: 0x16A34A)).frame(width: 10, height: 10) }
+                                    }
+                                    .frame(width: 40, height: 40)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            field(Binding(get: { answers[i] }, set: { v in
+                                answers[i] = String(v.prefix(PollSpec.maxOption))
+                                // A new empty field once the last one is filled, up to 12.
+                                if i == answers.count - 1, !answers[i].trimmingCharacters(in: .whitespaces).isEmpty, answers.count < PollSpec.maxOptions {
+                                    answers.append("")
+                                }
+                            }), String(format: String(localized: "Answer %lld", bundle: AppLanguage.bundle), i + 1), PollSpec.maxOption, multiline: false)
+                            .accessibilityIdentifier("pollAnswer\(i)")
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    let left = PollSpec.maxOptions - filled.count
+                    if left > 0 {
+                        Text(String(format: String(localized: "You can add %lld more answers.", bundle: AppLanguage.bundle), left))
+                            .font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                    }
+                    section("Settings").padding(.top, 20)
+                    VStack(spacing: 0) {
+                        pollSwitch("Several answers", "Voters can choose several answers.", multi && !quiz, enabled: !quiz) { multi = $0 }
+                        pollSwitch("Change one's vote", "Voters can change or take back their vote.", revote && !quiz, enabled: !quiz) { revote = $0 }
+                        pollSwitch("Random order", "Answers show in a different order for each voter.", shuffle) { shuffle = $0 }
+                        pollSwitch("Quiz mode", "One right answer, revealed after voting.", quiz) { quiz = $0; if !$0 { quizAnswer = nil } }
+                        if quiz { field($explanation, "Explanation (optional)", PollSpec.maxExplanation, multiline: true).padding(.horizontal, 16).padding(.vertical, 4) }
+                        pollSwitch("Add \"Other\"", "Voters can choose \"Other\" and say more if they wish.", other && !quiz, enabled: !quiz) { other = $0 }
+                        if showHideNames { pollSwitch("Hide voters' names", "Only the totals are shown.", hideNames) { hideNames = $0 } }
+                        pollSwitch("End date and time", endsAt.map { String(format: String(localized: "Ends %@", bundle: AppLanguage.bundle), pollTime(Int64($0.timeIntervalSince1970))) }
+                                   ?? String(localized: "The poll closes on its own.", bundle: AppLanguage.bundle), endsAt != nil) { on in
+                            if on { pickingEnd = true } else { endsAt = nil }
+                        }
+                    }
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Palette.surfaceBg))
+                }
+                .padding(16)
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
+        .sheet(isPresented: $pickingEnd) {
+            PollEndPicker(initial: endsAt ?? Date().addingTimeInterval(86400)) { d in pickingEnd = false; if let d { endsAt = d } }
+                .presentationDetents([.medium])
+        }
+    }
+
+    private func build() -> PollSpec {
+        let idx = quizAnswer.flatMap { qa -> Int? in
+            let t = answers[qa].trimmingCharacters(in: .whitespacesAndNewlines)
+            return filled.firstIndex(of: t)
+        }
+        return PollSpec(question: question.trimmingCharacters(in: .whitespacesAndNewlines),
+                        description: description.trimmingCharacters(in: .whitespacesAndNewlines), options: filled,
+                        multi: multi && !quiz, revote: revote && !quiz, shuffle: shuffle, quiz: quiz ? idx : nil,
+                        explanation: quiz ? explanation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                        other: other && !quiz, hideNames: !showHideNames || hideNames,
+                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) })
+    }
+
+    private func section(_ t: LocalizedStringKey) -> some View {
+        Text(t).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent).padding(.bottom, 8)
+    }
+
+    private func field(_ text: Binding<String>, _ hint: String, _ max: Int, multiline: Bool) -> some View {
+        TextField("", text: Binding(get: { text.wrappedValue }, set: { text.wrappedValue = String($0.prefix(max)) }),
+                  prompt: Text(LocalizedStringKey(hint)).foregroundColor(Palette.textMuted), axis: multiline ? .vertical : .horizontal)
+            .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(multiline ? 1...5 : 1...1)
+            .textInputAutocapitalization(.sentences)
+            .padding(.horizontal, 14).padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+    }
+
+    private func pollSwitch(_ title: LocalizedStringKey, _ note: String, _ on: Bool, enabled: Bool = true, _ set: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(roboto(16)).foregroundStyle(enabled ? Palette.textWhite : Palette.textMuted)
+                Text(LocalizedStringKey(note)).font(roboto(13)).foregroundStyle(Palette.textMuted)
+            }
+            Spacer()
+            CouraSwitch(isOn: Binding(get: { on }, set: { if enabled { set($0) } })).opacity(enabled ? 1 : 0.5)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+// Date then time, in the future only.
+private struct PollEndPicker: View {
+    let initial: Date
+    let onDone: (Date?) -> Void
+    @State private var date = Date()
+    var body: some View {
+        VStack(spacing: 12) {
+            DatePicker("", selection: $date, in: Date().addingTimeInterval(120)..., displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.wheel).labelsHidden()
+            HStack {
+                Button { onDone(nil) } label: { Text("Cancel").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue) }
+                Spacer()
+                Button { onDone(date) } label: { Text("OK").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue) }
+            }
+            .padding(.horizontal, 24)
+        }
+        .padding(.vertical, 16)
+        .onAppear { date = initial }
+    }
+}
+
+func pollTime(_ secs: Int64) -> String {
+    let f = DateFormatter()
+    f.locale = AppLanguage.locale
+    f.dateStyle = .medium; f.timeStyle = .short
+    return f.string(from: Date(timeIntervalSince1970: TimeInterval(secs)))
+}
+
+// The poll in the conversation (Android PollCard). Results show once I voted, to its author, and to
+// everyone once it is over. One answer: a tap votes; several: tick, then "Vote".
+struct PollCard: View {
+    let spec: PollSpec
+    let votes: [PollVote]
+    let myId: String
+    let isAuthor: Bool
+    let shuffleSeed: String
+    var onBubble = false
+    let onVote: ([Int], Bool, String) -> Void
+    @State private var picked: Set<Int> = []
+    @State private var otherPicked = false
+    @State private var otherDraft = ""
+    @State private var askOther = false
+
+    var body: some View {
+        let ink: Color = onBubble ? .white : Palette.textWhite
+        let inkMuted: Color = onBubble ? Color.white.opacity(0.75) : Palette.textMuted
+        let accent: Color = onBubble ? .white : Palette.accentBlue
+        let now = Int64(Date().timeIntervalSince1970)
+        let over = spec.endTime.map { $0 <= now } ?? false
+        let mine = votes.first { $0.voter == myId && (!$0.choices.isEmpty || $0.other) }
+        let showResults = mine != nil || isAuthor || over
+        let counted = votes.filter { !$0.choices.isEmpty || $0.other }
+        let total = counted.count
+        let canVote = !over && (mine == nil || spec.revote)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(spec.question).font(roboto(17, .bold)).foregroundStyle(ink)
+            if !spec.description.isEmpty { Text(spec.description).font(roboto(14)).foregroundStyle(ink.opacity(0.85)).padding(.top, 4) }
+            Text(kindText).font(roboto(12)).foregroundStyle(inkMuted).padding(.top, 4)
+            VStack(spacing: 0) {
+                ForEach(order, id: \.self) { i in
+                    let selected = picked.contains(i) || (mine?.choices.contains(i) ?? false) && picked.isEmpty && !spec.multi
+                    let right: Bool? = spec.quiz != nil && showResults ? (i == spec.quiz ? true : (selected ? false : nil)) : nil
+                    row(spec.options[i], count: counted.filter { $0.choices.contains(i) }.count, total: total, selected: selected || (spec.multi && picked.contains(i)),
+                        right: right, showResults: showResults, ink: ink, inkMuted: inkMuted, accent: accent, over: over) {
+                        guard canVote else { return }
+                        if spec.multi { if picked.contains(i) { picked.remove(i) } else { picked.insert(i) } }
+                        else { onVote([i], false, "") }
+                    }
+                }
+                if spec.other {
+                    row(String(localized: "Other", bundle: AppLanguage.bundle), count: counted.filter(\.other).count, total: total,
+                        selected: otherPicked || (mine?.other ?? false), right: nil, showResults: showResults, ink: ink, inkMuted: inkMuted,
+                        accent: accent, over: over) {
+                        guard canVote else { return }
+                        if spec.multi && otherPicked { otherPicked = false } else { askOther = true }
+                    }
+                }
+            }
+            .padding(.top, 8)
+            if spec.multi && canVote && (!picked.isEmpty || otherPicked) && (picked != Set(mine?.choices ?? []) || otherPicked != (mine?.other ?? false)) {
+                Button { onVote(picked.sorted(), otherPicked, otherPicked ? otherDraft : "") } label: {
+                    Text("Vote").font(roboto(14, .semibold)).foregroundStyle(onBubble ? .white : Palette.appAccent).padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            if spec.quiz != nil && showResults && !spec.explanation.isEmpty {
+                Text(spec.explanation).font(roboto(13)).foregroundStyle(ink.opacity(0.85)).padding(.top, 6)
+            }
+            HStack {
+                Text(total == 0 ? String(localized: "No votes yet", bundle: AppLanguage.bundle)
+                     : total == 1 ? "1 vote" : String(format: String(localized: "%lld votes", bundle: AppLanguage.bundle), total))
+                    .font(roboto(12)).foregroundStyle(inkMuted)
+                Spacer()
+                Text(over ? String(localized: "Poll closed", bundle: AppLanguage.bundle)
+                     : spec.endsAt.map { String(format: String(localized: "Ends %@", bundle: AppLanguage.bundle), pollTime($0)) } ?? "")
+                    .font(roboto(12)).foregroundStyle(inkMuted)
+            }
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .onAppear { if let mine, spec.multi { picked = Set(mine.choices); otherPicked = mine.other; otherDraft = mine.otherText ?? "" } }
+        .overlay {
+            if askOther {
+                OtherAnswerDialog(initial: mine?.otherText ?? "", multi: spec.multi, onCancel: { askOther = false }) { t in
+                    askOther = false
+                    if spec.multi { otherPicked = true; otherDraft = t } else { onVote([], true, t) }
+                }
+            }
+        }
+    }
+
+    private var order: [Int] {
+        let idx = Array(spec.options.indices)
+        guard spec.shuffle else { return idx }
+        var g = SeededRandom(seed: SHA256.hash(data: Data(shuffleSeed.utf8)).prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+        return idx.shuffled(using: &g)
+    }
+
+    private var kindText: String {
+        var parts = [String(localized: spec.quiz != nil ? "Quiz" : spec.multi ? "Several answers" : "One answer", bundle: AppLanguage.bundle)]
+        if spec.hideNames { parts.append(String(localized: "Names hidden", bundle: AppLanguage.bundle)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func row(_ label: String, count: Int, total: Int, selected: Bool, right: Bool?, showResults: Bool,
+                     ink: Color, inkMuted: Color, accent: Color, over: Bool, tap: @escaping () -> Void) -> some View {
+        let pct = total > 0 ? Double(count) / Double(total) : 0
+        let tint: Color = right == true ? Color(hex: 0x16A34A) : right == false ? Palette.danger : accent
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                ZStack {
+                    let shape = spec.multi ? AnyShape(RoundedRectangle(cornerRadius: 5)) : AnyShape(Circle())
+                    if selected { shape.fill(tint) } else { shape.stroke(inkMuted, lineWidth: 2) }
+                    if selected { Image("mi_check").renderingMode(.template).resizable().frame(width: 15, height: 15).foregroundStyle(onBubble && right == nil ? Palette.bubbleSent : .white) }
+                }
+                .frame(width: 22, height: 22)
+                Text(label).font(roboto(15)).foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
+                if showResults { Text("\(Int(pct * 100)) % · \(count)").font(roboto(13)).foregroundStyle(inkMuted) }
+            }
+            if showResults {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 3).fill(inkMuted.opacity(onBubble ? 0.35 : 0.25))
+                        RoundedRectangle(cornerRadius: 3).fill(right == true || (spec.quiz != nil && over && right != false) ? Color(hex: 0x16A34A) : accent)
+                            .frame(width: g.size.width * pct)
+                    }
+                }
+                .frame(height: 5).padding(.leading, 32)
+            }
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: tap)
+    }
+}
+
+private struct OtherAnswerDialog: View {
+    let initial: String
+    let multi: Bool
+    let onCancel: () -> Void
+    let onOk: (String) -> Void
+    @State private var text = ""
+    var body: some View {
+        MaterialAlert(title: "Other", confirm: multi ? "OK" : "Vote", titleSize: 20, onDismiss: onCancel,
+                      onConfirm: { onOk(text.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+            TextField("", text: Binding(get: { text }, set: { text = String($0.prefix(PollSpec.maxOther)) }),
+                      prompt: Text("Say more (optional)").foregroundColor(Palette.textMuted), axis: .vertical)
+                .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
+                .padding(.horizontal, 14).padding(.vertical, 13)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+        }
+        .onAppear { text = initial }
+    }
+}
+
+// A stable order per poll and voter.
+struct SeededRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+    mutating func next() -> UInt64 {
+        state ^= state << 13; state ^= state >> 7; state ^= state << 17
+        return state
+    }
+}

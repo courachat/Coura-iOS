@@ -14,6 +14,7 @@ final class GroupStore: ObservableObject {
         var editedAt: Int64? = nil
         var replyTo: String? = nil
         var reactions: [String: ChatStore.Reaction]? = nil
+        var poll: String? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -171,6 +172,12 @@ final class GroupStore: ObservableObject {
     }
 
     // A member left: off the roster (Android handles "group-member-left" the same way).
+    func setPoll(_ json: String, message mid: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }), let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
+        groups[i].messages[j].poll = json
+        save()
+    }
+
     func addMembers(_ new: [String], group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         for m in new where !groups[i].members.contains(m) { groups[i].members.append(m) }

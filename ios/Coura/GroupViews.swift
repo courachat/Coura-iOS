@@ -27,6 +27,7 @@ struct GroupChatView: View {
     @State private var showCallMenu = false
     @State private var choosing = false
     @ObservedObject private var calls = GroupCallEngine.shared
+    @ObservedObject private var polls = PollStore.shared
     var onLeft: () -> Void = {}
 
     // A member shows under the name this phone gave them, else their ID.
@@ -269,6 +270,22 @@ struct GroupChatView: View {
         }
     }
 
+    // My vote, to every member; the "Other" text only in the author's (Android sendGroupPollVote).
+    private func vote(_ m: GroupStore.Message, choices: [Int], other: Bool, otherText: String) {
+        guard let me = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey(),
+              let spec = PollSpec.parse(json: m.poll), let g = groups.group(groupId) else { return }
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        guard PollStore.shared.apply("g:" + groupId, msg: m.id, poll: spec, voter: me, choices: choices, other: other, otherText: otherText, at: at) else { return }
+        let author = m.sent ? me : m.senderId
+        let store = account.store, gid = groupId
+        for member in g.members where member != me {
+            var body: [String: Any] = ["type": "group_poll_vote", "groupId": gid, "id": m.id, "c": choices, "o": other, "at": at]
+            if member == author && other && !otherText.isEmpty { body["x"] = otherText }
+            let text = jsonString(body)
+            Task { _ = try? await Messenger.sendText(text, to: member, myId: me, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+        }
+    }
+
     private func react(_ mid: String, emoji: String) {
         guard let me = account.couraId else { return }
         let at = Int64(Date().timeIntervalSince1970 * 1000)
@@ -315,7 +332,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt),
+                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, poll: m.poll),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -324,7 +341,10 @@ struct GroupChatView: View {
                                       highlight = target!.id
                                       DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
                                   },
-                                  pinnedMark: groups.group(groupId)?.pinnedIds().contains(m.id) == true)
+                                  pinnedMark: groups.group(groupId)?.pinnedIds().contains(m.id) == true,
+                                  myId: account.couraId,
+                                  pollVotes: m.poll == nil ? [] : PollStore.shared.votes("g:" + groupId, m.id),
+                                  onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) })
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
                 }
