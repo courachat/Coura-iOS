@@ -62,7 +62,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.body = groupName != nil ? "\(sender): \(text)" : text
         }
         // Reply and Mark as read, except for a locked chat or when nothing of it shows.
-        if !ChatLock.shared.isLocked(conversation) && mode != "none" { content.categoryIdentifier = "message" }
+        // Not for a channel: one does not reply to a channel from its notification.
+        if !ChatLock.shared.isLocked(conversation) && mode != "none" && ChannelStore.shared.channel(conversation) == nil {
+            content.categoryIdentifier = "message"
+        }
         let req = UNNotificationRequest(identifier: conversation, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
     }
@@ -117,7 +120,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func markRead(_ conv: String) {
-        if conv.hasPrefix("GRP-") { groups?.markRead(conv) } else { chats?.markRead(conv) }
+        if conv.hasPrefix("GRP-") { groups?.markRead(conv) }
+        else if ChannelStore.shared.channel(conv) != nil { ChannelStore.shared.markRead(conv) }
+        else { chats?.markRead(conv) }
         clear(conv)
     }
 
