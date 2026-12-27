@@ -243,6 +243,7 @@ struct CoverTask: Codable, Identifiable, Equatable {
     var due: Int64? = nil             // day start, seconds
     var notes: String? = nil
     var subtasks: [CoverSubtask]? = nil
+    var category: String? = nil
 }
 struct CoverSubtask: Codable, Equatable, Identifiable { var id: String; var title: String; var done: Bool }
 
@@ -255,12 +256,19 @@ struct TodoCoverView: View {
     @AppStorage("coura.cover.tasks") private var raw: Data = Data()
     @State private var draft = ""
     @State private var editing: CoverTask?
+    @State private var category: String?
+    @State private var showStats = false
+    @State private var deleteAll = false
+    @State private var exportText: String?
 
     private var tasks: [CoverTask] { (try? JSONDecoder().decode([CoverTask].self, from: raw)) ?? [] }
     private func save(_ list: [CoverTask]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
     private var today: Int64 { Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970) }
 
     var body: some View {
+        // Android's category filter: the chosen category only.
+        let tasks = self.tasks.filter { category == nil || $0.category == category }
+        let categories = Array(Set(self.tasks.compactMap { $0.category }.filter { !$0.isEmpty })).sorted()
         let open = tasks.filter { !$0.done }
         let rank: (CoverTask) -> Int = { t in coverPriorities.firstIndex { $0.0 == (t.priority ?? "medium") } ?? 1 }
         let overdue = open.filter { ($0.due ?? .max) < today }.sorted { ($0.due ?? 0) < ($1.due ?? 0) }
@@ -269,7 +277,25 @@ struct TodoCoverView: View {
         let noDue = open.filter { $0.due == nil }.sorted { rank($0) > rank($1) }
         let done = tasks.filter(\.done)
         VStack(alignment: .leading, spacing: 0) {
-            SecretTitle(title: "Tasks", onSecret: onSecret).padding(.horizontal, 20).padding(.top, 12)
+            HStack {
+                SecretTitle(title: "Tasks", onSecret: onSecret)
+                Spacer()
+                Menu {
+                    Button(showStats ? String(localized: "Hide statistics", bundle: AppLanguage.bundle) : String(localized: "Show statistics", bundle: AppLanguage.bundle)) { showStats.toggle() }
+                    if !tasks.isEmpty {
+                        Button(String(localized: "Export all", bundle: AppLanguage.bundle)) {
+                            exportText = tasks.map { (t: CoverTask) -> String in (t.done ? "[x] " : "[ ] ") + t.title + ((t.notes ?? "").isEmpty ? "" : "\n    " + (t.notes ?? "")) }
+                                .joined(separator: "\n")
+                        }
+                        Button(String(localized: "Delete all", bundle: AppLanguage.bundle), role: .destructive) { deleteAll = true }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 18)).foregroundStyle(Palette.textWhite).frame(width: 40, height: 40)
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 12)
+            if showStats && !tasks.isEmpty { statsCard(done: done.count, total: tasks.count, overdue: overdue.count) }
+            if !categories.isEmpty { categoryChips(categories) }
             HStack(spacing: 8) {
                 TextField("", text: $draft, prompt: Text("Task title").foregroundColor(Palette.textMuted))
                     .font(roboto(15)).foregroundStyle(Palette.textWhite).onSubmit(add)
@@ -295,6 +321,15 @@ struct TodoCoverView: View {
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
             }
+        }
+        .alert(String(localized: "Delete all tasks?", bundle: AppLanguage.bundle), isPresented: $deleteAll) {
+            Button(String(localized: "Cancel", bundle: AppLanguage.bundle), role: .cancel) {}
+            Button(String(localized: "Delete", bundle: AppLanguage.bundle), role: .destructive) {
+                save(self.tasks.filter { t in !(category == nil || t.category == category) })
+            }
+        }
+        .sheet(isPresented: Binding(get: { exportText != nil }, set: { if !$0 { exportText = nil } })) {
+            ActivityView(items: [exportText ?? ""]).presentationDetents([.medium, .large])
         }
         .background(Palette.bgDark.ignoresSafeArea())
         .sheet(item: $editing) { t in
@@ -333,6 +368,43 @@ struct TodoCoverView: View {
         return DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(d)), dateStyle: .medium, timeStyle: .none)
     }
 
+    // Statistics: how much is done, how much is late (Android's stats card).
+    private func statsCard(done: Int, total: Int, overdue: Int) -> some View {
+        let pct = total == 0 ? 0 : done * 100 / total
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(pct)%").font(roboto(20, .bold)).foregroundStyle(Color(hex: 0x027BFE))
+                Text("completed").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                Spacer()
+                Text("\(done)/\(total)").font(roboto(13)).foregroundStyle(Palette.textMuted)
+            }
+            ProgressView(value: Double(pct), total: 100).tint(Color(hex: 0x027BFE))
+            if overdue > 0 {
+                Text(String(format: String(localized: "%lld overdue tasks", bundle: AppLanguage.bundle), overdue))
+                    .font(roboto(12, .medium)).foregroundStyle(Color(hex: 0xf85149))
+            }
+        }
+        .padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Palette.surfaceBg2))
+        .padding(.horizontal, 16).padding(.top, 6)
+    }
+
+    private func categoryChips(_ categories: [String]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(String(localized: "All", bundle: AppLanguage.bundle), category == nil) { category = nil }
+                ForEach(categories, id: \.self) { c in chip(c, category == c) { category = category == c ? nil : c } }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+        }
+    }
+
+    private func chip(_ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Text(label).font(roboto(13, on ? .semibold : .regular)).foregroundStyle(on ? .white : Palette.textWhite)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(on ? Color(hex: 0x027BFE) : Palette.surfaceBg2))
+            .onTapGesture(perform: action)
+    }
+
     private func add() {
         let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
@@ -363,6 +435,9 @@ private struct TaskEditor: View {
                 Section("DUE DATE") {
                     Toggle(isOn: $hasDue) { Text(hasDue ? "Today" : "None") }
                     if hasDue { DatePicker("", selection: $dueDate, displayedComponents: .date) }
+                }
+                Section("CATEGORY") {
+                    TextField("e.g. Personal, Work…", text: Binding(get: { task.category ?? "" }, set: { task.category = $0.isEmpty ? nil : String($0.prefix(40)) }))
                 }
                 Section("SUBTASKS") {
                     ForEach(task.subtasks ?? []) { s in
