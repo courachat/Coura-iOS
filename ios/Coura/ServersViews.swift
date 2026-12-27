@@ -563,6 +563,7 @@ struct OtherServersView: View {
                             .padding(.horizontal, 16).padding(.vertical, 15).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).disabled(full)
+                        .accessibilityIdentifier("addOtherServer")
                     }
                 }
                 .padding(.bottom, 28)

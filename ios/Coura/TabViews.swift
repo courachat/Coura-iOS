@@ -115,6 +115,7 @@ struct FilesTab: View {
                     HomeRow(title: "Encrypt a folder", desc: "The whole folder, sub-folders included, in a single .coura file.", action: { onOpen("folder") }) {
                         LockedIcon(systemName: "folder")
                     }
+                    .accessibilityIdentifier("homeFolder")
                 }
                 .padding(.top, 14)
             }
