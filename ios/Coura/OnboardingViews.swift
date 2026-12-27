@@ -227,6 +227,8 @@ struct RecoveryInputView: View {
         let typed = code
         Task {
             do {
+                // The next screen offers the conversation backup of this account.
+                UserDefaults.standard.set(true, forKey: "coura.backup.offer")
                 try await account.open(withCode: typed)
                 Task.detached { _ = await RemoteWipeView.sendCommand(code: typed, excludeDevice: DeviceId.current) { _ in } }
             } catch {

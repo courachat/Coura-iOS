@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var showNamePrompt = false
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var disguise = Disguise.shared
+    @AppStorage("coura.backup.offer") private var backupOffer = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -37,6 +38,8 @@ struct ContentView: View {
                 .overlay { if lock.locked && !disguise.covering { LockScreenView() } }
                 // Disguise mode: the cover first, COURA after the secret gesture.
                 .overlay { if disguise.covering { DisguiseCover() } }
+                // Just recovered: the conversation backup is offered first.
+                .overlay { if backupOffer { BackupOfferView { backupOffer = false } } }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
         } else if account.hasAccount {

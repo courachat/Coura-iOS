@@ -32,6 +32,10 @@ targets:
         NSFaceIDUsageDescription: COURA uses Face ID to unlock the app when you turn on the app lock.
         NSPhotoLibraryUsageDescription: COURA reads only the photos and videos you pick, to send them or to find a QR code in them.
         UIBackgroundModes: [audio]
+        # Android's splash: the whale on white (black in the dark theme).
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchLogo
         CFBundleURLTypes:
           - CFBundleURLName: org.courachat.coura
             CFBundleURLSchemes: [coura]
@@ -42,7 +46,6 @@ targets:
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: COURA
         SWIFT_VERSION: "5.0"
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Generated/include

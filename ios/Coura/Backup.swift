@@ -296,3 +296,56 @@ struct BackupView: View {
         .buttonStyle(.plain)
     }
 }
+
+// Right after recovering an account (Android BackupOfferScreen): "Do you have a backup file?",
+// opened with the recovery code just typed.
+struct BackupOfferView: View {
+    let onDone: () -> Void
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
+    @State private var importing = false
+    @State private var working = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image("mo_inventory_2").renderingMode(.template).resizable().frame(width: 56, height: 56).foregroundStyle(Palette.appAccent)
+            Text("Do you have a backup file?").font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center)
+            Text("If you exported your conversations from your old phone, add the file now: your recovery code opens it.")
+                .font(roboto(15)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(4)
+            Spacer()
+            Button { importing = true } label: {
+                Group { if working { ProgressView().tint(.white) } else { Text("Choose the file").font(roboto(16, .semibold)) } }
+                    .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 52)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent))
+            }
+            .disabled(working)
+            Button(action: onDone) {
+                Text("Continue without").font(roboto(15)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 44)
+            }
+            .accessibilityIdentifier("backupOfferSkip")
+        }
+        .padding(.horizontal, 28).padding(.bottom, 20)
+        .background(Palette.bgDark.ignoresSafeArea())
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            guard case .success(let url) = result, let code = account.recoveryCode else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { Toast.shared.show("Something went wrong. Try again."); return }
+            working = true
+            Task {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                do {
+                    let p = try ConversationBackupIOS.open(data, code: code)
+                    try ConversationBackupIOS.restore(p, account: account, chats: chats, groups: groups)
+                    Toast.shared.show("Import complete")
+                    onDone()
+                } catch {
+                    working = false
+                    Toast.shared.show(ConversationBackupIOS.message(error))
+                }
+            }
+        }
+    }
+}
