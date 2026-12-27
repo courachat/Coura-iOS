@@ -13,6 +13,7 @@ struct GroupInfoView: View {
     @State private var tab = 0
     @State private var confirmLeave = false
     @State private var confirmClear = false
+    @State private var adding = false
 
     private func name(_ id: String) -> String {
         if let c = chats.conversation(id), c.name != id { return c.name }
@@ -61,6 +62,11 @@ struct GroupInfoView: View {
                             .font(roboto(12, .bold)).kerning(1).foregroundStyle(accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 20).padding(.vertical, 12)
+                        // The administrator adds members (Android "Add a member").
+                        if group?.adminId == account.couraId {
+                            GroupActionRow(icon: "coura_person_add", label: "Add a member") { adding = true }
+                                .accessibilityIdentifier("group-add-member")
+                        }
                         ForEach(members, id: \.self) { m in
                             let isMe = m == account.couraId
                             MemberRow(id: m, avatarName: isMe ? account.displayName : name(m), label: isMe ? "You" : name(m),
@@ -85,6 +91,10 @@ struct GroupInfoView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $adding) {
+            AddMembersView(exclude: Set(members), onDone: { ids in adding = false; addMembers(ids) })
+                .presentationDetents([.large])
+        }
         .overlay {
             if confirmClear {
                 GroupClearDialog(amIAdmin: group?.adminId == account.couraId,
@@ -106,6 +116,18 @@ struct GroupInfoView: View {
         guard let ms = g?.createdAt else { return n }
         let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000), dateStyle: .long, timeStyle: .none)
         return "Created on \(date) · \(n)"
+    }
+
+    private func addMembers(_ ids: [String]) {
+        guard !ids.isEmpty, let g = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
+              let sk = account.privateKey() else { return }
+        let existing = g.members
+        groups.addMembers(ids, group: groupId)
+        for m in ids { groups.addNotice(String(localized: "\(name(m)) joined the group", bundle: AppLanguage.bundle), group: groupId) }
+        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+        let gid = groupId
+        Task { await GroupMessenger.addMembers(ids, groupId: gid, name: g.name, adminId: g.adminId, existing: existing,
+                                               description: g.description, me: me, relays: RelayPool()) }
     }
 
     private func leave() {
@@ -174,5 +196,56 @@ private struct MemberRow: View {
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
+    }
+}
+
+// Saved contacts not in the group yet, ticked then added (Android "Add a member" picker).
+struct AddMembersView: View {
+    let exclude: Set<String>
+    let onDone: ([String]) -> Void
+    @EnvironmentObject var chats: ChatStore
+    @State private var picked: [String] = []
+    var body: some View {
+        let contacts = chats.conversations.filter { $0.name != $0.id && !exclude.contains($0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        VStack(spacing: 0) {
+            HStack {
+                Button { onDone([]) } label: { Text("Cancel").font(roboto(15)).foregroundStyle(Palette.textMuted) }
+                Spacer()
+                Text("Add a member").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Spacer()
+                Button { onDone(picked) } label: { Text("Add").font(roboto(15, .semibold)).foregroundStyle(picked.isEmpty ? Palette.textMuted : Palette.accentBlue) }
+                    .disabled(picked.isEmpty)
+            }
+            .padding(16)
+            Rectangle().fill(Palette.border).frame(height: 1)
+            if contacts.isEmpty {
+                Text("No contacts").font(roboto(14)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(contacts) { c in
+                            let on = picked.contains(c.id)
+                            HStack(spacing: 14) {
+                                ProfileAvatar(id: c.id, name: c.name, size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.name).font(roboto(16, .medium)).foregroundStyle(Palette.textWhite)
+                                    Text(c.id).font(mono(12)).foregroundStyle(Palette.textMuted)
+                                }
+                                Spacer()
+                                ZStack {
+                                    Circle().fill(on ? Palette.accentBlue : Palette.border).frame(width: 24, height: 24)
+                                    if on { Image("mi_check").renderingMode(.template).resizable().frame(width: 14, height: 14).foregroundStyle(.white) }
+                                }
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                            .onTapGesture { if on { picked.removeAll { $0 == c.id } } else { picked.append(c.id) } }
+                        }
+                    }
+                }
+            }
+        }
+        .background(Palette.bgDark.ignoresSafeArea())
     }
 }

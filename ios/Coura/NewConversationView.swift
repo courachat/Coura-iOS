@@ -111,6 +111,8 @@ struct NewConversationView: View {
     // or an "add" link; anything else is refused.
     private func handleScan(_ raw: String) {
         scanning = false
+        // A one-time QR or link: the link handshake, as Android's ScannedCode.Invite.
+        if CouraLink.isType(raw, "invite") { CallLinkSignals.shared.connect(raw); dismiss(); return }
         var text = raw.trimmingCharacters(in: .whitespaces)
         for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count))

@@ -59,6 +59,8 @@ final class CallLinkSignals: ObservableObject {
     @Published var waiting: (host: String, roomId: String)?
     @Published var incoming: (from: String, roomId: String, callType: String)?
     @Published var openChat: String?
+    // A one-time link waiting for "Connect" (Android InviteUi.pendingDeepLink).
+    @Published var pendingInvite: String?
     private var pendingHosts: [String: String] = [:]
 
     func open(_ url: URL) { open(url.absoluteString) }
@@ -70,6 +72,7 @@ final class CallLinkSignals: ObservableObject {
             return
         }
         if CouraLink.isType(raw, "call") { openCall(raw); return }
+        if CouraLink.isType(raw, "invite") { pendingInvite = raw; return }
         if let u = URL(string: raw), u.scheme == "https" || u.scheme == "http" { UIApplication.shared.open(u) }
     }
 
@@ -114,6 +117,23 @@ final class CallLinkSignals: ObservableObject {
         } else {
             CallLinks.shared.addGuest(CallLinkRecord(roomId: roomId, name: CallLinks.unnamed, callType: type, requiresApproval: false,
                                                      anchorId: nil, createdAt: 0, validated: false, members: [host, me], hostId: host))
+        }
+    }
+
+    // Uses a one-time link, then says how it went (InviteUi.scanAndReport).
+    func connect(_ link: String) {
+        pendingInvite = nil
+        Task {
+            let r = await LinkEngine.shared.scan(link)
+            let text: String
+            switch r {
+            case .sent: text = "✓ Request sent, waiting for a reply"
+            case .alreadyUsed: text = "You already used this invitation"
+            case .own: text = "⚠ This is your own invitation QR code"
+            case .invalid: text = "⚠ Invalid invitation link"
+            case .failed: text = "⚠ Couldn't use this link"
+            }
+            Toast.shared.show(String(localized: String.LocalizationValue(text), bundle: AppLanguage.bundle))
         }
     }
 
@@ -187,6 +207,15 @@ struct LinkOverlays: View {
                               onConfirm: { links.join(d) }) {
                     Text(d.callType == "video" ? "This link opens a video call. Your microphone and camera turn on as soon as you join."
                          : "This link opens an audio call. Your microphone turns on as soon as you join.")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(4)
+                }
+            }
+            if let link = links.pendingInvite {
+                let name = UserDefaults.standard.string(forKey: "coura.linkDisplayName") ?? ""
+                MaterialAlert(title: "Connect with this link?", confirm: "Connect", titleSize: 17, onDismiss: { links.pendingInvite = nil },
+                              onConfirm: { links.connect(link) }) {
+                    Text(name.isEmpty ? String(localized: "The person who created this link will be able to message you. Your ID isn't shared with them.", bundle: AppLanguage.bundle)
+                         : String(format: String(localized: "The person who created this link will get your name \"%@\", never your ID.", bundle: AppLanguage.bundle), name))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(4)
                 }
             }

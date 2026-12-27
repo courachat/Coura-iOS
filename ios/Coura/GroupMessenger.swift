@@ -99,6 +99,26 @@ enum GroupMessenger {
         return delivered
     }
 
+    // New members, by the administrator (GroupManager.addMembersToGroup): each gets the group with
+    // its whole list and my sender key; the members already here get a "joined" notice in the group.
+    static func addMembers(_ new: [String], groupId gid: String, name: String, adminId: String, existing: [String],
+                           description: String, me: Identity, relays: RelayPool) async {
+        guard let dist = try? distribution(gid, me: me) else { return }
+        let all = existing + new.filter { !existing.contains($0) }
+        for member in new {
+            let created: [String: Any] = [
+                "type": "group_created", "from": me.id, "to": member, "groupId": gid, "groupName": name,
+                "members": all, "adminId": adminId, "admins": [String](), "relays": [String](),
+                "description": description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
+            ]
+            _ = try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)
+            await sendKey(dist, groupId: gid, to: member, me: me, relays: relays)
+            _ = await sendInner(["isMemberJoined": true, "memberId": member], groupId: gid,
+                                members: existing.filter { $0 != member }, messageId: UUID().uuidString.lowercased(),
+                                ts: nowMs(), me: me, relays: relays)
+        }
+    }
+
     // Leaving: every other member is told (GroupManager.notifyMemberLeft), then the group goes from
     // this phone.
     static func notifyLeft(groupId gid: String, members: [String], me: Identity, relays: RelayPool) async {

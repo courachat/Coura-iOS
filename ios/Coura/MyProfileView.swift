@@ -9,6 +9,10 @@ struct MyProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var tab = 0
+    @State private var qrShare: UIImage?
+    // The one-time QR shown (renewed every minute) and a one-time link being shared.
+    @State private var screenLink: String?
+    @State private var sharedLink: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,6 +59,9 @@ struct MyProfileView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: Binding(get: { qrShare != nil }, set: { if !$0 { qrShare = nil } })) {
+            if let qrShare { ActivityView(items: [qrShare]).presentationDetents([.medium, .large]) }
+        }
     }
 
     private var myId: String { account.couraId ?? "" }
@@ -74,12 +81,12 @@ struct MyProfileView: View {
         Text("Your permanent ID, QR code and link.\nAnyone who has them can contact you.")
             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
             .lineSpacing(3).padding(.horizontal, 8).padding(.top, 14)
-        PrimaryShareButton(title: "Share my QR code") {}.padding(.top, 18)
+        PrimaryShareButton(title: "Share my QR code") { qrShare = renderQr(addLink) }.padding(.top, 18)
         OutlinedShareButton(title: "Share my link", shareText: addLink).padding(.top, 8)
     }
 
-    // The one-time link (24 h, single use) comes with the link handshake; until then its QR code
-    // waits, as Android shows it while a new one is being made.
+    // The one-time QR (renewed every minute, valid 5 min) and the one-time link (24 h), each used
+    // once (Android InviteManager).
     @ViewBuilder private var linkTab: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
@@ -90,7 +97,13 @@ struct MyProfileView: View {
             CameraBadge()
         }
         EditableName(name: .constant("")).padding(.top, 6)
-        QrBox(link: nil).padding(.top, 18)
+        QrBox(link: screenLink).padding(.top, 18)
+            .task {
+                while !Task.isCancelled {
+                    screenLink = LinkEngine.shared.screenInvite()?.link
+                    try? await Task.sleep(nanoseconds: 60_000_000_000)
+                }
+            }
         HStack(spacing: 8) {
             Circle().stroke(Palette.accentBlue.opacity(0.15), lineWidth: 2).frame(width: 14, height: 14)
             Text("This QR code renews automatically").font(roboto(13)).foregroundStyle(Palette.textMuted)
@@ -99,8 +112,23 @@ struct MyProfileView: View {
         Text("To invite someone remotely, share a link (24 h, single use).")
             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
             .lineSpacing(3).padding(.horizontal, 8).padding(.top, 6)
-        PrimaryShareButton(title: "Share a QR code") {}.padding(.top, 18)
-        OutlinedShareButton(title: "Share a one-time link", shareText: nil).padding(.top, 8)
+        PrimaryShareButton(title: "Share a QR code") {
+            if let l = LinkEngine.shared.sharedInvite()?.link { qrShare = renderQr(l) }
+        }.padding(.top, 18)
+        Button { sharedLink = LinkEngine.shared.sharedInvite()?.link } label: {
+            HStack(spacing: 6) {
+                Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
+                Text("Share a one-time link").font(roboto(14, .semibold))
+            }
+            .foregroundStyle(Palette.accentBlue)
+            .frame(maxWidth: .infinity).frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.accentBlue, lineWidth: 1))
+        }
+        .padding(.top, 8)
+        .sheet(isPresented: Binding(get: { sharedLink != nil }, set: { if !$0 { sharedLink = nil } })) {
+            ActivityView(items: [sharedLink ?? ""]).presentationDetents([.medium, .large])
+        }
     }
 }
 
@@ -177,6 +205,13 @@ private struct IdCopyRow: View {
 }
 
 // Blue frame, white card, the QR code with COURA's logo in the middle, and the "Scan" caption.
+// My QR code as an image to send, on white so any scanner reads it.
+@MainActor private func renderQr(_ link: String) -> UIImage? {
+    let r = ImageRenderer(content: QrBox(link: link).padding(24).background(Color.white).environment(\.colorScheme, .light))
+    r.scale = 3
+    return r.uiImage
+}
+
 private struct QrBox: View {
     let link: String?
     var body: some View {

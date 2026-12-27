@@ -104,6 +104,12 @@ enum Messenger {
     @discardableResult
     static func sendPayload(_ payload: [String: Any], to alias: String, myPubkeyHex: String, privkey: Data,
                             relays: RelayPool) async throws -> Int {
+        // A link conversation: the payload (a call signal, an instruction) as the message's text.
+        if LinkEngine.isLink(alias) {
+            guard await LinkEngine.shared.sendText(alias, text: jsonString(payload), id: UUID().uuidString.lowercased(),
+                                                   ts: Int64(Date().timeIntervalSince1970 * 1000)) else { throw Failure.notPublished }
+            return 1
+        }
         let p = try await peer(alias, relays: relays)
         let wrap = try giftWrap(jsonString(payload), senderPrivkey: privkey, senderPubkeyHex: myPubkeyHex,
                                 recipientPubkeyHex: p.pubkeyHex, recipientKem: p.envKem)
@@ -118,6 +124,12 @@ enum Messenger {
                          store: FileKeyValueStore, relays: RelayPool,
                          messageId: String = UUID().uuidString.lowercased(), ts: Int64? = nil,
                          replyTo: String? = nil, ttl: Int64? = nil) async throws -> Int {
+        // A link conversation: on its own channel (LinkMessenger.send).
+        if LinkEngine.isLink(alias) {
+            guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(Date().timeIntervalSince1970 * 1000),
+                                                   replyTo: replyTo, ttl: ttl) else { throw Failure.notPublished }
+            return 1
+        }
         let encrypted = try await signalEncrypt(text, to: alias, myId: myId, store: store, relays: relays)
         var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,

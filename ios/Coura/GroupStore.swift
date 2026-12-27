@@ -171,6 +171,12 @@ final class GroupStore: ObservableObject {
     }
 
     // A member left: off the roster (Android handles "group-member-left" the same way).
+    func addMembers(_ new: [String], group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        for m in new where !groups[i].members.contains(m) { groups[i].members.append(m) }
+        save()
+    }
+
     func removeMember(_ member: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].members.removeAll { $0 == member }

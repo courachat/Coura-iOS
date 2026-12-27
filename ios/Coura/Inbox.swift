@@ -14,6 +14,15 @@ final class Inbox: ObservableObject {
     struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
     private(set) var controls: [Control] = []
     func takeControls() -> [Control] { defer { controls = [] }; return controls }
+
+    // A link conversation's results (LinkEngine), handled like everything else here.
+    func absorb(_ l: LinkIncoming) {
+        messages += l.messages.filter { m in !messages.contains { $0.id == m.id } }
+        controls += l.controls
+        delivered.formUnion(l.delivered)
+        clearedBy += l.cleared
+        callSignals += l.callSignals
+    }
     private(set) var clearedBy: [String] = []
     private(set) var groupUpdates: [(groupId: String, from: String, name: String?, description: String?)] = []
     private(set) var wipeCommands: [Int64] = []
@@ -34,6 +43,8 @@ final class Inbox: ObservableObject {
     private(set) var groupDelivered: [(String, String)] = []
     // Members who left a group: (groupId, memberId), the member being the authenticated sender.
     private(set) var membersLeft: [(String, String)] = []
+    private(set) var membersJoined: [(groupId: String, by: String, member: String)] = []
+    func takeMembersJoined() -> [(groupId: String, by: String, member: String)] { defer { membersJoined = [] }; return membersJoined }
     private(set) var callSignals: [(from: String, payload: [String: Any])] = []
     func takeCallSignals() -> [(from: String, payload: [String: Any])] { defer { callSignals = [] }; return callSignals }
     func takeMembersLeft() -> [(String, String)] { defer { membersLeft = [] }; return membersLeft }
@@ -167,6 +178,10 @@ final class Inbox: ObservableObject {
             return true
         }
         // Receipts and member notices are not texts.
+        if inner["isMemberJoined"] as? Bool == true, let member = inner["memberId"] as? String {
+            membersJoined.append((gid, sender, member))
+            return true
+        }
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }
         if let text = inner["text"] as? String {

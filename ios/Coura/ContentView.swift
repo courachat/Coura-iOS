@@ -143,6 +143,7 @@ struct SessionRunner: ViewModifier {
                 }
                 CallEngine.shared.identity = (id, pub, sk, account.store)
                 CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
+                LinkEngine.shared.store = account.store
                 GroupCallEngine.shared.identity = (id, pub, sk)
                 GroupCallEngine.shared.isContact = CallEngine.shared.isContact
                 GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
@@ -153,6 +154,11 @@ struct SessionRunner: ViewModifier {
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
+                    // Link conversations: their own channels; a new one shows under the declared name.
+                    inbox.absorb(await LinkEngine.shared.poll())
+                    for c in LinkEngine.shared.takeEstablished() {
+                        chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : c.declaredName)
+                    }
                     for m in inbox.messages {
                         // Privacy → Messages, only for the first message of someone with no conversation
                         // here: an existing thread keeps working whatever the setting.
@@ -230,6 +236,18 @@ struct SessionRunner: ViewModifier {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
+                    // Added by the administrator: the roster grows, the new member gets my sender key,
+                    // and the "joined" line shows (Android isMemberJoined).
+                    for j in inbox.takeMembersJoined() where groups.group(j.groupId)?.adminId == j.by {
+                        guard groups.group(j.groupId)?.members.contains(j.member) == false else { continue }
+                        groups.addMembers([j.member], group: j.groupId)
+                        let who = chats.conversation(j.member).map { $0.name } ?? j.member
+                        groups.addNotice(String(localized: "\(who) joined the group", bundle: AppLanguage.bundle), group: j.groupId)
+                        if let dist = try? couraLsGroupDistribution(store: account.store, ns: Publisher.ns, me: id, groupId: j.groupId) {
+                            let member = j.member, gid = j.groupId
+                            Task { await GroupMessenger.sendKey(dist, groupId: gid, to: member, me: me, relays: RelayPool()) }
+                        }
+                    }
                     for mid in inbox.delivered {
                         for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {
                             chats.setStatus("delivered", message: mid, peer: c.id)

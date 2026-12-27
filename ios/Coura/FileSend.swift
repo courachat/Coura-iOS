@@ -11,6 +11,14 @@ extension Messenger {
     static func sendFile(_ fields: [String: Any], to alias: String, myId: String, myPubkeyHex: String, privkey: Data,
                          store: FileKeyValueStore, relays: RelayPool, messageId: String, ts: Int64,
                          replyTo: String? = nil, ttl: Int64? = nil) async throws -> Int {
+        if LinkEngine.isLink(alias) {
+            var inner = fields
+            inner["id"] = messageId; inner["ts"] = ts
+            if let ttl { inner["ttl"] = ttl }
+            if let replyTo { inner["replyTo"] = replyTo }
+            guard await LinkEngine.shared.send(alias, inner: inner) else { throw Failure.notPublished }
+            return 1
+        }
         let encrypted = try await signalEncrypt(jsonString(fields), to: alias, myId: myId, store: store, relays: relays)
         var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId, "ts": ts, "type": "message",
