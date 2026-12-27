@@ -297,7 +297,10 @@ struct PollCard: View {
     let isAuthor: Bool
     let shuffleSeed: String
     var onBubble = false
+    // Who a voter is, for the results page (names show unless the poll hides them).
+    var voterName: (String) -> String = { roomPseudonym($0) }
     let onVote: ([Int], Bool, String) -> Void
+    @State private var seeVotes = false
     @State private var picked: Set<Int> = []
     @State private var otherPicked = false
     @State private var otherDraft = ""
@@ -352,6 +355,11 @@ struct PollCard: View {
                 Text(total == 0 ? String(localized: "No votes yet", bundle: AppLanguage.bundle)
                      : total == 1 ? "1 vote" : String(format: String(localized: "%lld votes", bundle: AppLanguage.bundle), total))
                     .font(roboto(12)).foregroundStyle(inkMuted)
+                if showResults && total > 0 {
+                    Text("See votes").font(roboto(12, .semibold)).foregroundStyle(accent).padding(.leading, 8)
+                        .onTapGesture { seeVotes = true }
+                        .accessibilityIdentifier("pollSeeVotes")
+                }
                 Spacer()
                 Text(over ? String(localized: "Poll closed", bundle: AppLanguage.bundle)
                      : spec.endsAt.map { String(format: String(localized: "Ends %@", bundle: AppLanguage.bundle), pollTime($0)) } ?? "")
@@ -361,6 +369,9 @@ struct PollCard: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .onAppear { if let mine, spec.multi { picked = Set(mine.choices); otherPicked = mine.other; otherDraft = mine.otherText ?? "" } }
+        .sheet(isPresented: $seeVotes) {
+            PollResultsView(spec: spec, counted: votes.filter { !$0.choices.isEmpty || $0.other }, showVoters: !spec.hideNames, isAuthor: isAuthor, voterName: voterName)
+        }
         .overlay {
             if askOther {
                 OtherAnswerDialog(initial: mine?.otherText ?? "", multi: spec.multi, onCancel: { askOther = false }) { t in
@@ -442,5 +453,83 @@ struct SeededRandom: RandomNumberGenerator {
     mutating func next() -> UInt64 {
         state ^= state << 13; state ^= state >> 7; state ^= state << 17
         return state
+    }
+}
+
+
+// A poll's results (Android PollResultsScreen): each answer with its votes and share, the voters
+// when names are shown, "Other" answers (their texts for the author), sorted by order or by votes.
+struct PollResultsView: View {
+    let spec: PollSpec
+    let counted: [PollVote]
+    let showVoters: Bool
+    let isAuthor: Bool
+    let voterName: (String) -> String
+    @State private var byVotes = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let total = counted.count
+        var rows: [(String, [PollVote])] = spec.options.indices.map { i in (spec.options[i], counted.filter { $0.choices.contains(i) }) }
+        if spec.other { rows.append((String(localized: "Other", bundle: AppLanguage.bundle), counted.filter(\.other))) }
+        if byVotes { rows.sort { $0.1.count > $1.1.count } }
+        let now = Int64(Date().timeIntervalSince1970)
+        let over = spec.endTime.map { $0 <= now } ?? false
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(spec.question).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
+                    HStack {
+                        Text(String(format: String(localized: "%lld voters", bundle: AppLanguage.bundle), total))
+                        Text("·")
+                        Text(over ? "Poll closed" : "Open")
+                    }
+                    .font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    Picker("", selection: $byVotes) {
+                        Text("Poll order").tag(false)
+                        Text("Most votes").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        let pct = total == 0 ? 0 : Double(row.1.count) / Double(total)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(row.0).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                                Text("\(Int(pct * 100)) % · \(row.1.count)").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            }
+                            GeometryReader { g in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Palette.surfaceBg2)
+                                    Capsule().fill(Palette.accentBlue).frame(width: g.size.width * pct)
+                                }
+                            }
+                            .frame(height: 6)
+                            if showVoters {
+                                ForEach(row.1, id: \.voter) { v in
+                                    HStack(spacing: 8) {
+                                        ProfileAvatar(id: v.voter, name: voterName(v.voter), size: 26, fontSize: 10)
+                                        Text(voterName(v.voter)).font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                        if isAuthor, let t = v.otherText, !t.isEmpty, v.other {
+                                            Text("— " + t).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(2)
+                                        }
+                                    }
+                                }
+                            } else if isAuthor {
+                                ForEach(row.1.compactMap { $0.other ? $0.otherText : nil }, id: \.self) { t in
+                                    Text("“" + t + "”").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                                }
+                            }
+                        }
+                        .padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Palette.bgDark2))
+                    }
+                }
+                .padding(20)
+            }
+            .background(Palette.bgDark.ignoresSafeArea())
+            .navigationTitle(String(localized: "Results", bundle: AppLanguage.bundle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+        }
     }
 }
