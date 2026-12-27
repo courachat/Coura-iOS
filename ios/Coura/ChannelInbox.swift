@@ -135,6 +135,9 @@ struct CreatorDmView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var dms: [ChannelDm] = []
     @State private var draft = ""
+    @State private var menu = false
+    @State private var blockAsk = false
+    private var dmBlocked: Bool { (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(member) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -146,6 +149,11 @@ struct CreatorDmView: View {
                 ProfileAvatar(id: member, name: channelPseudonym(member, channelId: channelId), size: 36, fontSize: 13)
                 Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 10)
                 Spacer()
+                // Block this subscriber's private messages (Android ChannelDmScreens): it stays subscribed.
+                Button { menu = true } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2)
@@ -178,6 +186,21 @@ struct CreatorDmView: View {
             InputBar(text: $draft, onSend: send)
         }
         .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if menu {
+                DropdownMenuView(items: [("block", dmBlocked ? "Unblock private messages" : "Block")], danger: dmBlocked ? [] : ["block"], onClose: { menu = false }) { _ in
+                    menu = false
+                    if dmBlocked { ChannelCreator.setDmBlocked(channelId, memberPk: member, blocked: false) } else { blockAsk = true }
+                }
+            }
+            if blockAsk {
+                DeleteConfirmDialog(title: "Block this subscriber?", message: "They stay subscribed to the channel but won't be able to write to you privately anymore.",
+                                    confirmLabel: "Block", onCancel: { blockAsk = false }) {
+                    blockAsk = false
+                    ChannelCreator.setDmBlocked(channelId, memberPk: member, blocked: true)
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .channelDmsChanged)) { n in
             if let id = n.object as? String, id == channelId { load() }
         }
@@ -328,9 +351,8 @@ struct ChannelMembersView: View {
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
-                let dmBlocked = (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(pk)
                 DropdownMenuView(items: [("admin", admin ? "Remove as admin" : "Make admin")] + (admin ? [("rename", "Rename")] : [])
-                                 + [("dm", dmBlocked ? "Unblock private messages" : "Block private messages"), ("remove", "Remove from channel"), ("block", "Block")],
+                                 + [("remove", "Remove from channel"), ("block", "Block")],
                                  danger: ["block", "remove"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
@@ -339,7 +361,6 @@ struct ChannelMembersView: View {
                         else { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: !admin) } }
                     }
                     if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
-                    if id == "dm" { ChannelCreator.setDmBlocked(channelId, memberPk: pk, blocked: !dmBlocked) }
                     if id == "remove" { removing = pk }
                     if id == "rename" { naming = pk }
                 }
