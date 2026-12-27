@@ -19,6 +19,11 @@ struct MyProfileView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab = 0
     @State private var qrShare: UIImage?
+    // The name a link contact sees (Android MyLinkDisplayName), apart from the ID profile's.
+    @AppStorage("coura.linkDisplayName") private var linkName = ""
+    @AppStorage("coura.linkNameAsked") private var linkNameAsked = false
+    // A share waiting for the name question ("qr" or "link").
+    @State private var askName: String?
     // The one-time QR shown (renewed every minute) and a one-time link being shared.
     @State private var screenLink: String?
     @State private var sharedLink: String?
@@ -68,6 +73,16 @@ struct MyProfileView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if let kind = askName {
+                LinkNamePrompt { name in
+                    askName = nil
+                    linkNameAsked = true
+                    if let name, !name.isEmpty { linkName = name }
+                    shareOneTime(kind)
+                }
+            }
+        }
         .sheet(isPresented: Binding(get: { qrShare != nil }, set: { if !$0 { qrShare = nil } })) {
             if let qrShare { ActivityView(items: [qrShare]).presentationDetents([.medium, .large]) }
         }
@@ -105,6 +120,13 @@ struct MyProfileView: View {
     private var myId: String { account.couraId ?? "" }
 
     // No photo yet: the picker; otherwise the photo fullscreen, with change and delete.
+    // A one-time QR code or link to share; asked for a name first, once, when there is none.
+    private func shareOneTime(_ kind: String) {
+        if linkName.isEmpty && !linkNameAsked { askName = kind; return }
+        guard let l = LinkEngine.shared.sharedInvite()?.link else { Toast.shared.show("⚠ Couldn't create the invitation link"); return }
+        if kind == "qr" { qrShare = renderQrCard(l, name: linkName, couraId: nil) } else { sharedLink = l }
+    }
+
     private func avatarTapped(link: Bool) {
         pickingLink = link
         if photos.image(link ? ProfilePhotos.myLinkKey : ProfilePhotos.myKey) != nil { fullscreen = true } else { picking = true }
@@ -149,7 +171,7 @@ struct MyProfileView: View {
         }
         .contentShape(Circle())
         .onTapGesture { avatarTapped(link: true) }
-        EditableName(name: .constant("")).padding(.top, 6)
+        EditableName(name: $linkName).padding(.top, 6)
         QrBox(link: screenLink).padding(.top, 18)
             .task {
                 while !Task.isCancelled {
@@ -165,10 +187,8 @@ struct MyProfileView: View {
         Text("To invite someone remotely, share a link (24 h, single use).")
             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
             .lineSpacing(3).padding(.horizontal, 8).padding(.top, 6)
-        PrimaryShareButton(title: "Share a QR code") {
-            if let l = LinkEngine.shared.sharedInvite()?.link { qrShare = renderQrCard(l, name: account.displayName, couraId: nil) }
-        }.padding(.top, 18)
-        Button { sharedLink = LinkEngine.shared.sharedInvite()?.link } label: {
+        PrimaryShareButton(title: "Share a QR code") { shareOneTime("qr") }.padding(.top, 18)
+        Button { shareOneTime("link") } label: {
             HStack(spacing: 6) {
                 Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
                 Text("Share a one-time link").font(roboto(14, .semibold))
@@ -196,6 +216,26 @@ private struct CameraBadge: View {
 }
 
 // The name, tap to edit; saved on every keystroke, closed with Done or by leaving the field.
+// "Which name should we show?" before the first one-time share without a name (Android
+// DisplayNamePrompt): the person who scans sees it; skipping is fine, asked once.
+struct LinkNamePrompt: View {
+    let onDone: (String?) -> Void
+    @State private var name = ""
+    var body: some View {
+        MaterialAlert(title: "Which name should we show?", confirm: "Save", dismiss: "Skip", onDismiss: { onDone(nil) },
+                      onConfirm: { onDone(name.trimmingCharacters(in: .whitespaces)) }) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("The person who scans your QR code will see this name. You can change it here at any time.")
+                    .font(roboto(14)).foregroundStyle(Palette.textMuted)
+                TextField("", text: $name, prompt: Text("Add a display name").foregroundColor(Palette.textMuted.opacity(0.6)))
+                    .font(roboto(15)).foregroundStyle(Palette.textWhite).padding(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border, lineWidth: 1))
+                    .onChange(of: name) { _, v in if v.count > Account.displayNameMax { name = String(v.prefix(Account.displayNameMax)) } }
+            }
+        }
+    }
+}
+
 private struct EditableName: View {
     @Binding var name: String
     @State private var editing = false
