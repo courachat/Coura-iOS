@@ -3,6 +3,9 @@ import Network
 #if canImport(TorShim)
 import TorShim
 #endif
+#if canImport(IPtProxy)
+import IPtProxy
+#endif
 
 // Tor (Android TorManager), for every account on this phone: tor runs inside the app and all of
 // COURA's traffic (relays, files, previews) goes through its SOCKS port. Fail-closed, as on
@@ -13,6 +16,24 @@ final class TorService: ObservableObject {
     static let shared = TorService()
     static let enabledKey = "coura.tor.enabled"
     static let socksPort = 39050
+    // Direct first; after a direct start that timed out, the next start goes through the bridges
+    // (Android PREF_USE_BRIDGES).
+    static let bridgesKey = "coura.tor.bridgesFirst"
+    // Built-in obfs4 bridges, copied verbatim from the Android app (itself from the Tor Browser
+    // list, tor-browser-build pt_config.json). Never edit them by hand.
+    static let bridges = [
+        "obfs4 37.218.245.14:38224 D9A82D2F9C2F65A18407B1D2B764F130847F8B5D cert=bjRaMrr1BRiAW8IE9U5z27fQaYgOhX1UCmOpg2pFpoMvo6ZgQMzLsaTzzQNTlm7hNcb+Sg iat-mode=0",
+        "obfs4 209.148.46.65:443 74FAD13168806246602538555B5521A0383A1875 cert=ssH+9rP8dG2NLDN2XuFw63hIO/9MNNinLmxQDpVa+7kTOa9/m+tGWT1SmSYpQ9uTBGa6Hw iat-mode=0",
+        "obfs4 146.57.248.225:22 10A6CD36A537FCE513A322361547444B393989F0 cert=K1gDtDAIcUfeLqbstggjIw2rtgIKqdIhUlHp82XRqNSq/mtAjp1BIC9vHKJ2FAEpGssTPw iat-mode=0",
+        "obfs4 45.145.95.6:27015 C5B7CD6946FF10C5B3E89691A7D3F2C122D2117C cert=TD7PbUO0/0k6xYHMPW3vJxICfkMZNdkRrb63Zhl5j9dW3iRGiCx0A7mPhe5T2EDzQ35+Zw iat-mode=0",
+        "obfs4 51.222.13.177:80 5EDAC3B810E12B01F6FD8050D2FD3E277B289A08 cert=2uplIpLQ0q9+0qMFrK5pkaYRDOe460LL9WHBvatgkuRr/SL31wBOEupaMMJ6koRE6Ld0ew iat-mode=0",
+        "obfs4 212.83.43.95:443 BFE712113A72899AD685764B211FACD30FF52C31 cert=ayq0XzCwhpdysn5o0EyDUbmSOx3X/oTEbzDMvczHOdBJKlvIdHHLJGkZARtT4dcBFArPPg iat-mode=1",
+        "obfs4 212.83.43.74:443 39562501228A4D5E27FCA4C0C81A01EE23AE3EE4 cert=PBwr+S8JTVZo6MPdHnkTwXJPILWADLqfMGoVvhZClMq/Urndyd42BwX9YFJHZnBB3H0XCw iat-mode=1",
+    ]
+    #if canImport(IPtProxy)
+    private var ptController: IPtProxyController?
+    #endif
+    private var usingBridges = false
 
     enum Status: Equatable { case off, starting(Int), active, failed(String) }
     @Published private(set) var status: Status = .off
@@ -51,8 +72,16 @@ final class TorService: ObservableObject {
         if !started {
             started = true
             try? FileManager.default.removeItem(at: logFile)
-            let args = ["tor", "--ignore-missing-torrc", "--DataDirectory", dataDir.path, "--SocksPort", String(Self.socksPort),
+            var args = ["tor", "--ignore-missing-torrc", "--DataDirectory", dataDir.path, "--SocksPort", String(Self.socksPort),
                         "--ClientOnly", "1", "--AvoidDiskWrites", "1", "--ClientUseIPv6", "1", "--Log", "notice file " + logFile.path]
+            usingBridges = UserDefaults.standard.bool(forKey: Self.bridgesKey)
+            if usingBridges {
+                guard let addr = startObfs4() else {
+                    status = .failed(String(localized: "Couldn't start the bridges", bundle: AppLanguage.bundle)); return
+                }
+                args += ["--UseBridges", "1", "--ClientTransportPlugin", "obfs4 socks5 " + addr]
+                for b in Self.bridges { args += ["--Bridge", b] }
+            }
             // tor blocks the thread it runs on, for the life of the process.
             let thread = Thread {
                 var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }
@@ -78,10 +107,36 @@ final class TorService: ObservableObject {
                     self.status = .starting(pct)
                 }
             }
-            self?.status = .failed(String(localized: "Connection timed out", bundle: AppLanguage.bundle))
+            guard let self else { return }
+            // Only a start that ran out of time says the network may block Tor: the next start
+            // tries the bridges (or direct again if the bridges failed too). tor cannot restart
+            // inside this process, hence "restart the app".
+            if !self.usingBridges {
+                UserDefaults.standard.set(true, forKey: Self.bridgesKey)
+                self.status = .failed(String(localized: "Direct connection blocked — restart the app to go through bridges", bundle: AppLanguage.bundle))
+            } else {
+                UserDefaults.standard.set(false, forKey: Self.bridgesKey)
+                self.status = .failed(String(localized: "Connection timed out", bundle: AppLanguage.bundle))
+            }
         }
         #else
         status = .failed(String(localized: "Couldn't start the bridges", bundle: AppLanguage.bundle))
+        #endif
+    }
+
+    // The obfs4 transport (IPtProxy); its local address for tor's ClientTransportPlugin.
+    private func startObfs4() -> String? {
+        #if canImport(IPtProxy)
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("pt_state")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if ptController == nil {
+            ptController = IPtProxyController(dir.path, enableLogging: false, unsafeLogging: false, logLevel: "INFO", transportEvents: nil)
+        }
+        guard let c = ptController, (try? c.start(IPtProxyObfs4, proxy: "")) != nil else { return nil }
+        let addr = c.localAddress(IPtProxyObfs4)
+        return addr.isEmpty ? nil : addr
+        #else
+        return nil
         #endif
     }
 

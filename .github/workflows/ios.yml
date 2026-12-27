@@ -43,6 +43,11 @@ jobs:
           curl -sSL -o /tmp/tor.zip https://github.com/iCepa/Tor.framework/releases/download/409.18.1/tor.xcframework.zip
           echo "30626596379e8873f7867c90d5c598398c92161eabff6c273f8dc62f7a5ea832  /tmp/tor.zip" | shasum -a 256 -c
           mkdir -p ios/Libs && unzip -q /tmp/tor.zip -d ios/Libs
+          # obfs4 bridges for networks that block Tor (IPtProxy, as Orbot and the Android app use).
+          curl -sSL -o /tmp/ipt.zip https://github.com/tladesignz/IPtProxy/releases/download/5.9.0/IPtProxy.xcframework.zip
+          echo "8aea53dfd7eec8045dfc0e5f58ca328d444233258f9892f3ad381733a0763dfa  /tmp/ipt.zip" | shasum -a 256 -c
+          mkdir -p /tmp/ipt && unzip -q /tmp/ipt.zip -d /tmp/ipt
+          mv "$(find /tmp/ipt -type d -name IPtProxy.xcframework | head -1)" ios/Libs/
 
       - name: Build coura-core and its Swift binding
         run: bash scripts/build-core.sh
