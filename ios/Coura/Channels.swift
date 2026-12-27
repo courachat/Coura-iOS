@@ -515,6 +515,10 @@ struct JoinChannelView: View {
                          ?? String(localized: "Channel", bundle: AppLanguage.bundle))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                 }
+                // Before subscribing: where being fooled matters most.
+                if isCouraImitation(channelId: p.channelId, name: p.name) {
+                    UnofficialNotice(text: "This channel is not COURA's official channel.").padding(.top, 12)
+                }
                 if !p.about.isEmpty {
                     Text(p.about).font(roboto(15)).foregroundStyle(Palette.textWhite.opacity(0.8)).multilineTextAlignment(.center).padding(.top, 14)
                 }
@@ -661,6 +665,8 @@ struct ChannelView: View {
                     } else if c?.showSubs == true, let n = c?.subscribers {
                         Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
                             .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    } else if isCouraImitation(channelId: channelId, name: c?.name ?? "") {
+                        UnofficialLabel(text: "Unofficial channel", size: 12)
                     } else {
                         Text("Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
                     }

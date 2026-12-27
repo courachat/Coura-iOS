@@ -81,6 +81,12 @@ struct ChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
+                            // An account whose name imitates COURA: the team only writes from the
+                            // official channel (Imitation.swift).
+                            if imitatesCoura(chats.conversation(peerId)?.name ?? "") {
+                                UnofficialNotice(text: "This account is not the COURA team. The team only contacts you through the official channel.")
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                            }
                             EncryptionBanner().padding(.top, 8).padding(.bottom, 4)
                             ForEach(Array(groupedByDay(messages).enumerated()), id: \.offset) { _, day in
                                 DayLabel(text: day.label)
