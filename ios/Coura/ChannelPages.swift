@@ -276,7 +276,7 @@ struct ChannelSettingsView: View {
                         divider
                         link("Messages from subscribers", (c?.allowDm ?? true) ? "On" : "Off") { ChannelDmSettingsView(channelId: channelId) }
                         divider
-                        link("Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
+                        link(c?.isRoom == true ? "Blocked participants" : "Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
                     }
                     InfoSectionTitle(text: "Administrators")
                     InfoCard {
@@ -597,12 +597,18 @@ struct ChannelBlockedView: View {
     var body: some View {
         let blocked = store.channel(channelId)?.blocked ?? []
         VStack(spacing: 0) {
-            PageHeader(title: "Blocked subscribers")
+            PageHeader(title: (store.channel(channelId)?.isRoom == true ? String(localized: "Blocked participants", bundle: AppLanguage.bundle)
+                                                                           : String(localized: "Blocked subscribers", bundle: AppLanguage.bundle)) + " (\(blocked.count))")
             ScrollView {
                 VStack(spacing: 0) {
-                    if blocked.isEmpty {
-                        Text("No one is blocked.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 40)
+                    // Android's note under the title: who is blocked, or what unblocking does.
+                    let room = store.channel(channelId)?.isRoom == true
+                    Group {
+                        if blocked.isEmpty { Text(LocalizedStringKey(room ? "No blocked participant." : "No one is blocked.")) }
+                        else { Text(LocalizedStringKey(room ? "An unblocked person can come back through a link to the room." : "Someone you unblock gets access to the channel again right away.")) }
                     }
+                    .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
                     ForEach(blocked, id: \.self) { pk in
                         HStack(spacing: 12) {
                             ProfileAvatar(id: pk, name: channelPseudonym(pk, channelId: channelId), size: 40, fontSize: 14)

@@ -363,7 +363,7 @@ struct ChannelMembersView: View {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
                 DropdownMenuView(items: [("admin", admin ? "Remove administrator" : "Make administrator")] + (admin ? [("rename", "Rename")] : [])
-                                 + [("remove", "Remove from channel"), ("block", "Block")],
+                                 + [("remove", c?.isRoom == true ? "Remove from room" : "Remove from channel"), ("block", "Block")],
                                  danger: ["block", "remove"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
@@ -378,8 +378,11 @@ struct ChannelMembersView: View {
                 }
             }
             if let pk = removing {
-                DeleteConfirmDialog(title: "Remove from channel", message: "The channel will disappear from their app and the channel's current links will refuse them.",
-                                    confirmLabel: "Remove from channel", onCancel: { removing = nil }) {
+                let room = c?.isRoom == true
+                DeleteConfirmDialog(title: room ? "Remove from room" : "Remove from channel",
+                                    message: room ? "The room will disappear from their app and the room's current links will refuse them."
+                                                  : "The channel will disappear from their app and the channel's current links will refuse them.",
+                                    confirmLabel: room ? "Remove from room" : "Remove from channel", onCancel: { removing = nil }) {
                     removing = nil
                     Task { await ChannelCreator.removeMember(channelId, memberPk: pk); members = ChannelCreator.own(channelId)?.members ?? [] }
                 }
