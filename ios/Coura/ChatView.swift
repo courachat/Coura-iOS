@@ -301,8 +301,7 @@ struct InputBar: View {
                     .submitLabel(enterSends ? .send : .return)
                     .onChange(of: text) { _, v in
                         // A vertical field puts the return key in the text: taken as "send" when asked.
-                        if enterSends, v.hasSuffix("
-") { text = String(v.dropLast()); onSend() }
+                        if enterSends, v.hasSuffix("\n") { text = String(v.dropLast()); onSend() }
                     }
                     .accessibilityIdentifier("messageField")
                 if empty {
