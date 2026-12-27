@@ -37,6 +37,20 @@ final class TorService: ObservableObject {
 
     enum Status: Equatable { case off, starting(Int), active, failed(String) }
     @Published private(set) var status: Status = .off
+    // Tor's current bootstrap step (its control-protocol tag, e.g. "requesting_descriptors").
+    @Published private(set) var step = ""
+
+    // The step in words (Android TorManager.bootstrapMessage): chosen by step, never by percentage.
+    var stepText: String {
+        let key: String.LocalizationValue
+        if step.isEmpty { key = "Initializing…" }
+        else if step == "starting" { key = "Starting Tor…" }
+        else if step == "done" { key = "Connected" }
+        else if step.hasPrefix("requesting_") || step.hasPrefix("loading_") || step == "enough_dirinfo" { key = "Downloading the network directory…" }
+        else if step.hasPrefix("ap_") || step == "circuit_create" { key = "Preparing a secure route…" }
+        else { key = "Connecting to the Tor network…" }
+        return String(localized: key, bundle: AppLanguage.bundle)
+    }
     nonisolated static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
     static var available: Bool {
         #if canImport(TorShim)
@@ -95,6 +109,7 @@ final class TorService: ObservableObject {
             clog("TOR", "starting (bridges=" + String(usingBridges) + ")")
         }
         status = .starting(0)
+        step = ""
         watcher?.cancel()
         watcher = Task { [weak self] in
             let deadline = Date().addingTimeInterval(180)
@@ -104,6 +119,11 @@ final class TorService: ObservableObject {
                 let log = (try? String(contentsOf: self.logFile, encoding: .utf8)) ?? ""
                 if let r = log.range(of: "Bootstrapped ", options: .backwards),
                    let pct = Int(log[r.upperBound...].prefix { $0.isNumber }) {
+                    // "Bootstrapped 45% (requesting_descriptors): …": the tag between brackets.
+                    let rest = log[r.upperBound...]
+                    if let open = rest.firstIndex(of: "("), let close = rest[open...].firstIndex(of: ")") {
+                        self.step = String(rest[rest.index(after: open)..<close])
+                    }
                     if pct >= 100 { self.status = .active; Net.reset(); clog("TOR", "connected (bridges=" + String(self.usingBridges) + ")"); return }
                     self.status = .starting(pct)
                 }
@@ -186,11 +206,13 @@ enum Net {
 struct TorRow: View {
     @ObservedObject var tor = TorService.shared
     @AppStorage(TorService.enabledKey) private var on = false
+    // Turned on here: "Connecting through Tor" over the screen until it connects or fails (Android TorProgressModal).
+    @State private var connecting = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             IconToggleRow(icon: "coura_tor", iconSize: 22, gap: 20, title: "Tor",
                           note: "Route all app traffic through the Tor network to hide your IP address and strengthen your anonymity. Applies to every account on this phone.",
-                          isOn: Binding(get: { on }, set: { v in on = v; tor.setEnabled(v) }))
+                          isOn: Binding(get: { on }, set: { v in on = v; tor.setEnabled(v); connecting = v && tor.status != .active }))
                 .accessibilityIdentifier("torRow")
             if on {
                 HStack(spacing: 8) {
@@ -202,6 +224,38 @@ struct TorRow: View {
                 }
                 .padding(.leading, 60).padding(.bottom, 10)
             }
+        }
+        .onChange(of: tor.status) { _, s in if case .starting = s {} else { connecting = false } }
+        .fullScreenCover(isPresented: $connecting) {
+            TorProgressModal(percent: { if case .starting(let p) = tor.status { return p }; return 0 }(), message: tor.stepText)
+                .presentationBackground(.clear)
+        }
+    }
+}
+
+// "Connecting through Tor": the onion, the step in words and a bar.
+private struct TorProgressModal: View {
+    let percent: Int
+    let message: String
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Image("coura_tor").renderingMode(.template).resizable().frame(width: 32, height: 32).foregroundStyle(Palette.textWhite)
+                Text("Connecting through Tor").font(roboto(15, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
+                Text(message).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6)
+                    .accessibilityIdentifier("torStatus")
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg2)
+                        RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue).frame(width: g.size.width * CGFloat(min(max(percent, 0), 100)) / 100)
+                    }
+                }
+                .frame(height: 6).padding(.top, 16)
+                Text("\(percent)%").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 8)
+            }
+            .padding(28).frame(width: 280)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Palette.bgDark2))
         }
     }
 }
