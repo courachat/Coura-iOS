@@ -58,8 +58,8 @@ struct PollSpec: Equatable {
                         revote: o["revote"] as? Bool ?? true, shuffle: o["shuffle"] as? Bool ?? false, quiz: quiz,
                         explanation: quiz != nil ? clip(o["expl"] as? String, maxExplanation) : "",
                         other: o["other"] as? Bool ?? false, hideNames: !(o["names"] as? Bool ?? false),
-                        endsAt: (o["ends"] as? NSNumber)?.int64Value.flatMap { $0 > 0 ? $0 : nil },
-                        closedAt: (o["closed"] as? NSNumber)?.int64Value.flatMap { $0 > 0 ? $0 : nil }, extra: extra)
+                        endsAt: (o["ends"] as? NSNumber).map { $0.int64Value }.flatMap { $0 > 0 ? $0 : nil },
+                        closedAt: (o["closed"] as? NSNumber).map { $0.int64Value }.flatMap { $0 > 0 ? $0 : nil }, extra: extra)
     }
 
     static func parse(json: String?) -> PollSpec? {
