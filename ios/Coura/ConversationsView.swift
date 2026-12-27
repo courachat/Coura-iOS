@@ -25,7 +25,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String), newChannel }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String), newChannel, newRoom }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -144,7 +144,7 @@ struct MainView: View {
                 case .contactCard(let id): ContactInfoView(peerId: id, fromContacts: true, onMessage: openChatFromInfo, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] },
-                                                            onNewChannel: { path = [.newChannel] })
+                                                            onNewChannel: { path = [.newChannel] }, onNewRoom: { path = [.newRoom] })
                 case .newChannel: NewChannelView(onCreated: { id in path = [.channel(id)] })
                 case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) }, onLeft: { path = [] })
                 // Leaving the group goes back to the list.
@@ -177,7 +177,9 @@ struct MainView: View {
                 case .help: HelpView()
                 case .recoveryHub: RecoveryHubView(onOpenCode: { path.append(.recoveryCode) }, onOpenBackup: {})
                 case .recoveryCode: RecoveryCodeView()
-                case .channel(let id): ChannelView(channelId: id)
+                case .channel(let id):
+                    if ChannelStore.shared.channel(id)?.isRoom == true { RoomView(channelId: id) } else { ChannelView(channelId: id) }
+                case .newRoom: NewRoomView(onCreated: { id in path = [.channel(id)] })
                 case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                 }
             }

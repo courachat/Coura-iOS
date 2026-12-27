@@ -39,7 +39,8 @@ enum ChannelCreator {
     private static func pool(_ c: ChannelRec) -> RelayPool { RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays) }
 
     // A new channel: its keys, meta and permanent link; the link to share.
-    static func create(name: String, about: String, retention: Int, comments: Bool, accountSk: Data) async -> String? {
+    static func create(name: String, about: String, retention: Int, comments: Bool, accountSk: Data,
+                       roomSecs: Int64 = 0, maxMembers: Int = 0, share: Bool = false, voice: Bool = true) async -> String? {
         let channel = couraChannelRandomKeypair()
         let staff = couraChannelRandomKeypair()
         let contentKey = couraChannelRandomContentKey()
@@ -49,8 +50,15 @@ enum ChannelCreator {
                              keys: [ChannelKey(g: 0, key: contentKey, from: t)], relays: [], joinState: "member", createdAt: t)
         rec.since = t
         rec.retention = retention
+        // An ephemeral room (§15): its end, fixed now; everyone writes, no comments.
+        if roomSecs > 0 {
+            rec.endsAt = t + roomSecs
+            rec.retention = roomSecs <= 86_400 ? 5 : roomSecs <= 7 * 86_400 ? 4 : 1
+            rec.maxMembers = maxMembers > 0 ? maxMembers : nil
+            rec.share = share; rec.voice = voice
+        }
         ChannelStore.shared.upsert(rec)
-        save(rec.id, ChannelOwn(channelSk: channel.secret, staffSk: staff.secret, staffPk: staff.publicHex, links: [], members: [], commentsOpen: comments))
+        save(rec.id, ChannelOwn(channelSk: channel.secret, staffSk: staff.secret, staffPk: staff.publicHex, links: [], members: [], commentsOpen: comments && roomSecs == 0))
         await publishMeta(rec.id)
         return await createLink(rec.id, kind: "permanent", expiresAt: 0)
     }
@@ -61,15 +69,17 @@ enum ChannelCreator {
         o.links.append(OwnLink(inviteSk: invite.secret, invitePk: invite.publicHex, kind: kind, expiresAt: expiresAt, closed: false))
         save(id, o)
         await publishLinkItem(id, invitePk: invite.publicHex, closed: false)
-        return try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: invite.publicHex, expiresAt: UInt64(expiresAt),
-                                                                 name: c.name, wakeId: Data(), relays: Array(c.relays.prefix(3))))
+        return (try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: invite.publicHex, expiresAt: UInt64(expiresAt),
+                                                                  name: c.name, wakeId: Data(), relays: Array(c.relays.prefix(3)))))
+            .map { c.isRoom ? $0.replacingOccurrences(of: "/channel#", with: "/room#") : $0 }
     }
 
     // The current permanent link, to share.
     static func permanentLink(_ id: String) -> String? {
         guard let c = ChannelStore.shared.channel(id), let o = own(id), let l = o.links.last(where: { $0.kind == "permanent" && !$0.closed }) else { return nil }
-        return try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: l.invitePk, expiresAt: 0, name: c.name,
-                                                                 wakeId: Data(), relays: Array(c.relays.prefix(3))))
+        return (try? couraChannelLinkEncode(link: ChannelLinkFfi(channelPkHex: id, invitePkHex: l.invitePk, expiresAt: 0, name: c.name,
+                                                                  wakeId: Data(), relays: Array(c.relays.prefix(3)))))
+            .map { c.isRoom ? $0.replacingOccurrences(of: "/channel#", with: "/room#") : $0 }
     }
 
     private static func keysJson(_ c: ChannelRec) -> [[String: Any]] {
@@ -81,8 +91,10 @@ enum ChannelCreator {
         guard let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key) else { return nil }
         let t = UInt64(ChannelEngine.now())
         guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
+        // A room's items never outlive it, and its writers keep per-item outer keys (§15).
+        let exp = c.endsAt.map { end in min(expiration ?? end, end) } ?? expiration
         return (try? couraChannelWrap(signingSk: o.channelSk, content: content, createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
-                                      tag: tag, expiration: expiration.map { UInt64($0) }, kemCt: nil, staffTagKey: ck.tagKey, powBits: 0))
+                                      tag: tag, expiration: exp.map { UInt64($0) }, kemCt: nil, staffTagKey: c.isRoom ? nil : ck.tagKey, powBits: 0))
     }
 
     static func publishMeta(_ id: String) async {
@@ -91,6 +103,13 @@ enum ChannelCreator {
                                    "comments": o.commentsOpen, "reactions": true, "blocked": [String](), "admins": [[String: Any]](),
                                    "staff": o.staffPk]
         if !c.relays.isEmpty { meta["relays"] = c.relays }
+        if let end = c.endsAt {
+            meta["room"] = true; meta["ends_at"] = end; meta["protect"] = true; meta["comments"] = false
+            meta["staff_sk"] = o.staffSk.map { String(format: "%02x", $0) }.joined()
+            if let m = c.maxMembers { meta["max"] = m }
+            if c.voice == false { meta["voice"] = false }
+            if c.share == true { meta["share"] = true; meta["link"] = permanentLink(id) ?? "" }
+        }
         let t = max(ChannelEngine.now(), c.metaAt + 1)
         guard let w = wrap(c, o, content: jsonString(meta), at: t, expiration: t + ChannelEngine.metaTtl) else { return }
         var rec = c; rec.metaAt = t; ChannelStore.shared.upsert(rec)
@@ -100,14 +119,20 @@ enum ChannelCreator {
     // The link's state on relays (§3.4): its keys, so it works while this phone is off.
     static func publishLinkItem(_ id: String, invitePk: String, closed: Bool) async {
         guard let c = ChannelStore.shared.channel(id), let o = own(id), let l = o.links.first(where: { $0.invitePk == invitePk }) else { return }
-        var item: [String: Any] = ["t": "link", "closed": closed, "keys": closed ? [] : keysJson(c), "blocked": [String]()]
+        // A room with a limit gives its keys only through the creator's welcome (§15).
+        let full = (c.maxMembers ?? 0) > 0 && o.members.count + 1 >= (c.maxMembers ?? 0)
+        let keys: [[String: Any]] = closed || (c.maxMembers ?? 0) > 0 ? [] : keysJson(c)
+        var item: [String: Any] = ["t": "link", "closed": closed, "keys": keys, "blocked": [String]()]
+        if let end = c.endsAt { item["room"] = true; item["ends_at"] = end }
+        if full { item["full"] = true }
         if l.kind == "single" { item["single"] = true; item["used"] = false }
         if !closed {
             item["relays"] = c.relays
             item["preview"] = ["name": c.name, "about": c.about]
         }
         let t = UInt64(ChannelEngine.now())
-        let expiration = l.expiresAt > 0 ? UInt64(l.expiresAt) : t + UInt64(keepLongest)
+        var expiration = l.expiresAt > 0 ? UInt64(l.expiresAt) : t + UInt64(keepLongest)
+        if let end = c.endsAt { expiration = min(expiration, UInt64(end)) }
         guard let linkKey = try? couraChannelLinkKey(invitePkHex: invitePk), let joinTag = try? couraChannelJoinTag(invitePkHex: invitePk),
               let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(item), createdAt: t, publishedAt: t, convKey: linkKey,
                                             tag: joinTag, expiration: expiration, kemCt: nil, staffTagKey: nil, powBits: 0) else { return }
@@ -151,6 +176,8 @@ enum ChannelCreator {
                       !o.answered.contains(j.ephPubHex), !j.kemPk.isEmpty else { continue }
                 o.answered.append(j.ephPubHex)
                 if let m = o.members.firstIndex(where: { $0.pk == j.memberPkHex }), o.members[m].joinTs >= Int64(j.ts) { continue }
+                // A full room takes no newcomer (§15).
+                if let max = c.maxMembers, max > 0, !o.members.contains(where: { $0.pk == j.memberPkHex }), o.members.count + 1 >= max { continue }
                 guard let pq = try? couraChannelMemberEncapsulate(channelSk: o.channelSk, memberPkHex: j.memberPkHex, kemPk: j.kemPk) else { continue }
                 let now = ChannelEngine.now()
                 o.members.removeAll { $0.pk == j.memberPkHex }
@@ -176,6 +203,30 @@ enum ChannelCreator {
               let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(body), createdAt: UInt64(t), publishedAt: UInt64(t),
                                             convKey: m.pq, tag: tag, expiration: nil, kemCt: m.kemCt, staffTagKey: nil, powBits: 0) else { return }
         _ = await pool(c).publish(Publisher.eventJson(w.outer))
+    }
+
+    // A room message, from any member (or the creator): signed with its key, its attestation for
+    // the current key inside (§7.4, §15).
+    static func publishRoomPost(_ id: String, text: String) async -> Bool {
+        guard var c = ChannelStore.shared.channel(id), c.isRoom, let key = c.keys.max(by: { $0.g < $1.g }),
+              let ck = try? couraChannelContentKeys(contentKey: key.key) else { return false }
+        let mine = own(id)
+        var item: [String: Any] = ["t": "post", "text": String(text.prefix(4096))]
+        if mine == nil {
+            guard let a = c.atts?[String(key.g)], let bar = a.firstIndex(of: "|") else {
+                Toast.shared.show(String(localized: "Waiting for approval…", bundle: AppLanguage.bundle)); return false
+            }
+            item["att"] = String(a[..<bar]); item["att_j"] = Int64(a[a.index(after: bar)...]) ?? 0
+        }
+        let signer = mine?.channelSk ?? c.memberSk
+        let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
+        guard let end = c.endsAt, t < end,
+              let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: UInt64(ChannelEngine.now()))),
+              let w = try? couraChannelWrap(signingSk: signer, content: jsonString(item), createdAt: UInt64(t), publishedAt: UInt64(ChannelEngine.now()),
+                                            convKey: ck.encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
+        c.posts.append(ChannelPost(id: w.inner.id, text: text, files: [], ts: t, author: w.inner.pubkey))
+        ChannelStore.shared.upsert(c)
+        return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
     }
 }
 

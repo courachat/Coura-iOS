@@ -15,6 +15,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     let ts: Int64            // seconds
     var editedAt: Int64?
     var deleted = false
+    // Who wrote it: the channel, or a room member's pseudonym (§15).
+    var author: String? = nil
 }
 
 struct ChannelRec: Codable, Identifiable, Equatable {
@@ -34,6 +36,14 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var muted = false
     var createdAt: Int64
     var lastSync: Int64 = 0
+    // An ephemeral room (§15): when it ends; nil for a channel.
+    var endsAt: Int64? = nil
+    var maxMembers: Int? = nil
+    var share: Bool? = nil
+    var voice: Bool? = nil
+    // This member's attestations by key generation: "<base64 sig>|<join day>" (§7.4).
+    var atts: [String: String]? = nil
+    var isRoom: Bool { endsAt != nil }
     var lastActivity: Int64 { posts.filter { !$0.deleted }.map(\.ts).max() ?? createdAt }
     var lastPreview: String {
         guard let p = posts.filter({ !$0.deleted }).max(by: { $0.ts < $1.ts }) else { return "" }
@@ -62,7 +72,16 @@ final class ChannelStore: ObservableObject {
         if let i = channels.firstIndex(where: { $0.id == c.id }) { channels[i] = c } else { channels.append(c) }
         save()
     }
-    func remove(_ id: String) { channels.removeAll { $0.id == id }; save() }
+    func remove(_ id: String) {
+        UserDefaults.standard.removeObject(forKey: "coura.channelOwn." + id)
+        UserDefaults.standard.removeObject(forKey: "coura.channelPq." + id)
+        channels.removeAll { $0.id == id }; save()
+    }
+    // Rooms past their end go from this phone, without waiting for anyone (§15).
+    func sweepRooms() {
+        let now = Int64(Date().timeIntervalSince1970)
+        for c in channels where (c.endsAt ?? .max) <= now { remove(c.id) }
+    }
     func markRead(_ id: String) { if var c = channel(id), c.unread > 0 { c.unread = 0; upsert(c) } }
 }
 
@@ -72,7 +91,7 @@ enum ChannelEngine {
     static let metaTtl: Int64 = 30 * 86_400
 
     enum Refusal { case invalid, expired, used, closed, blocked, notFound }
-    struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool }
+    struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool; var endsAt: Int64 = 0 }
 
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
 
@@ -103,6 +122,7 @@ enum ChannelEngine {
         if item["closed"] as? Bool == true { return .closed }
         if ((item["blocked"] as? [String]) ?? []).contains(member) || ((item["removed"] as? [String]) ?? []).contains(member) { return .blocked }
         if item["single"] as? Bool == true, item["used"] as? Bool == true { return .used }
+        if item["room"] as? Bool == true, let end = (item["ends_at"] as? NSNumber)?.int64Value, end > 0, end <= now() { return .expired }
         return nil
     }
 
@@ -128,7 +148,8 @@ enum ChannelEngine {
         return .success(Preview(channelId: link.channelPkHex, name: (p?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? link.name,
                                 about: p?["about"] as? String ?? "", approval: item?["approval"] as? Bool ?? false,
                                 subscribers: (p?["subscribers"] as? NSNumber)?.intValue,
-                                creatorRelays: !((item?["relays"] as? [String]) ?? link.relays).isEmpty))
+                                creatorRelays: !((item?["relays"] as? [String]) ?? link.relays).isEmpty,
+                                endsAt: item?["room"] as? Bool == true ? (item?["ends_at"] as? NSNumber)?.int64Value ?? 0 : 0))
     }
     struct RefusalBox: Error { let reason: Refusal; let name: String?; init(_ r: Refusal, _ n: String?) { reason = r; name = n } }
 
@@ -148,6 +169,11 @@ enum ChannelEngine {
         }
         var c = store.channel(link.channelPkHex) ?? ChannelRec(id: link.channelPkHex, name: link.name, memberSk: member.secret,
                                                                 memberPk: member.publicHex, keys: [], relays: [], createdAt: now())
+        if item?["room"] as? Bool == true, let end = (item?["ends_at"] as? NSNumber)?.int64Value, end > 0 {
+            if end <= now() { return .expired }
+            c.endsAt = min(c.endsAt ?? end, end)
+        }
+        if item?["full"] as? Bool == true, store.channel(link.channelPkHex) == nil { return .closed }
         for k in keys where !c.keys.contains(where: { $0.g == k.g }) { c.keys.append(k) }
         c.relays = (item?["relays"] as? [String]) ?? link.relays
         if c.joinState == "refused" { c.joinState = "pending" }
@@ -219,6 +245,12 @@ enum ChannelEngine {
                     }
                 }
                 if item["t"] as? String == "welcome" { c.joinState = "member" }
+                // The attestation that comes with a key (§7.4), kept when the channel signed it for me.
+                if let att = item["att"] as? String, let g = (item["att_g"] as? NSNumber)?.intValue, let day = (item["att_j"] as? NSNumber)?.int64Value,
+                   let sig = Data(base64Encoded: att),
+                   couraChannelAttestVerify(channelPkHex: id, memberPkHex: c.memberPk, generation: UInt32(g), joinedDay: UInt64(day), sig: sig) {
+                    var a = c.atts ?? [:]; a[String(g)] = att + "|" + String(day); c.atts = a
+                }
             case "refused": c.joinState = "refused"
             case "removed", "closed":
                 ChannelStore.shared.remove(id); return
@@ -236,6 +268,7 @@ enum ChannelEngine {
         let epochNow = couraChannelEpoch(timeSecs: UInt64(nowT))
         var tagToKey: [String: Data] = [:]
         var tagAuthors: [String: String] = [:]
+        var tagGen: [String: Int] = [:]
         for (i, k) in keys.enumerated() {
             guard let ck = try? couraChannelContentKeys(contentKey: k.key) else { continue }
             let first = couraChannelEpoch(timeSecs: UInt64(max(windowStart, k.from))) - 1
@@ -244,8 +277,9 @@ enum ChannelEngine {
             for e in first...last {
                 guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: e) else { continue }
                 tagToKey[tag] = ck.encKey
-                // Only the channel's weekly outer key writes there (§4.2b).
-                tagAuthors[tag] = try? couraChannelStaffOuterPubkey(staffPkHex: id, tagKey: ck.tagKey, epoch: e)
+                tagGen[tag] = k.g
+                // Only the channel's weekly outer key writes there (§4.2b); in a room everyone writes.
+                if !c.isRoom { tagAuthors[tag] = try? couraChannelStaffOuterPubkey(staffPkHex: id, tagKey: ck.tagKey, epoch: e) }
             }
         }
         let tags = Array(tagToKey.keys)
@@ -261,7 +295,16 @@ enum ChannelEngine {
         for e in events {
             guard let tag = (e["tags"] as? [[String]])?.first(where: { $0.first == "h" && $0.count > 1 })?[1], let key = tagToKey[tag],
                   let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: key),
-                  inner.pubkey == id, Int64(inner.createdAt) <= nowT + day else { continue }
+                  Int64(inner.createdAt) <= nowT + day else { continue }
+            if inner.pubkey != id {
+                // A room member: attested for this key by the channel (§7.4, §15); before the end only.
+                guard c.isRoom, Int64(inner.createdAt) < (c.endsAt ?? 0), let g = tagGen[tag],
+                      let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
+                      ["post", "edit", "delete"].contains(item["t"] as? String ?? ""),
+                      let att = (item["att"] as? String).flatMap({ Data(base64Encoded: $0) }), let day = (item["att_j"] as? NSNumber)?.int64Value,
+                      couraChannelAttestVerify(channelPkHex: id, memberPkHex: inner.pubkey, generation: UInt32(g), joinedDay: UInt64(day), sig: att)
+                else { continue }
+            }
             inners.append(inner)
         }
         // meta first, then posts, then what refers to them; by time.
@@ -274,7 +317,14 @@ enum ChannelEngine {
             case "meta":
                 guard at >= c.metaAt else { continue }
                 c.metaAt = at
+                guard inner.pubkey == id else { continue }
                 c.name = (item["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) } ?? c.name
+                if item["room"] as? Bool == true, let end = (item["ends_at"] as? NSNumber)?.int64Value, end > 0 {
+                    c.endsAt = min(c.endsAt ?? end, end)
+                    c.maxMembers = (item["max"] as? NSNumber)?.intValue
+                    c.share = item["share"] as? Bool
+                    c.voice = item["voice"] as? Bool ?? true
+                }
                 c.about = String((item["about"] as? String ?? "").prefix(512))
                 c.retention = (item["retention"] as? NSNumber)?.intValue ?? c.retention
                 c.since = (item["since"] as? NSNumber)?.int64Value ?? c.since
@@ -285,17 +335,18 @@ enum ChannelEngine {
                 let text = String((item["text"] as? String ?? "").prefix(4096))
                 let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
                 guard !text.isEmpty || !files.isEmpty else { continue }
-                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at))
-                if c.lastSync > 0 { c.unread += 1 }
+                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey))
+                if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
                 guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
-                      (c.posts[i].editedAt ?? 0) < at, !c.posts[i].deleted else { continue }
+                      (c.posts[i].editedAt ?? 0) < at, !c.posts[i].deleted, (c.posts[i].author ?? id) == inner.pubkey else { continue }
                 c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(4096))
                 if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
                 c.posts[i].editedAt = at
             case "delete":
-                guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
+                guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
+                      inner.pubkey == id || (c.posts[i].author ?? id) == inner.pubkey else { continue }
                 c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
             default: break
             }
@@ -340,9 +391,13 @@ struct JoinChannelView: View {
             if let p = preview {
                 channelAvatar(p.name, 104)
                 Text(p.name).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center).padding(.top, 18)
-                Text(p.subscribers.map { $0 == 1 ? "1 subscriber" : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
-                     ?? String(localized: "Channel", bundle: AppLanguage.bundle))
-                    .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                if p.endsAt > 0 {
+                    RoomCountdownLine(endsAt: p.endsAt).padding(.top, 4)
+                } else {
+                    Text(p.subscribers.map { $0 == 1 ? "1 subscriber" : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
+                         ?? String(localized: "Channel", bundle: AppLanguage.bundle))
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                }
                 if !p.about.isEmpty {
                     Text(p.about).font(roboto(15)).foregroundStyle(Palette.textWhite.opacity(0.8)).multilineTextAlignment(.center).padding(.top, 14)
                 }

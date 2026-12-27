@@ -76,7 +76,8 @@ final class CallLinkSignals: ObservableObject {
         if CouraLink.isType(raw, "call") { openCall(raw); return }
         if CouraLink.isType(raw, "invite") { pendingInvite = raw; return }
         // Channel links carry everything after "#" (CHANNELS §3.2).
-        if raw.lowercased().hasPrefix("https://link.courachat.org/channel#") || raw.lowercased().hasPrefix("coura://channel") {
+        if raw.lowercased().hasPrefix("https://link.courachat.org/channel#") || raw.lowercased().hasPrefix("https://link.courachat.org/room#")
+            || raw.lowercased().hasPrefix("coura://channel") || raw.lowercased().hasPrefix("coura://room") {
             pendingChannel = raw; return
         }
         if let u = URL(string: raw), u.scheme == "https" || u.scheme == "http" { UIApplication.shared.open(u) }

@@ -7,6 +7,7 @@ struct NewConversationView: View {
     let onOpen: (String) -> Void
     var onNewGroup: () -> Void = {}
     var onNewChannel: () -> Void = {}
+    var onNewRoom: () -> Void = {}
     @EnvironmentObject var chats: ChatStore
     @EnvironmentObject var account: Account
     @State private var scanning = false
@@ -79,7 +80,8 @@ struct NewConversationView: View {
                         .onTapGesture(perform: onNewGroup).accessibilityIdentifier("feed-newgroup")
                     FeedRow(asset: "ic_channel_megaphone", iconSize: 20, label: "New channel").contentShape(Rectangle())
                         .onTapGesture(perform: onNewChannel).accessibilityIdentifier("feed-newchannel")
-                    FeedRow(systemName: "timer", iconSize: 20, label: "New ephemeral room")
+                    FeedRow(systemName: "timer", iconSize: 20, label: "New ephemeral room").contentShape(Rectangle())
+                        .onTapGesture(perform: onNewRoom).accessibilityIdentifier("feed-newroom")
                     let contacts = chats.sorted.filter { !ChatLock.shared.isLocked($0.id) }.filter { input.isEmpty || $0.name.localizedCaseInsensitiveContains(input) || $0.id.contains(input) }
                     if contacts.isEmpty {
                         Text(chats.conversations.isEmpty ? "No saved contacts yet" : "No contact found")
