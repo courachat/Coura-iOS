@@ -90,7 +90,7 @@ struct SettingsView: View {
                                     HStack(spacing: 22) {
                                         Image(s.icon).renderingMode(.template).resizable().frame(width: 26, height: 26)
                                             .foregroundStyle(s.danger ? Palette.danger : Palette.textWhite.opacity(0.75))
-                                        Text(s.label).font(roboto(18))
+                                        Text(LocalizedStringKey(s.label)).font(roboto(18))
                                             .foregroundStyle(s.danger ? Palette.danger : Palette.textWhite)
                                         Spacer()
                                     }

@@ -139,7 +139,7 @@ private struct FeedRow: View {
             }
             .foregroundStyle(Palette.textWhite)
             .frame(width: 40, height: 40)
-            Text(label).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
+            Text(LocalizedStringKey(label)).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
             Spacer()
         }
         .padding(.horizontal, 16).padding(.vertical, 10)

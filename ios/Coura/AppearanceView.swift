@@ -106,7 +106,7 @@ enum MessageFontSize {
 struct InfoSectionTitle: View {
     let text: String
     var body: some View {
-        Text(text).font(roboto(14, .semibold)).foregroundStyle(Palette.textMuted)
+        Text(LocalizedStringKey(text)).font(roboto(14, .semibold)).foregroundStyle(Palette.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 32).padding(.top, 22).padding(.bottom, 8)
     }
@@ -120,8 +120,8 @@ private struct AppearanceRow: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite)
-                    if let value { Text(value).font(roboto(13.5)).foregroundStyle(Palette.textMuted) }
+                    Text(LocalizedStringKey(title)).font(roboto(17)).foregroundStyle(Palette.textWhite)
+                    if let value { Text(LocalizedStringKey(value)).font(roboto(13.5)).foregroundStyle(Palette.textMuted) }
                 }
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
@@ -147,7 +147,7 @@ struct RadioDialog: View {
         ZStack {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onCancel)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.bottom, 24)
+                Text(LocalizedStringKey(title)).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.bottom, 24)
                 ForEach(options, id: \.0) { key, label in
                     HStack(spacing: 16) {
                         ZStack {
@@ -159,7 +159,7 @@ struct RadioDialog: View {
                             }
                         }
                         .frame(width: 22, height: 22)
-                        Text(label).font(roboto(17)).foregroundStyle(Palette.textWhite)
+                        Text(LocalizedStringKey(label)).font(roboto(17)).foregroundStyle(Palette.textWhite)
                         Spacer()
                     }
                     .padding(.vertical, 14).contentShape(Rectangle())

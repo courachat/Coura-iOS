@@ -48,7 +48,7 @@ struct FilesPageHeader: View {
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text(title).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                Text(LocalizedStringKey(title)).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 8)
@@ -61,7 +61,7 @@ struct FilesPageHeader: View {
 private struct FilesSectionTitle: View {
     let text: String
     var body: some View {
-        Text(text).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent)
+        Text(LocalizedStringKey(text)).font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 22).padding(.bottom, 8)
     }
 }
@@ -73,7 +73,7 @@ private struct PickButton: View {
         Button(action: action) {
             VStack(spacing: 8) {
                 Image(systemName: "folder.fill").font(.system(size: 28)).foregroundStyle(Palette.appAccent)
-                Text(label).font(roboto(15, .semibold)).foregroundStyle(Palette.appAccent)
+                Text(LocalizedStringKey(label)).font(roboto(15, .semibold)).foregroundStyle(Palette.appAccent)
             }
             .frame(maxWidth: .infinity).frame(height: 120)
             .background(RoundedRectangle(cornerRadius: 16).fill(Palette.appAccent.opacity(0.06)))
@@ -182,7 +182,7 @@ private struct StrengthMeter: View {
             ForEach(0..<3, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 2).fill(i <= s ? color : Palette.textMuted.opacity(0.25)).frame(height: 4)
             }
-            Text(label).font(roboto(12, .semibold)).foregroundStyle(color).padding(.leading, 6)
+            Text(LocalizedStringKey(label)).font(roboto(12, .semibold)).foregroundStyle(color).padding(.leading, 6)
         }
         .padding(.top, 8)
     }
@@ -194,7 +194,7 @@ private struct PrimaryButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).font(roboto(16, .bold)).foregroundStyle(enabled ? .white : Palette.textMuted.opacity(0.6))
+            Text(LocalizedStringKey(title)).font(roboto(16, .bold)).foregroundStyle(enabled ? .white : Palette.textMuted.opacity(0.6))
                 .frame(maxWidth: .infinity).frame(height: 52)
                 .background(RoundedRectangle(cornerRadius: 12).fill(enabled ? Palette.appAccent : Color(hex: 0xE2E2E2)))
         }

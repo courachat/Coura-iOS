@@ -76,8 +76,8 @@ private struct InviteRow: View {
             }
             .frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
-                Text(subtitle).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+                Text(LocalizedStringKey(title)).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(LocalizedStringKey(subtitle)).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
@@ -164,10 +164,10 @@ struct HelpView: View {
             }
             .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
-                Text(item.desc).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+                Text(LocalizedStringKey(item.title)).font(roboto(17)).foregroundStyle(Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(LocalizedStringKey(item.desc)).font(roboto(15)).foregroundStyle(Palette.settingsSubText).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
                 if let note = item.note {
-                    Text(note).font(roboto(13)).foregroundStyle(Palette.textMuted.opacity(0.8)).fixedSize(horizontal: false, vertical: true).lineSpacing(3).padding(.top, 1)
+                    Text(LocalizedStringKey(note)).font(roboto(13)).foregroundStyle(Palette.textMuted.opacity(0.8)).fixedSize(horizontal: false, vertical: true).lineSpacing(3).padding(.top, 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -44,7 +44,7 @@ struct GroupInfoView: View {
                     HStack(spacing: 0) {
                         ForEach([(0, "Members"), (1, "Settings")], id: \.0) { i, label in
                             VStack(spacing: 10) {
-                                Text(label).font(roboto(15, i == tab ? .semibold : .regular))
+                                Text(LocalizedStringKey(label)).font(roboto(15, i == tab ? .semibold : .regular))
                                     .foregroundStyle(i == tab ? Palette.textWhite : Palette.textMuted)
                                 Capsule().fill(i == tab ? Palette.accentBlue : .clear).frame(width: 99, height: 3)
                             }
@@ -118,7 +118,7 @@ private struct GroupActionRow: View {
             HStack(spacing: 18) {
                 Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
                     .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
-                Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
+                Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
                 Spacer()
             }
             .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
@@ -136,7 +136,7 @@ private struct MemberRow: View {
     var body: some View {
         HStack(spacing: 14) {
             ProfileAvatar(id: id, name: avatarName, size: 40, fontSize: 14)
-            Text(label).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1)
+            Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1)
             Spacer()
             if isAdmin {
                 Text("Admin").font(roboto(12, .semibold)).foregroundStyle(accent)

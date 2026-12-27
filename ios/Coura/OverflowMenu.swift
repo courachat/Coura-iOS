@@ -38,7 +38,7 @@ struct OverflowMenu: View {
     }
 
     private func text(_ id: String) -> Text {
-        let base = Text(label(id))
+        let base = Text(LocalizedStringKey(label(id)))
         guard id == "airplane" else { return base }
         // Like the key mode in a chat's menu: ON in blue, OFF in grey.
         return base + Text(settings.airplane ? "ON" : "OFF")

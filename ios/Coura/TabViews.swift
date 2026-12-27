@@ -137,8 +137,8 @@ struct FilesTab: View {
             HStack(spacing: 14) {
                 icon.frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
-                    Text(desc).font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(2)
+                    Text(LocalizedStringKey(title)).font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
+                    Text(LocalizedStringKey(desc)).font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -175,8 +175,8 @@ struct EmptyState: View {
         VStack(spacing: 0) {
             Image(asset).renderingMode(.template).resizable().frame(width: 52, height: 52)
                 .foregroundStyle(scheme == .dark ? Color(hex: 0x4a5568) : Color(hex: 0xD1D5DB))
-            Text(title).font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e)).padding(.top, 16)
-            Text(message).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+            Text(LocalizedStringKey(title)).font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e)).padding(.top, 16)
+            Text(LocalizedStringKey(message)).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
                 .lineSpacing(6).padding(.horizontal, 32).padding(.top, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

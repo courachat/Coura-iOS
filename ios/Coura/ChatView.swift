@@ -189,7 +189,7 @@ struct EncryptionBanner: View {
 struct DayLabel: View {
     let text: String
     var body: some View {
-        Text(text).font(roboto(13, .semibold)).foregroundStyle(.white)
+        Text(LocalizedStringKey(text)).font(roboto(13, .semibold)).foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
             .padding(.vertical, 6)
@@ -381,7 +381,7 @@ struct ChatMenu: View {
 
     private func item(_ id: String, _ label: String) -> some View {
         Button { onSelect(id) } label: {
-            Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
+            Text(LocalizedStringKey(label)).font(roboto(15)).foregroundStyle(Palette.textWhite)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
                 .contentShape(Rectangle())
         }

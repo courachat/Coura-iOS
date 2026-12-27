@@ -76,7 +76,7 @@ private struct QuickAction: View {
                 Image(icon).renderingMode(.template).resizable().frame(width: 24, height: 24).foregroundStyle(Palette.accentBlue)
             }
             .frame(width: 52, height: 52)
-            Text(label).font(roboto(12)).foregroundStyle(Palette.textMuted)
+            Text(LocalizedStringKey(label)).font(roboto(12)).foregroundStyle(Palette.textMuted)
         }
     }
 }
@@ -91,7 +91,7 @@ private struct ActionRow: View {
             HStack(spacing: 18) {
                 Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
                     .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
-                Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+                Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
@@ -111,8 +111,8 @@ private struct ValueActionRow: View {
         HStack(spacing: 18) {
             Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textMuted)
             VStack(alignment: .leading, spacing: 0) {
-                Text(label).font(roboto(labelSize)).foregroundStyle(Palette.textWhite)
-                Text(value).font(roboto(valueSize)).foregroundStyle(valueColor)
+                Text(LocalizedStringKey(label)).font(roboto(labelSize)).foregroundStyle(Palette.textWhite)
+                Text(LocalizedStringKey(value)).font(roboto(valueSize)).foregroundStyle(valueColor)
             }
             Spacer()
         }

@@ -25,7 +25,7 @@ struct ToastHost: View {
         VStack {
             Spacer()
             if let message = toast.message {
-                Text(message)
+                Text(LocalizedStringKey(message))
                     .font(roboto(13, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
                     .padding(.horizontal, 18).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 20).fill(Color(hex: 0x0E1A2B, alpha: 0.88)))

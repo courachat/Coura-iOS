@@ -246,7 +246,7 @@ struct FilterChip: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Text("\(label)  \(count)")
+        (Text(LocalizedStringKey(label)) + Text("  \(count)"))
             .font(roboto(13, .medium))
             .foregroundStyle(selected && scheme != .dark ? Palette.appAccent : Palette.textWhite)
             .padding(.horizontal, 14).padding(.vertical, 7)
@@ -351,7 +351,7 @@ struct BottomNav: View {
                                 .offset(x: 6, y: -4)
                         }
                     }
-                    Text(t.label)
+                    Text(LocalizedStringKey(t.label))
                         .font(roboto(13, .medium))
                         .foregroundStyle(tint)
                 }

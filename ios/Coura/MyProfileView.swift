@@ -31,7 +31,7 @@ struct MyProfileView: View {
                 ForEach([(0, "My ID"), (1, "One-time link")], id: \.0) { index, label in
                     let selected = tab == index
                     VStack(spacing: 0) {
-                        Text(label).font(roboto(13.5, .semibold))
+                        Text(LocalizedStringKey(label)).font(roboto(13.5, .semibold))
                             .foregroundStyle(selected ? Palette.accentBlue : Palette.textMuted)
                             .padding(.vertical, 13)
                         Rectangle().fill(selected ? Palette.accentBlue : .clear).frame(height: 3)
@@ -229,7 +229,7 @@ private struct PrimaryShareButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
-                Text(title).font(roboto(14, .semibold))
+                Text(LocalizedStringKey(title)).font(roboto(14, .semibold))
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity).frame(height: 44)
@@ -244,7 +244,7 @@ private struct OutlinedShareButton: View {
     var body: some View {
         let label = HStack(spacing: 6) {
             Image("ic_share").renderingMode(.template).resizable().frame(width: 15, height: 15)
-            Text(title).font(roboto(14, .semibold))
+            Text(LocalizedStringKey(title)).font(roboto(14, .semibold))
         }
         .foregroundStyle(Palette.accentBlue)
         .frame(maxWidth: .infinity).frame(height: 44)
