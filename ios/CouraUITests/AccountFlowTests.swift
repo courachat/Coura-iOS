@@ -52,6 +52,8 @@ final class AccountFlowTests: XCTestCase {
         field.typeText(code)
         shot("recovery")
         app.buttons["restore"].tap()
+        // The backup offer shown right after a recovery (Android BackupOfferScreen).
+        if app.buttons["backupOfferSkip"].waitForExistence(timeout: 30) { app.buttons["backupOfferSkip"].tap() }
         XCTAssertTrue(app.descendants(matching: .any)["homeId"].waitForExistence(timeout: 30))
         XCTAssertEqual(app.descendants(matching: .any)["homeId"].label, createdId, "the code gives back the same ID")
         shot("recovered")

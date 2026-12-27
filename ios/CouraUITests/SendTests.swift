@@ -21,6 +21,8 @@ final class SendTests: XCTestCase {
         field.tap()
         field.typeText(PublishTests.testCode)
         app.buttons["restore"].tap()
+        // The backup offer shown right after a recovery (Android BackupOfferScreen).
+        if app.buttons["backupOfferSkip"].waitForExistence(timeout: 30) { app.buttons["backupOfferSkip"].tap() }
 
         // Published first, so the recipient can check who writes and answer.
         let status = app.descendants(matching: .any)["publishStatus"]
