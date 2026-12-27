@@ -54,11 +54,22 @@ final class Inbox: ObservableObject {
             switch env.payload["type"] as? String {
             case "message":
                 guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
-                // A delivery receipt is a control message, not a text: {"isDeliveryReceipt":true,"messageId":…}.
-                if let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-                   obj["isDeliveryReceipt"] as? Bool == true {
-                    if let mid = obj["messageId"] as? String { delivered.insert(mid) }
-                    continue
+                // Control texts Android sends inside the session are not messages: receipts (JSON),
+                // profile and group photo notices, group invites (CouraInitializer.handleIncomingMessage).
+                if text.hasPrefix("PROFILE_PHOTO:") || text.hasPrefix("GRP_PHOTO:") || text.hasPrefix("GROUP_INVITE:") { continue }
+                if let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                    if obj["isDeliveryReceipt"] as? Bool == true {
+                        if let mid = obj["messageId"] as? String { delivered.insert(mid) }
+                        continue
+                    }
+                    if obj["isReadReceipt"] != nil || obj["isViewOnceOpenedReceipt"] != nil { continue }
+                    // Voice messages and files come with their features; until then, what they are.
+                    if obj["isVoice"] as? Bool == true {
+                        messages.append(Message(id: id, from: env.from, text: "🎤 Voice message", ts: ts)); continue
+                    }
+                }
+                if env.payload["hasFile"] as? Bool == true {
+                    messages.append(Message(id: id, from: env.from, text: "📎 File", ts: ts)); continue
                 }
                 messages.append(Message(id: id, from: env.from, text: text, ts: ts))
             case "group_created":
