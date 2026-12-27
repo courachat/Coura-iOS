@@ -92,6 +92,7 @@ final class TorService: ObservableObject {
             thread.name = "tor"
             thread.stackSize = 8 << 20
             thread.start()
+            clog("TOR", "starting (bridges=" + String(usingBridges) + ")")
         }
         status = .starting(0)
         watcher?.cancel()
@@ -103,7 +104,7 @@ final class TorService: ObservableObject {
                 let log = (try? String(contentsOf: self.logFile, encoding: .utf8)) ?? ""
                 if let r = log.range(of: "Bootstrapped ", options: .backwards),
                    let pct = Int(log[r.upperBound...].prefix { $0.isNumber }) {
-                    if pct >= 100 { self.status = .active; Net.reset(); return }
+                    if pct >= 100 { self.status = .active; Net.reset(); clog("TOR", "connected (bridges=" + String(self.usingBridges) + ")"); return }
                     self.status = .starting(pct)
                 }
             }
@@ -113,6 +114,7 @@ final class TorService: ObservableObject {
             // inside this process, hence "restart the app".
             if !self.usingBridges {
                 UserDefaults.standard.set(true, forKey: Self.bridgesKey)
+                clog("TOR", "direct start timed out, bridges next start")
                 self.status = .failed(String(localized: "Direct connection blocked — restart the app to go through bridges", bundle: AppLanguage.bundle))
             } else {
                 UserDefaults.standard.set(false, forKey: Self.bridgesKey)

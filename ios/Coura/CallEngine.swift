@@ -371,7 +371,9 @@ extension CallEngine: LKRTCPeerConnectionDelegate {
     }
 
     nonisolated func peerConnection(_ peerConnection: LKRTCPeerConnection, didChange newState: LKRTCPeerConnectionState) {
+        clog("CALL", "connection state " + String(newState.rawValue) + ", media layer " + "checked on main")
         Task { @MainActor in
+            clog("CALL", "post-quantum media layer " + (self.media != nil ? "on" : "off"))
             if newState == .connected {
                 self.timer?.cancel()
                 self.session.setConnected()

@@ -31,6 +31,7 @@ final class RelayPool {
             }
             var ok = 0
             for await accepted in group where accepted { ok += 1 }
+            clog("RELAY", "published on \(ok)/\(self.targets.count) relays")
             return ok
         }
     }
@@ -53,9 +54,13 @@ final class RelayPool {
                 guard case .string(let s) = reply,
                       let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       arr.count >= 3, arr[0] as? String == "OK", arr[1] as? String == eventId else { continue }
-                return arr[2] as? Bool ?? false
+                let accepted = arr[2] as? Bool ?? false
+                if !accepted { clog("RELAY", "\(url.host ?? "?") refused: \(arr.count > 3 ? (arr[3] as? String ?? "") : "")") }
+                return accepted
             }
-        } catch { }
+        } catch {
+            clog("RELAY", "\(url.host ?? "?") unreachable: \(error.localizedDescription)")
+        }
         return false
     }
 }
