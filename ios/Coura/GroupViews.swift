@@ -175,7 +175,8 @@ struct GroupChatView: View {
             previewLoading = false
             pendingPreview = r?.0; pendingImage = r?.1
         }
-        .onAppear { groups.markRead(groupId) }
+        .onAppear { groups.markRead(groupId); Notifier.shared.openConversation = groupId; Notifier.shared.clear(groupId) }
+        .onDisappear { if Notifier.shared.openConversation == groupId { Notifier.shared.openConversation = nil } }
         .overlay {
             if let m = pollCloseAsk {
                 DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",

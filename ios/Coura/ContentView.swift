@@ -15,6 +15,7 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { lock.didEnterBackground() }
                 if phase == .active { lock.willEnterForeground() }
+                Notifier.shared.appActive = phase == .active
             }
     }
 
@@ -165,6 +166,7 @@ struct SessionRunner: ViewModifier {
                 CallEngine.shared.identity = (id, pub, sk, account.store)
                 CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
                 LinkEngine.shared.store = account.store
+                Notifier.shared.requestPermission()
                 GroupCallEngine.shared.identity = (id, pub, sk)
                 GroupCallEngine.shared.isContact = CallEngine.shared.isContact
                 GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
@@ -198,6 +200,11 @@ struct SessionRunner: ViewModifier {
                         if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
                         if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview, keyed: m.keyed, keyedFileUrl: m.keyedFileUrl), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
+                            if let c = chats.conversation(m.from) {
+                                let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
+                                    : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
+                                Notifier.shared.message(conversation: m.from, sender: c.name, text: body, muted: c.isMuted)
+                            }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
@@ -250,6 +257,9 @@ struct SessionRunner: ViewModifier {
                         guard let g = groups.group(m.groupId) else { continue }
                         groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview),
                                    group: m.groupId)
+                        let sender = chats.conversation(m.senderId).map { $0.name } ?? m.senderId
+                        let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
+                        Notifier.shared.message(conversation: m.groupId, sender: sender, text: gBody, groupName: g.name, muted: g.isMuted)
                         if let f = m.file {
                             let mid = m.id, gid = m.groupId
                             MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }

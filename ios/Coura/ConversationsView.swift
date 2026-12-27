@@ -118,7 +118,8 @@ struct MainView: View {
             .onChange(of: linkSignals.openChat) { _, id in
                 guard let id else { return }
                 linkSignals.openChat = nil
-                if id != account.couraId { path = [.chat(id)] }
+                // A group (from its notification) or a person.
+                if groups.group(id) != nil { path = [.group(id)] } else if id != account.couraId { path = [.chat(id)] }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background && lock.revealed { lock.revealed = false; path.removeAll() }
