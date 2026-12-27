@@ -72,7 +72,8 @@ enum FileTransfer {
     }
 
     // Uploads to the first file server that takes it (Settings → Network → Files); its URL.
-    static func upload(_ body: Data, accountSk: Data, contentType: String = "application/octet-stream") async -> String? {
+    // progressId: the message whose upload shows its progress (UploadProgress).
+    static func upload(_ body: Data, accountSk: Data, contentType: String = "application/octet-stream", progressId: String? = nil) async -> String? {
         guard !Net.blocked else { return nil }
         let hashHex = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
         let list = ServerList.files
@@ -83,7 +84,8 @@ enum FileTransfer {
             req.httpMethod = "PUT"
             req.setValue(auth, forHTTPHeaderField: "Authorization")
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            guard let (data, resp) = try? await Net.session.upload(for: req, from: body),
+            let delegate = progressId.map { UploadProgress.Delegate(id: $0) }
+            guard let (data, resp) = try? await Net.session.upload(for: req, from: body, delegate: delegate),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { continue }

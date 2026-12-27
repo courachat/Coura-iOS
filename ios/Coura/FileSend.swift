@@ -96,10 +96,14 @@ enum FileSender {
     }
 
     // Encrypts and uploads; the attachment with its address and key, nil when no server took it.
-    static func upload(_ a: Attachment, accountSk: Data) async -> Attachment? {
+    static func upload(_ a: Attachment, accountSk: Data, progressId: String? = nil) async -> Attachment? {
         guard let local = a.localURL, let data = try? Data(contentsOf: local),
               let sealed = try? FileTransfer.seal(data),
-              let url = await FileTransfer.upload(sealed.body, accountSk: accountSk) else { return nil }
+              let url = await FileTransfer.upload(sealed.body, accountSk: accountSk, progressId: progressId) else {
+            if let progressId { await MainActor.run { UploadProgress.shared.done(progressId) } }
+            return nil
+        }
+        if let progressId { await MainActor.run { UploadProgress.shared.done(progressId) } }
         var out = a
         out.url = url
         out.key = sealed.key.base64EncodedString()

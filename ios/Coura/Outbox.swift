@@ -75,7 +75,7 @@ extension Outbox {
         let ttl = m.expiresAt.map { ($0 - m.ts) / 1000 }
         Task {
             if f.url == nil {
-                guard let up = await FileSender.upload(f, accountSk: sk) else { chats.setStatus("error", message: m.id, peer: peer); return }
+                guard let up = await FileSender.upload(f, accountSk: sk, progressId: m.id) else { chats.setStatus("error", message: m.id, peer: peer); return }
                 f = up
                 chats.setFile(up, message: m.id, peer: peer)
             }
@@ -98,7 +98,7 @@ extension Outbox {
         let ttl = m.expiresAt.map { ($0 - m.ts) / 1000 }
         Task {
             if f.url == nil {
-                guard let up = await FileSender.upload(f, accountSk: sk) else { groups.setStatus("error", message: m.id, group: gid); return }
+                guard let up = await FileSender.upload(f, accountSk: sk, progressId: m.id) else { groups.setStatus("error", message: m.id, group: gid); return }
                 f = up
                 groups.setFile(up, message: m.id, group: gid)
             }

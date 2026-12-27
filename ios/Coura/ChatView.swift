@@ -536,7 +536,7 @@ struct ChatView: View {
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,
                             expiresAt: ttl.map { ts + $0 * 1000 }, file: local), peer: peer)
-            guard let up = await FileSender.upload(local, accountSk: sk) else {
+            guard let up = await FileSender.upload(local, accountSk: sk, progressId: msgId) else {
                 chats.setStatus("error", message: msgId, peer: peer); return
             }
             var fields = up.fields(caption: caption)
@@ -907,6 +907,10 @@ struct MessageBubble: View {
             default:
                 DocumentBubble(message: message, file: f, onOpen: { onFile?() })
             }
+            }
+            // My file going out: how far its upload is; failed: a tap sends it again.
+            if message.sent && (message.status == "sending" || message.status == "error") {
+                UploadStateLine(messageId: message.id, failed: message.status == "error", sent: message.sent)
             }
         }
     }

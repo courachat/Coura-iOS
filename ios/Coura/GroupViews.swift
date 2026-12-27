@@ -596,7 +596,7 @@ struct GroupChatView: View {
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local,
                              expiresAt: ttl.map { ts + $0 * 1000 }), group: gid)
-            guard let up = await FileSender.upload(local, accountSk: sk) else { groups.setStatus("error", message: msgId, group: gid); return }
+            guard let up = await FileSender.upload(local, accountSk: sk, progressId: msgId) else { groups.setStatus("error", message: msgId, group: gid); return }
             let ok = await GroupMessenger.sendFile(up, caption: caption, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool(), ttl: ttl)
             groups.setFile(up, message: msgId, group: gid)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: gid)
