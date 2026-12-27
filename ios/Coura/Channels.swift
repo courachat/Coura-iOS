@@ -78,6 +78,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var subscribers: Int? = nil
     var shareLink: String? = nil
     var closedByMe: Bool? = nil
+    // Posts in several languages (§5.1, meta "multilang").
+    var multiLang: Bool? = nil
     var isRoom: Bool { endsAt != nil }
     func adminAt(_ pk: String, _ t: Int64) -> Bool { (admins ?? []).contains { $0.pk == pk && $0.from <= t && ($0.until.map { t < $0 } ?? true) } }
     var iAmAdmin: Bool { (admins ?? []).contains { $0.pk == memberPk && $0.until == nil } }
@@ -400,6 +402,7 @@ enum ChannelEngine {
                 }
                 if let b = item["blocked"] as? [String] { c.blocked = b }
                 c.protect = item["protect"] as? Bool ?? false
+                c.multiLang = item["multilang"] as? Bool ?? false
                 c.sign = item["sign"] as? Bool ?? false
                 c.allowDm = item["dm"] as? Bool ?? false
                 c.showSubs = item["show_subscribers"] as? Bool ?? false
@@ -600,6 +603,9 @@ struct ChannelView: View {
     private var staff: Bool { store.channel(channelId).map(ChannelCreator.isStaff) ?? false }
     @State private var showMembers = false
     @State private var showInfo = false
+    @State private var postLang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
+    @State private var postLangs: [String: String] = [:]
+    @State private var langsSheet = false
     @State private var editingPost: ChannelPost?
 
     var body: some View {
@@ -686,6 +692,12 @@ struct ChannelView: View {
                         Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
                     }
                     .accessibilityIdentifier("channelPoll")
+                    if c?.multiLang == true {
+                        Button { langsSheet = true } label: {
+                            Text(postLang.uppercased()).font(roboto(12, .bold)).foregroundStyle(postLangs.isEmpty ? Palette.textMuted : Palette.appAccent)
+                                .frame(width: 34, height: 44)
+                        }
+                    }
                     TextField("", text: $draft, prompt: Text("Post…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
                         .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -695,7 +707,10 @@ struct ChannelView: View {
                         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty else { return }
                         draft = ""
-                        Task { if !(await ChannelCreator.publishItem(channelId, text: text)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                        let langs = postLangs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        let lang = c?.multiLang == true ? postLang : nil
+                        postLangs = [:]
+                        Task { if !(await ChannelCreator.publishItem(channelId, text: text, lang: lang, langs: langs)) { Toast.shared.show("⚠ Unstable connection — try again") } }
                     } label: {
                         Group {
                             if sending { ProgressView().tint(.white) } else { SendGlyph().fill(.white).frame(width: 20, height: 20) }
@@ -719,6 +734,7 @@ struct ChannelView: View {
         .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
+        .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $postLang, versions: $postLangs) }
         .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])

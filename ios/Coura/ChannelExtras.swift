@@ -132,7 +132,8 @@ extension ChannelCreator {
     }
 
     // A post with files (and a caption), or a poll; shown at once, then published.
-    static func publishItem(_ id: String, text: String, files: [Attachment] = [], poll: PollSpec? = nil) async -> Bool {
+    static func publishItem(_ id: String, text: String, files: [Attachment] = [], poll: PollSpec? = nil,
+                            lang: String? = nil, langs: [String: String] = [:]) async -> Bool {
         guard var c = ChannelStore.shared.channel(id), isStaff(c) else { return false }
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         let expiration = c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))
@@ -141,8 +142,11 @@ extension ChannelCreator {
         if !body.isEmpty { item["text"] = body }
         if !files.isEmpty { item["files"] = files.map(fileRef) }
         if let poll { item["poll"] = poll.dict }
+        if let lang { item["lang"] = lang }
+        if !langs.isEmpty { item["langs"] = langs.mapValues { String($0.prefix(4096)) } }
         guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: expiration) else { return false }
-        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json))
+        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json,
+                                   lang: lang, langs: langs.isEmpty ? nil : langs))
         ChannelStore.shared.upsert(c)
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }

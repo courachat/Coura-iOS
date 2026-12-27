@@ -237,6 +237,10 @@ struct ChannelSettingsView: View {
                             Task { await ChannelCreator.update(channelId) { $0.protect = on } }
                         }
                         divider
+                        toggle("Channel in several languages", "Each post and the channel description can have one version per language; each subscriber sees the one of their app.", c?.multiLang ?? false) { on in
+                            Task { await ChannelCreator.update(channelId) { $0.multiLang = on } }
+                        }
+                        divider
                         toggle("Sign administrators’ posts", "Each administrator’s posts show the name you gave them. Otherwise they appear as the channel’s.", c?.sign ?? false) { on in
                             Task { await ChannelCreator.update(channelId) { $0.sign = on } }
                         }
@@ -629,5 +633,48 @@ struct ChannelBlockedView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+// The languages of a post (Android PostLanguagesDialog): its own language, and the same post in
+// others; each subscriber sees the one of their app.
+struct PostLanguagesSheet: View {
+    @Binding var mainLang: String
+    @Binding var versions: [String: String]
+    @Environment(\.dismiss) private var dismiss
+    @State private var adding = false
+    static let codes = ["en", "fr", "es", "pt", "de", "it", "ar", "ru", "zh", "hi", "tr", "fa", "uk", "id", "nl", "ja", "ko", "sw", "pl", "vi"]
+    static func name(_ code: String) -> String { AppLanguage.locale.localizedString(forLanguageCode: code)?.capitalized ?? code }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Language of the post", selection: $mainLang) {
+                        ForEach(Self.codes, id: \.self) { Text(Self.name($0)).tag($0) }
+                    }
+                } footer: {
+                    Text("Write the same post in other languages: each subscriber sees it in the language of their phone.")
+                }
+                ForEach(versions.keys.sorted(), id: \.self) { code in
+                    Section(Self.name(code)) {
+                        TextField(String(format: String(localized: "Text in %@", bundle: AppLanguage.bundle), Self.name(code)),
+                                  text: Binding(get: { versions[code] ?? "" }, set: { versions[code] = $0 }), axis: .vertical)
+                            .lineLimit(2...8)
+                        Button(role: .destructive) { versions[code] = nil } label: { Text("Delete") }
+                    }
+                }
+                Section {
+                    Menu {
+                        ForEach(Self.codes.filter { $0 != mainLang && versions[$0] == nil }, id: \.self) { c in
+                            Button(Self.name(c)) { versions[c] = "" }
+                        }
+                    } label: { Text("+ Add a language") }
+                }
+            }
+            .navigationTitle(String(localized: "Languages of the post", bundle: AppLanguage.bundle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Text("OK") } } }
+        }
     }
 }

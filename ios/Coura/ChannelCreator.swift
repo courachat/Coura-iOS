@@ -115,6 +115,7 @@ enum ChannelCreator {
         if let pic = c.picture, pic.url != nil { meta["picture"] = fileRef(pic) }
         if let set = c.reactionSet, !set.isEmpty { meta["reaction_set"] = set }
         if c.protect == true { meta["protect"] = true }
+        if c.multiLang == true { meta["multilang"] = true }
         if c.sign == true { meta["sign"] = true }
         if o.approve == true { meta["approve"] = true }
         if c.endsAt == nil {
