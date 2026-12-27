@@ -67,6 +67,11 @@ struct NewConversationView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border, lineWidth: 1))
             }
             .padding(.horizontal, 4).padding(.vertical, 8)
+            if linked && error == nil {
+                Text("✓ Linked · ready to talk").font(roboto(11)).foregroundStyle(Palette.teal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).padding(.vertical, 4).background(Palette.bgDark2)
+            }
             if let error {
                 Text(error).font(roboto(11)).foregroundStyle(Palette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,7 +159,7 @@ struct NewConversationView: View {
         error = nil
         Task {
             do {
-                _ = try await Messenger.fetchPeer(id, relays: RelayPool())
+                _ = try await Messenger.fetchPeer(id, relays: RelayPool(), strict: true)
                 linked = true
                 linking = false
                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -162,7 +167,9 @@ struct NewConversationView: View {
             } catch let e {
                 linking = false
                 // Not found on the relays, or no relay answered (not "not found", which would be false).
-                if let f = e as? Messenger.Failure, f == .idNotFound || f == .keysNotFound {
+                if let f = e as? Messenger.Failure, f == .ambiguous {
+                    error = String(localized: "⚠ Several accounts match this ID — check the security fingerprint or the QR code before going on", bundle: AppLanguage.bundle)
+                } else if let f = e as? Messenger.Failure, f == .idNotFound || f == .keysNotFound {
                     error = String(localized: "✗ ID not found", bundle: AppLanguage.bundle)
                 } else {
                     error = String(localized: "⚠ Unstable connection — try again", bundle: AppLanguage.bundle)

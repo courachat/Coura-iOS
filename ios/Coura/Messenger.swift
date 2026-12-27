@@ -9,9 +9,10 @@ import Foundation
 //    with the post-quantum envelope when the recipient published its envelope key).
 enum Messenger {
     enum Failure: Error, CustomStringConvertible {
-        case idNotFound, keysNotFound, notPublished
+        case idNotFound, keysNotFound, notPublished, ambiguous
         var description: String {
             switch self {
+            case .ambiguous: return "Several accounts match this ID"
             case .idNotFound: return "ID not found"
             case .keysNotFound: return "Keys not found for this ID"
             case .notPublished: return "No relay accepted the message"
@@ -23,7 +24,9 @@ enum Messenger {
 
     // The ID's key: newest directory entry whose author is the announced key and whose key derives
     // to this ID (same checks as NostrMessageManager.resolveAliasFromRelays).
-    static func resolve(_ alias: String, relays: RelayPool) async throws -> String {
+    // strict: several distinct authenticated keys for the ID are refused instead of taking the
+    // newest (Android AliasCollisionException), when a conversation is about to start with it.
+    static func resolve(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> String {
         let events = await relays.query(["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5])
         let verified: [(Int, String)] = events.compactMap { e in
             guard let pub = e["pubkey"] as? String, let content = e["content"] as? String,
@@ -35,13 +38,14 @@ enum Messenger {
             return ((e["created_at"] as? Int) ?? 0, pub)
         }
         guard let best = verified.max(by: { $0.0 < $1.0 }) else { throw Failure.idNotFound }
+        if strict && Set(verified.map(\.1)).count > 1 { throw Failure.ambiguous }
         return best.1
     }
 
     // The ID's Signal bundle: copies signed by its account key only, the newest wins (same as
     // NostrMessageManager.fetchSignalBundleChecked / openSignedBundle).
-    static func fetchPeer(_ alias: String, relays: RelayPool) async throws -> Peer {
-        let pub = try await resolve(alias, relays: relays)
+    static func fetchPeer(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> Peer {
+        let pub = try await resolve(alias, relays: relays, strict: strict)
         let index = hex(sha256(Data(pub.utf8)))
         let events = await relays.query(["kinds": [Publisher.kindMessage], "#h": [index], "limit": 20])
         var best: (Int64, [String: Any])? = nil
