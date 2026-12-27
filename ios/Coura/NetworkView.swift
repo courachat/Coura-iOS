@@ -72,7 +72,7 @@ struct CardDivider: View {
     }
 }
 
-private struct IconToggleRow: View {
+struct IconToggleRow: View {
     let icon: String
     let iconSize: CGFloat
     let gap: CGFloat
