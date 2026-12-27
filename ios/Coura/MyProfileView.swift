@@ -128,7 +128,7 @@ struct MyProfileView: View {
         Text("Your permanent ID, QR code and link.\nAnyone who has them can contact you.")
             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
             .lineSpacing(3).padding(.horizontal, 8).padding(.top, 14)
-        PrimaryShareButton(title: "Share my QR code") { qrShare = renderQr(addLink) }.padding(.top, 18)
+        PrimaryShareButton(title: "Share my QR code") { qrShare = renderQrCard(addLink, name: account.displayName, couraId: myId) }.padding(.top, 18)
         OutlinedShareButton(title: "Share my link", shareText: addLink).padding(.top, 8)
     }
 
@@ -166,7 +166,7 @@ struct MyProfileView: View {
             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
             .lineSpacing(3).padding(.horizontal, 8).padding(.top, 6)
         PrimaryShareButton(title: "Share a QR code") {
-            if let l = LinkEngine.shared.sharedInvite()?.link { qrShare = renderQr(l) }
+            if let l = LinkEngine.shared.sharedInvite()?.link { qrShare = renderQrCard(l, name: account.displayName, couraId: nil) }
         }.padding(.top, 18)
         Button { sharedLink = LinkEngine.shared.sharedInvite()?.link } label: {
             HStack(spacing: 6) {
@@ -341,4 +341,77 @@ private struct OutlinedShareButton: View {
         // The bare link, nothing around it: it pastes straight into "New conversation".
         if let shareText { ShareLink(item: shareText) { label } } else { label }
     }
+}
+
+// The QR code shared as an image (Android drawQrShareCard): COURA's blue, deepening downwards; the
+// name "COURA"; a white card with the photo (or initial) astride its top edge, the name, the ID
+// pill or the one-time link note, the QR code and "Scan to join me on COURA"; the website under it.
+struct QrShareCard: View {
+    let link: String
+    let title: String
+    let titleIsId: Bool
+    let pill: String?
+    let note: String?
+    let photo: UIImage?
+    let initial: String
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("COURA").font(.system(size: 38, weight: .bold)).kerning(7).foregroundStyle(.white).padding(.top, 34).padding(.bottom, 64)
+            VStack(spacing: 0) {
+                Group {
+                    if titleIsId { Text(title).font(.system(size: 30, weight: .bold, design: .monospaced)) }
+                    else { Text(title).font(.system(size: 30, weight: .bold)) }
+                }
+                .foregroundStyle(Color(hex: 0x111827)).lineLimit(1).padding(.horizontal, 24).padding(.top, 62)
+                if let pill {
+                    Text(pill).font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(Color(hex: 0x1a73c8))
+                        .padding(.horizontal, 14).padding(.vertical, 6).background(Capsule().fill(Color(hex: 0x1a73c8).opacity(0.1))).padding(.top, 10)
+                }
+                if let note { Text(note).font(.system(size: 16)).foregroundStyle(Color(hex: 0x6B7280)).padding(.top, 10) }
+                QrBox(link: link).padding(.top, 22).environment(\.colorScheme, .light)
+                Text("Scan to join me on COURA").font(.system(size: 18, weight: .medium)).foregroundStyle(Color(hex: 0x374151)).padding(.top, 14).padding(.bottom, 34)
+            }
+            .frame(width: 440)
+            .background(RoundedRectangle(cornerRadius: 28).fill(.white).shadow(color: .black.opacity(0.27), radius: 20, y: 7))
+            .overlay(alignment: .top) {
+                ZStack {
+                    Circle().fill(.white).frame(width: 112, height: 112)
+                    if let photo {
+                        Image(uiImage: photo).resizable().scaledToFill().frame(width: 96, height: 96).clipShape(Circle())
+                    } else {
+                        Circle().fill(Color(hex: 0x1a73c8)).frame(width: 96, height: 96)
+                        if !initial.isEmpty { Text(initial.prefix(1).uppercased()).font(.system(size: 44, weight: .bold)).foregroundStyle(.white) }
+                        else { Image(systemName: "person.fill").font(.system(size: 44)).foregroundStyle(.white.opacity(0.92)) }
+                    }
+                }
+                .offset(y: -56)
+            }
+            Text("courachat.org").font(.system(size: 17)).kerning(0.6).foregroundStyle(.white.opacity(0.78)).padding(.top, 30).padding(.bottom, 34)
+        }
+        .frame(width: 540)
+        .background(
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: [Color(hex: 0x1a73c8), Color(hex: 0x0b3f7a)], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [.white.opacity(0.18), .clear], center: UnitPoint(x: 0.2, y: 0), startRadius: 0, endRadius: 400)
+            }
+        )
+    }
+}
+
+// The permanent QR (my name, my ID in a pill; my ID alone without a name) or the one-time one (my
+// name or "COURA invitation", with its validity).
+@MainActor func renderQrCard(_ link: String, name: String, couraId: String?) -> UIImage? {
+    let n = name.trimmingCharacters(in: .whitespaces)
+    let title: String, pill: String?, note: String?
+    if let couraId {
+        title = n.isEmpty ? couraId : n; pill = n.isEmpty ? nil : couraId; note = nil
+    } else {
+        title = n.isEmpty ? String(localized: "COURA invitation", bundle: AppLanguage.bundle) : n
+        pill = nil; note = String(localized: "Single-use link · valid 24 h", bundle: AppLanguage.bundle)
+    }
+    let card = QrShareCard(link: link, title: title, titleIsId: couraId != nil && n.isEmpty, pill: pill, note: note,
+                           photo: ProfilePhotos.shared.image(ProfilePhotos.myKey), initial: n)
+    let r = ImageRenderer(content: card.environment(\.colorScheme, .light))
+    r.scale = 2
+    return r.uiImage
 }
