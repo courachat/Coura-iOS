@@ -306,7 +306,23 @@ struct SessionRunner: ViewModifier {
                         }
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
                         // The administrators come only from the main one.
-                        if g.from == g.adminId { groups.setAdmins(g.admins.filter { g.members.contains($0) }, group: g.id) }
+                        if g.from == g.adminId {
+                            let before = Set(groups.group(g.id)?.admins ?? [])
+                            let after = g.admins.filter { g.members.contains($0) }
+                            groups.setAdmins(after, group: g.id)
+                            // Administrators named or removed by the main one: a visible trace (Android).
+                            if !isNew {
+                                func who(_ m: String) -> String { chats.conversation(m).map { $0.name } ?? m }
+                                for m in Set(after).subtracting(before) {
+                                    groups.addNotice(m == id ? String(localized: "You are now an admin", bundle: AppLanguage.bundle)
+                                                     : String(format: String(localized: "%@ is now an admin", bundle: AppLanguage.bundle), who(m)), group: g.id)
+                                }
+                                for m in before.subtracting(after) {
+                                    groups.addNotice(m == id ? String(localized: "You are no longer an admin", bundle: AppLanguage.bundle)
+                                                     : String(format: String(localized: "%@ is no longer an admin", bundle: AppLanguage.bundle), who(m)), group: g.id)
+                                }
+                            }
+                        }
                         // The first notice of a group: the line Android shows, "X added you to the group".
                         if isNew { GroupRecovery.accepted(g, me: meG) }
                         if isNew && !isRejoin {
