@@ -47,6 +47,7 @@ struct ChatView: View {
     @State private var pendingImage: Data?
     @State private var previewLoading = false
     @State private var dismissedPreviewUrl: String?
+    @ObservedObject private var keyMode = KeyMode.shared
     @ObservedObject private var polls = PollStore.shared
 
     var body: some View {
@@ -129,6 +130,7 @@ struct ChatView: View {
                         dismissedPreviewUrl = pendingPreview?.url; pendingPreview = nil; pendingImage = nil
                     }
                 }
+                if keyMode.enabled { KeyFieldRow() }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
                          onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
@@ -139,6 +141,8 @@ struct ChatView: View {
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId) }
+        // Keyed texts are read again only with the key, once the conversation is left.
+        .onDisappear { keyMode.decrypted = [:] }
         // A link typed or pasted: its preview, once the text rests a moment.
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)
@@ -157,7 +161,7 @@ struct ChatView: View {
         }
         .overlay {
             if showMenu {
-                ChatMenu(known: (conv?.name ?? peerId) != peerId, muted: conv?.isMuted ?? false,
+                ChatMenu(known: (conv?.name ?? peerId) != peerId, muted: conv?.isMuted ?? false, keyMode: keyMode.enabled,
                          onClose: { showMenu = false }) { id in
                     showMenu = false
                     switch id {
@@ -167,6 +171,7 @@ struct ChatView: View {
                     case "search": searching = true
                     case "verify": showFingerprint = true
                     case "mute": chats.setMuted(!(conv?.isMuted ?? false), peer: peerId)
+                    case "keymode": keyMode.enabled.toggle()
                     default: break
                     }
                 }
@@ -527,6 +532,10 @@ struct ChatView: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        // Key mode with no key: nothing leaves (it would go out without the key's protection).
+        if keyMode.enabled && keyMode.key.isEmpty { Toast.shared.show("Enter a key, or turn key mode off."); return }
+        let keyed = keyMode.enabled ? KeyMode.encrypt(text, key: keyMode.key) : nil
+        if keyMode.enabled && keyed == nil { return }
         draft = ""
         let replyTo = replyTarget?.id
         replyTarget = nil
@@ -537,13 +546,13 @@ struct ChatView: View {
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         // Settings → Chats → Disappearing messages: the delay travels with the message.
         let ttl = ChatPrefs.defaultTtl
-        chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo,
-                        expiresAt: ttl.map { ts + $0 * 1000 }, preview: preview), peer: peerId)
+        chats.add(.init(id: msgId, text: keyed == nil ? text : "", ts: ts, sent: true, status: "sending", replyTo: replyTo,
+                        expiresAt: ttl.map { ts + $0 * 1000 }, preview: keyed == nil ? preview : nil, keyed: keyed), peer: peerId)
         Task {
             do {
-                _ = try await Messenger.sendText(text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
+                _ = try await Messenger.sendText(keyed ?? text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
                                                  store: account.store, relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl,
-                                                 preview: preview)
+                                                 preview: keyed == nil ? preview : nil, isKeyed: keyed != nil)
                 chats.setStatus("sent", message: msgId, peer: peerId)
             } catch {
                 chats.setStatus("error", message: msgId, peer: peerId)
@@ -710,6 +719,10 @@ struct MessageBubble: View {
                     ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap)
                         .padding(.horizontal, -8).padding(.top, -3).padding(.bottom, 2)
                 }
+                // A keyed text (key mode).
+                if let blob = message.keyed {
+                    KeyedContent(id: message.id, blob: blob, sent: message.sent)
+                } else
                 // A poll: its card in place of the text (Android PollMessageBubble).
                 if let spec = PollSpec.parse(json: message.poll) {
                     PollCard(spec: spec, votes: pollVotes, myId: myId ?? "", isAuthor: message.sent, shuffleSeed: message.id + (myId ?? ""),
@@ -997,6 +1010,7 @@ struct SendGlyph: Shape {
 struct ChatMenu: View {
     let known: Bool
     let muted: Bool
+    var keyMode = false
     let onClose: () -> Void
     let onSelect: (String) -> Void
     var body: some View {
@@ -1008,7 +1022,7 @@ struct ChatMenu: View {
                 item("clear", "Clear content")
                 item("mute", muted ? "Unmute" : "Mute")
                 Button { onSelect("keymode") } label: {
-                    (Text("Key mode:") + Text("OFF").foregroundColor(Palette.textMuted).font(roboto(15, .semibold)))
+                    (Text("Key mode:") + Text(" ") + Text(keyMode ? "ON" : "OFF").foregroundColor(keyMode ? Palette.accentBlue : Palette.textMuted).font(roboto(15, .semibold)))
                         .font(roboto(15)).foregroundStyle(Palette.textWhite)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
                         .contentShape(Rectangle())

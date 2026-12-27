@@ -28,6 +28,8 @@ final class ChatStore: ObservableObject {
         var poll: String? = nil
         // The link preview the sender made (Android linkPreview*).
         var preview: LinkPreview? = nil
+        // Key mode: the text encrypted with the shared key (base64), shown once the key is typed.
+        var keyed: String? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }

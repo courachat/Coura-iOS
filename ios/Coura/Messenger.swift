@@ -124,7 +124,7 @@ enum Messenger {
                          store: FileKeyValueStore, relays: RelayPool,
                          messageId: String = UUID().uuidString.lowercased(), ts: Int64? = nil,
                          replyTo: String? = nil, ttl: Int64? = nil, poll: [String: Any]? = nil,
-                         preview: LinkPreview? = nil) async throws -> Int {
+                         preview: LinkPreview? = nil, isKeyed: Bool = false) async throws -> Int {
         // A link conversation: on its own channel (LinkMessenger.send).
         if LinkEngine.isLink(alias) {
             guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(Date().timeIntervalSince1970 * 1000),
@@ -141,6 +141,7 @@ enum Messenger {
         if let ttl { payload["ttl"] = ttl }
         if let poll { payload["poll"] = poll }
         if let preview { for (k, v) in preview.fields { payload[k] = v } }
+        if isKeyed { payload["isKeyedText"] = true }
         return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
     }
 

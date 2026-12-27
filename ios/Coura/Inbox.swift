@@ -8,7 +8,7 @@ import Foundation
 // (sender key).
 @MainActor
 final class Inbox: ObservableObject {
-    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil; var ttl: Int64? = nil; var file: Attachment? = nil; var poll: String? = nil; var preview: LinkPreview? = nil }
+    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil; var ttl: Int64? = nil; var file: Attachment? = nil; var poll: String? = nil; var preview: LinkPreview? = nil; var keyed: String? = nil }
     // Instructions sent inside the session (CouraInitializer's special messages): "deleted",
     // "edited", "react"; the sender is the authenticated one.
     struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
@@ -106,6 +106,12 @@ final class Inbox: ObservableObject {
                                                 ttl: (env.payload["ttl"] as? NSNumber)?.int64Value, file: Attachment.from(obj)))
                         continue
                     }
+                }
+                // Key mode: the text is the shared-key ciphertext, never decrypted here.
+                if env.payload["isKeyedText"] as? Bool == true {
+                    messages.append(Message(id: msgId, from: env.from, text: "", ts: ts, replyTo: env.payload["replyTo"] as? String,
+                                            ttl: (env.payload["ttl"] as? NSNumber)?.int64Value, keyed: text))
+                    continue
                 }
                 messages.append(Message(id: msgId, from: env.from, text: text, ts: ts, replyTo: env.payload["replyTo"] as? String,
                                         ttl: (env.payload["ttl"] as? NSNumber)?.int64Value,
