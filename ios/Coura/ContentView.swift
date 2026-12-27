@@ -222,6 +222,9 @@ struct SessionRunner: ViewModifier {
                     }
                     for c in LinkEngine.shared.takeEstablished() {
                         chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : c.declaredName)
+                        // "🔗 Connected with …" (Android link_connected_with).
+                        let who = c.declaredName.isEmpty ? String(localized: "a new contact", bundle: AppLanguage.bundle) : c.declaredName
+                        Toast.shared.show(String(format: String(localized: "🔗 Connected with %@", bundle: AppLanguage.bundle), who))
                     }
                     for m in inbox.messages {
                         // Privacy → Messages, only for the first message of someone with no conversation
