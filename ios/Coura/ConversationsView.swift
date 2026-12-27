@@ -558,7 +558,7 @@ struct ConversationRow: View {
                         .frame(width: 20, height: 20).background(Circle().fill(Palette.accentBlue))
                 }
                 if conv.unread > 0 {
-                    Text("\(conv.unread)"
+                    Text("\(conv.unread)")
                         .font(roboto(11, .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Palette.accentBlue))
