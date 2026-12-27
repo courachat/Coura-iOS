@@ -8,6 +8,7 @@ struct AppearanceView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picker: Picker?
     @State private var showLooks = false
+    @State private var showIcons = false
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @AppStorage(DisplayMode.key) private var compact = false
 
@@ -63,7 +64,8 @@ struct AppearanceView: View {
                     }
                     InfoSectionTitle(text: "Home screen and navigation")
                     InfoCard {
-                        AppearanceRow(title: "App icon", value: "Default") {}
+                        AppearanceRow(title: "App icon", value: AppIcons.current.isDefault ? "Default" : AppIcons.current.label) { showIcons = true }
+                            .accessibilityIdentifier("appearance-icon")
                         AppearanceRow(title: "Display mode", value: compact ? "Compact" : "Normal") { picker = .displayMode }
                             .accessibilityIdentifier("appearance-display")
                     }
@@ -73,6 +75,7 @@ struct AppearanceView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .navigationDestination(isPresented: $showLooks) { BubbleWallpaperView() }
+        .navigationDestination(isPresented: $showIcons) { AppIconView() }
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             switch picker {
