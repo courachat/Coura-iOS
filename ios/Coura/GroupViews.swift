@@ -15,7 +15,7 @@ struct GroupChatView: View {
     @State private var deleting = false
     @State private var replyTarget: GroupStore.Message?
     @State private var editTarget: GroupStore.Message?
-    @State private var forwardTexts: [String]?
+    @State private var forwardTexts: [ForwardItem]?
     @State private var shareText: String?
     @State private var highlight: String?
     @State private var showMenu = false
@@ -315,7 +315,7 @@ struct GroupChatView: View {
             }
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
-            ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+            ForwardView(items: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
         }
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
@@ -352,7 +352,7 @@ struct GroupChatView: View {
         var list: [MessageSelectionBar.Action] = [
             .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) { UIPasteboard.general.string = texts.joined(separator: "\n"); selected = [] },
             .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) { shareText = texts.joined(separator: "\n"); selected = [] },
-            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = texts; selected = [] },
+            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = msgs.sorted { $0.ts < $1.ts }.map { ForwardItem(text: $0.text, file: $0.file) }; selected = [] },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
         // Administrators only (checked on every phone too).

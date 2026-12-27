@@ -267,27 +267,7 @@ struct EncryptFileView: View {
             Text(outName).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        // As on Android: Save across, then Share outlined. (Forward into a conversation comes with
-        // file messages.)
-        VStack(spacing: 10) {
-            Button { exporting = true } label: {
-                HStack(spacing: 8) {
-                    Image("coura_save").renderingMode(.template).resizable().frame(width: 18, height: 18)
-                    Text("Save").font(roboto(15, .semibold))
-                }
-                .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 50)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
-            }
-            ShareLink(item: done) {
-                HStack(spacing: 8) {
-                    Image("ic_share").renderingMode(.template).resizable().frame(width: 16, height: 16)
-                    Text("Share").font(roboto(15, .semibold))
-                }
-                .foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
-            }
-        }
-        .padding(.top, 20)
+        ResultButtons(done: done, outName: outName, onSave: { exporting = true })
         FilesSectionTitle(text: "Your key")
         KeyBar(key: $key, enabled: false)
         Text("Keep your key safe: without it, nobody can open this file, not even you.")

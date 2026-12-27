@@ -71,7 +71,7 @@ struct ContactInfoView: View {
         .navigationDestination(isPresented: $showMyProfile) { MyProfileForContactView(convId: peerId) }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $forwardCard) {
-            ForwardView(texts: [shareCardText], onDismiss: { forwardCard = false })
+            ForwardView(items: [ForwardItem(text: shareCardText)], onDismiss: { forwardCard = false })
         }
         .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
         .overlay {

@@ -19,7 +19,7 @@ struct ChatView: View {
     @State private var deleting = false
     @State private var replyTarget: ChatStore.Message?
     @State private var editTarget: ChatStore.Message?
-    @State private var forwardTexts: [String]?
+    @State private var forwardTexts: [ForwardItem]?
     @State private var shareText: String?
     @State private var highlight: String?
     @State private var searching = false
@@ -225,7 +225,7 @@ struct ChatView: View {
             }
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
-            ForwardView(texts: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+            ForwardView(items: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
         }
         .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: galleryItems) { _, items in
@@ -359,7 +359,7 @@ struct ChatView: View {
                 selected = []
             },
             .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) {
-                forwardTexts = texts
+                forwardTexts = sorted.map { ForwardItem(text: $0.text, file: $0.file) }
                 selected = []
             },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },

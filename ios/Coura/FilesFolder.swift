@@ -424,25 +424,7 @@ struct EncryptFolderView: View {
             Text(outName).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        VStack(spacing: 10) {
-            Button { exporting = true } label: {
-                HStack(spacing: 8) {
-                    Image("coura_save").renderingMode(.template).resizable().frame(width: 18, height: 18)
-                    Text("Save").font(roboto(15, .semibold))
-                }
-                .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 50)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
-            }
-            ShareLink(item: done) {
-                HStack(spacing: 8) {
-                    Image("ic_share").renderingMode(.template).resizable().frame(width: 16, height: 16)
-                    Text("Share").font(roboto(15, .semibold))
-                }
-                .foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
-            }
-        }
-        .padding(.top, 20)
+        ResultButtons(done: done, outName: outName, onSave: { exporting = true })
         FilesSectionTitle(text: "Your key")
         KeyBar(key: $key, enabled: false)
         Text("Keep your key safe: without it, nobody can open this file, not even you.")
@@ -600,4 +582,56 @@ struct FolderDoc: FileDocument {
     init(url: URL) { self.url = url }
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url) }
+}
+
+// Under a sealed result (Android ResultButtons): Save across, then Forward (into a conversation,
+// the key to send another way) and Share.
+struct ResultButtons: View {
+    let done: URL
+    let outName: String
+    let onSave: () -> Void
+    @State private var forwarding = false
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: onSave) {
+                HStack(spacing: 8) {
+                    Image("coura_save").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                    Text("Save").font(roboto(15, .semibold))
+                }
+                .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+            }
+            HStack(spacing: 12) {
+                Button {
+                    Toast.shared.show("Send the key another way than the file.")
+                    forwarding = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image("ic_forward").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                        Text("Forward").font(roboto(15, .semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                }
+                .accessibilityIdentifier("forwardCoura")
+                ShareLink(item: done) {
+                    HStack(spacing: 6) {
+                        Image("ic_share").renderingMode(.template).resizable().frame(width: 16, height: 16)
+                        Text("Share").font(roboto(15, .semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                }
+            }
+        }
+        .padding(.top, 20)
+        .fullScreenCover(isPresented: $forwarding) {
+            let size = (try? FileManager.default.attributesOfItem(atPath: done.path)[.size] as? Int) ?? 0
+            ForwardView(items: [ForwardItem(text: "", file: Attachment(kind: "file", name: outName, mime: "application/octet-stream",
+                                                                     size: Int64(size), url: nil, key: nil, inline: nil, local: nil,
+                                                                     duration: nil, width: nil, height: nil),
+                                            fileURL: done)],
+                        onDismiss: { forwarding = false })
+        }
+    }
 }

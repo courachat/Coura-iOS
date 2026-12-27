@@ -337,8 +337,11 @@ struct MessageDeleteDialog: View {
 
 // "Forward" (Android ForwardModal): search, Recent (the 8 latest chats), Groups, All my contacts;
 // several recipients may be ticked; one recipient opens their chat after sending.
+// One message to forward: its text, its file (sent again, freshly encrypted, as Android does).
+struct ForwardItem { let text: String; var file: Attachment? = nil; var fileURL: URL? = nil }
+
 struct ForwardView: View {
-    let texts: [String]
+    let items: [ForwardItem]
     let onDismiss: () -> Void
     var onOpen: (String) -> Void = { _ in }
     @EnvironmentObject var chats: ChatStore
@@ -447,9 +450,14 @@ struct ForwardView: View {
         Task {
             var now = Int64(Date().timeIntervalSince1970 * 1000)
             for target in targets {
-                for text in texts {
+                for item in items {
                     now += 1
                     let mid = UUID().uuidString.lowercased()
+                    let text = item.text
+                    if let f = item.file {
+                        await forwardFile(f, at: item.fileURL, caption: text, to: target, mid: mid, ts: now, myId: myId, pub: pub, sk: sk, store: store)
+                        continue
+                    }
                     if target.hasPrefix("GRP-"), let g = groups.group(target) {
                         groups.add(.init(id: mid, senderId: myId, text: text, ts: now, sent: true, status: "sending"), group: target, countsUnread: false)
                         let me = GroupMessenger.Identity(id: myId, pubkeyHex: pub, privkey: sk, store: store)
@@ -468,6 +476,35 @@ struct ForwardView: View {
             sending = false
             onDismiss()
             if targets.count == 1 { onOpen(targets[0]) }
+        }
+    }
+
+    // A file message: the copy on this phone, prepared, encrypted and uploaded again, then sent like
+    // one picked here. Not downloaded yet: nothing to send.
+    private func forwardFile(_ f: Attachment, at fileURL: URL? = nil, caption: String, to target: String, mid: String, ts: Int64,
+                             myId: String, pub: String, sk: Data, store: FileKeyValueStore) async {
+        guard let url = fileURL ?? f.localURL, let data = try? Data(contentsOf: url),
+              var local = await FileSender.prepare(data, name: f.name, mime: f.mime, id: mid, voiceSeconds: f.isVoice ? (f.duration ?? 0) : nil)
+        else { Toast.shared.show("Couldn't open the file"); return }
+        local.viewOnce = nil
+        if target.hasPrefix("GRP-"), let g = groups.group(target) {
+            groups.add(.init(id: mid, senderId: myId, text: caption, ts: ts, sent: true, status: "sending", file: local), group: target, countsUnread: false)
+            guard let up = await FileSender.upload(local, accountSk: sk) else { groups.setStatus("error", message: mid, group: target); return }
+            let me = GroupMessenger.Identity(id: myId, pubkeyHex: pub, privkey: sk, store: store)
+            let ok = await GroupMessenger.sendFile(up, caption: caption, groupId: target, members: g.members, messageId: mid, ts: ts, me: me, relays: RelayPool())
+            groups.setFile(up, message: mid, group: target)
+            groups.setStatus(ok ? "sent" : "error", message: mid, group: target)
+        } else {
+            chats.add(.init(id: mid, text: caption, ts: ts, sent: true, status: "sending", file: local), peer: target)
+            guard let up = await FileSender.upload(local, accountSk: sk) else { chats.setStatus("error", message: mid, peer: target); return }
+            var fields = up.fields(caption: caption)
+            if f.isVoice { fields["fileSize"] = nil }
+            do {
+                _ = try await Messenger.sendFile(fields, to: target, myId: myId, myPubkeyHex: pub, privkey: sk, store: store,
+                                                 relays: RelayPool(), messageId: mid, ts: ts)
+                chats.setFile(up, message: mid, peer: target)
+                chats.setStatus("sent", message: mid, peer: target)
+            } catch { chats.setStatus("error", message: mid, peer: target) }
         }
     }
 }
