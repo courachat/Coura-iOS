@@ -15,9 +15,14 @@ struct CouraApp: App {
             for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys + AppLock.allDefaultsKeys + RelaySettings.allKeys + ServerList.files.keys + ServerList.calls.keys {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            // Everything else COURA kept (disguise mode, drafts, group states…): a test before must not
+            // leave this one on its notepad cover.
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("coura.") {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
             AppLock.eraseSecrets()
             let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json"] {
+            for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json", "drafts.json"] {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
             }
         }
