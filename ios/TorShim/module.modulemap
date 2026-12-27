@@ -1,0 +1,4 @@
+module TorShim {
+    header "tor_shim.h"
+    export *
+}

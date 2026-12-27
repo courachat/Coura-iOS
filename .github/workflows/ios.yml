@@ -37,6 +37,13 @@ jobs:
             core/target
           key: core-${{ runner.os }}-${{ hashFiles('core/Cargo.lock') }}
 
+      # tor (Tor.framework by iCepa, prebuilt): too big for the repository, fetched and checked here.
+      - name: Fetch tor
+        run: |
+          curl -sSL -o /tmp/tor.zip https://github.com/iCepa/Tor.framework/releases/download/409.18.1/tor.xcframework.zip
+          echo "30626596379e8873f7867c90d5c598398c92161eabff6c273f8dc62f7a5ea832  /tmp/tor.zip" | shasum -a 256 -c
+          mkdir -p ios/Libs && unzip -q /tmp/tor.zip -d ios/Libs
+
       - name: Build coura-core and its Swift binding
         run: bash scripts/build-core.sh
 

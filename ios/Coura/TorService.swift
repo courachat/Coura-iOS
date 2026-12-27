@@ -1,10 +1,7 @@
 import SwiftUI
 import Network
-#if canImport(CTor)
-import CTor
-#endif
-#if canImport(TorCore)
-import TorCore
+#if canImport(TorShim)
+import TorShim
 #endif
 
 // Tor (Android TorManager), for every account on this phone: tor runs inside the app and all of
@@ -21,7 +18,7 @@ final class TorService: ObservableObject {
     @Published private(set) var status: Status = .off
     nonisolated static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
     static var available: Bool {
-        #if canImport(CTor)
+        #if canImport(TorShim)
         return true
         #else
         return false
@@ -50,19 +47,22 @@ final class TorService: ObservableObject {
         guard Self.enabled else { return }
         Net.reset()
         if case .active = status { return }
-        #if canImport(CTor)
+        #if canImport(TorShim)
         if !started {
             started = true
             try? FileManager.default.removeItem(at: logFile)
-            let conf = TorConfiguration()
-            conf.ignoreMissingTorrc = true
-            conf.cookieAuthentication = true
-            conf.avoidDiskWrites = true
-            conf.clientOnly = true
-            conf.dataDirectory = dataDir
-            conf.socksPort = UInt(Self.socksPort)
-            conf.options = ["Log": "notice file " + logFile.path, "ClientUseIPv6": "1"]
-            TorThread(configuration: conf).start()
+            let args = ["tor", "--ignore-missing-torrc", "--DataDirectory", dataDir.path, "--SocksPort", String(Self.socksPort),
+                        "--ClientOnly", "1", "--AvoidDiskWrites", "1", "--ClientUseIPv6", "1", "--Log", "notice file " + logFile.path]
+            // tor blocks the thread it runs on, for the life of the process.
+            let thread = Thread {
+                var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }
+                let cfg = tor_main_configuration_new()
+                _ = argv.withUnsafeMutableBufferPointer { tor_main_configuration_set_command_line(cfg, Int32(args.count), $0.baseAddress) }
+                _ = tor_run_main(cfg)
+            }
+            thread.name = "tor"
+            thread.stackSize = 8 << 20
+            thread.start()
         }
         status = .starting(0)
         watcher?.cancel()
