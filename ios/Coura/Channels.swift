@@ -27,6 +27,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     // Staff side (§5.9): readers who received it, and who saw it.
     var recvCount: Int? = nil
     var seenCount: Int? = nil
+    // A long post (§5.1) still showing its beginning: where its whole text is ({u, k}).
+    var longRef: String? = nil
     var shownText: String {
         let code = AppLanguage.locale.language.languageCode?.identifier ?? "en"
         if lang == code { return text }
@@ -431,18 +433,22 @@ enum ChannelEngine {
                 if item["closed"] as? Bool == true { ChannelStore.shared.remove(id); return }
             case "post":
                 guard !c.posts.contains(where: { $0.id == inner.id }) else { continue }
-                let text = String((item["text"] as? String ?? "").prefix(4096))
+                let text = String((item["text"] as? String ?? "").prefix(20000))
                 let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
                 let poll = PollSpec.parse(item["poll"] as? [String: Any])?.json
                 guard !text.isEmpty || !files.isEmpty else { continue }
                 c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey, poll: poll,
-                                           lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(4096)) } }))
+                                           lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(20000)) } }))
+                // A long post: its whole text and versions are in a file, fetched now (§5.1).
+                if let l = ChannelLong.ref(item) { c.posts[c.posts.count - 1].longRef = l; ChannelLong.fetchSoon(id, post: inner.id) }
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
                 guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
                       (c.posts[i].editedAt ?? 0) < at, !c.posts[i].deleted, (c.posts[i].author ?? id) == inner.pubkey else { continue }
-                c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(4096))
+                c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(20000))
+                c.posts[i].longRef = ChannelLong.ref(item)
+                if c.posts[i].longRef != nil { ChannelLong.fetchSoon(id, post: target) }
                 if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
                 if let pl = item["poll"] as? [String: Any] { c.posts[i].poll = PollSpec.parse(pl)?.json }
                 if let l = item["langs"] as? [String: String] { c.posts[i].langs = l; c.posts[i].lang = item["lang"] as? String }
@@ -906,6 +912,14 @@ struct ChannelView: View {
                     if !p.text.isEmpty {
                         Text(linkified(p.shownText, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
                             .padding(.horizontal, 12).padding(.top, 8)
+                        // The rest of a long post, from a server its author chose: on a tap.
+                        if p.longRef != nil {
+                            Button { ChannelLong.fetch(channelId, post: p.id, tapped: true) } label: {
+                                Label("Download", systemImage: "arrow.down.circle").font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue)
+                            }
+                            .buttonStyle(.plain).padding(.horizontal, 12).padding(.top, 4)
+                            .onAppear { ChannelLong.fetch(channelId, post: p.id, tapped: false) }
+                        }
                     }
                 }
                 HStack(spacing: 4) {

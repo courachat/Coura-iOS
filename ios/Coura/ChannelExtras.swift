@@ -138,12 +138,14 @@ extension ChannelCreator {
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         let expiration = c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))
         var item: [String: Any] = ["t": "post"]
-        let body = poll?.fallbackText ?? String(text.prefix(4096))
+        let body = poll?.fallbackText ?? String(text.prefix(20000))
         if !body.isEmpty { item["text"] = body }
         if !files.isEmpty { item["files"] = files.map(fileRef) }
         if let poll { item["poll"] = poll.dict }
         if let lang { item["lang"] = lang }
-        if !langs.isEmpty { item["langs"] = langs.mapValues { String($0.prefix(4096)) } }
+        if !langs.isEmpty { item["langs"] = langs.mapValues { String($0.prefix(20000)) } }
+        // Too long for one item: the text and its versions go to a file (§5.1).
+        guard await ChannelLong.move(&item, accountSk: ChannelLong.uploadKey(c)) else { return false }
         guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: expiration) else { return false }
         c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json,
                                    lang: lang, langs: langs.isEmpty ? nil : langs))
