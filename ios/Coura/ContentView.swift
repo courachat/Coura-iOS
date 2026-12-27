@@ -7,11 +7,24 @@ struct ContentView: View {
     // A new account is shown its code once before reaching home.
     @State private var showingNewCode = false
 
+    @ObservedObject private var lock = AppLock.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        content
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { lock.didEnterBackground() }
+                if phase == .active { lock.willEnterForeground() }
+            }
+    }
+
     // Each state has its own navigation: once the account exists (created or recovered), the
     // welcome stack with its recovery screen is replaced as a whole, not left on top.
-    var body: some View {
+    @ViewBuilder private var content: some View {
         if account.hasAccount && !showingNewCode {
+            // The app lock covers everything while locked (Android LockScreen).
             MainView().modifier(SessionRunner())
+                .overlay { if lock.locked { LockScreenView() } }
         } else if account.hasAccount {
             NavigationStack { NewAccountView { showingNewCode = false } }
         } else {
@@ -219,7 +232,11 @@ struct SessionRunner: ViewModifier {
                             }
                         }
                         // New here: the sender gets its delivery receipt (the second tick), as Android does.
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo), peer: m.from) {
+                        // A disappearing message: its time is the sender clock plus the delay; one
+                        // already past is dropped on arrival (Android ttlAndDeadline).
+                        let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
+                        if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline), peer: m.from) {
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
@@ -266,6 +283,7 @@ struct SessionRunner: ViewModifier {
                             chats.setStatus("delivered", message: mid, peer: c.id)
                         }
                     }
+                    chats.sweepExpired()
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                 }
             }

@@ -1,0 +1,2 @@
+/* iOS-only texts (where Android's own text names Android), appended by tools/strings.js. */
+"You'll need your iPhone's unlock method to unlock COURA when you leave the app or switch between apps." = "Vous devrez utiliser la méthode de déverrouillage de votre iPhone pour déverrouiller COURA lorsque vous quittez l'appli ou passez d'une appli à l'autre.";

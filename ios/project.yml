@@ -21,6 +21,7 @@ targets:
       properties:
         UIAppFonts: [Roboto.ttf, jetbrains_mono_regular.ttf, jetbrains_mono_medium.ttf]
         NSCameraUsageDescription: COURA uses the camera to scan QR codes.
+        NSFaceIDUsageDescription: COURA uses Face ID to unlock the app when you turn on the app lock.
         NSPhotoLibraryUsageDescription: COURA reads the photo you pick to find a QR code in it.
     settings:
       base:

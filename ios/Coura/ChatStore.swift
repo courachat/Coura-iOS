@@ -18,6 +18,8 @@ final class ChatStore: ObservableObject {
         var replyTo: String? = nil
         // One reaction per person (reactor id → emoji and its time, the latest wins).
         var reactions: [String: Reaction]? = nil
+        // Disappearing message: gone from both phones at this time (ms), as Android deadline.
+        var expiresAt: Int64? = nil
     }
     struct Conversation: Codable, Identifiable, Equatable {
         let id: String         // the peer's COURA ID
@@ -119,6 +121,18 @@ final class ChatStore: ObservableObject {
         conversations[i].messages[j].reactions = all
         save()
         return true
+    }
+
+    // Disappearing messages whose time came (Android sweep). True when something went.
+    @discardableResult
+    func sweepExpired(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
+        var changed = false
+        for i in conversations.indices where conversations[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
+            conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
+            changed = true
+        }
+        if changed { save() }
+        return changed
     }
 
     func markRead(_ peer: String) {

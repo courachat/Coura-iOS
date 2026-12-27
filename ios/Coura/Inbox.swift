@@ -8,7 +8,7 @@ import Foundation
 // (sender key).
 @MainActor
 final class Inbox: ObservableObject {
-    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil }
+    struct Message: Identifiable { let id: String; let from: String; let text: String; let ts: Int64; var replyTo: String? = nil; var ttl: Int64? = nil }
     // Instructions sent inside the session (CouraInitializer's special messages): "deleted",
     // "edited", "react"; the sender is the authenticated one.
     struct Control { let from: String; let type: String; let body: [String: Any]; let ts: Int64 }
@@ -86,7 +86,8 @@ final class Inbox: ObservableObject {
                 if env.payload["hasFile"] as? Bool == true {
                     messages.append(Message(id: msgId, from: env.from, text: "📎 File", ts: ts)); continue
                 }
-                messages.append(Message(id: msgId, from: env.from, text: text, ts: ts, replyTo: env.payload["replyTo"] as? String))
+                messages.append(Message(id: msgId, from: env.from, text: text, ts: ts, replyTo: env.payload["replyTo"] as? String,
+                                        ttl: (env.payload["ttl"] as? NSNumber)?.int64Value))
             case "group_created":
                 guard let gid = env.payload["groupId"] as? String, let name = env.payload["groupName"] as? String,
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }

@@ -261,11 +261,15 @@ struct ChatView: View {
         let replyTo = replyTarget?.id
         replyTarget = nil
         let msgId = UUID().uuidString.lowercased()
-        chats.add(.init(id: msgId, text: text, ts: Int64(Date().timeIntervalSince1970 * 1000), sent: true, status: "sending", replyTo: replyTo), peer: peerId)
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        // Settings → Chats → Disappearing messages: the delay travels with the message.
+        let ttl = ChatPrefs.defaultTtl
+        chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo,
+                        expiresAt: ttl.map { ts + $0 * 1000 }), peer: peerId)
         Task {
             do {
                 _ = try await Messenger.sendText(text, to: peerId, myId: id, myPubkeyHex: pub, privkey: sk,
-                                                 store: account.store, relays: RelayPool(), messageId: msgId, replyTo: replyTo)
+                                                 store: account.store, relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl)
                 chats.setStatus("sent", message: msgId, peer: peerId)
             } catch {
                 chats.setStatus("error", message: msgId, peer: peerId)

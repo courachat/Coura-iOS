@@ -12,9 +12,10 @@ struct CouraApp: App {
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
             FileKeyValueStore().eraseAll()
-            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys {
+            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys + AppLock.allDefaultsKeys {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            AppLock.eraseSecrets()
             let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json"] {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))

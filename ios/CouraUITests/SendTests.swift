@@ -251,6 +251,32 @@ final class SendTests: XCTestCase {
             app.buttons["back"].tap()
             sleep(1)
         }
+        // App lock: no Face ID on the simulator, so turning it on first sets a COURA code; turning
+        // it off asks for that code.
+        app.descendants(matching: .any).matching(identifier: "privacy-applock").firstMatch.tap()
+        sleep(1)
+        shot("59l-app-lock.png")
+        app.descendants(matching: .any).matching(identifier: "lockSwitch").firstMatch.tap()
+        sleep(1)
+        let typePin = {
+            for d in ["1", "3", "5", "7"] { app.buttons["pin-" + d].tap() }
+            app.buttons["pinConfirm"].tap()
+            sleep(1)
+        }
+        if app.buttons["pin-1"].waitForExistence(timeout: 3) {
+            shot("59m-pin-setup.png")
+            typePin()
+            typePin()
+            shot("59n-app-lock-on.png")
+            app.descendants(matching: .any).matching(identifier: "lockSwitch").firstMatch.tap()
+            sleep(1)
+            if app.buttons["pin-1"].waitForExistence(timeout: 3) {
+                shot("59o-pin-entry.png")
+                typePin()
+            }
+        }
+        app.buttons["back"].firstMatch.tap()
+        sleep(1)
         app.swipeUp()
         app.descendants(matching: .any).matching(identifier: "privacy-chatlock").firstMatch.tap()
         sleep(1)

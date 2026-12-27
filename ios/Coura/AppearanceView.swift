@@ -145,6 +145,8 @@ struct RadioDialog: View {
     let initial: String
     let onCancel: () -> Void
     let onConfirm: (String) -> Void
+    // No Cancel/OK: a tap chooses and closes (Android notification content picker).
+    var instant = false
     @State private var selected: String?
 
     var body: some View {
@@ -168,9 +170,10 @@ struct RadioDialog: View {
                         Spacer()
                     }
                     .padding(.vertical, 14).contentShape(Rectangle())
-                    .onTapGesture { selected = key }
+                    .onTapGesture { if instant { onConfirm(key) } else { selected = key } }
                     .accessibilityIdentifier("radio-" + key)
                 }
+                if !instant {
                 HStack(spacing: 24) {
                     Spacer()
                     Button(action: onCancel) { Text("Cancel").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue).padding(8) }
@@ -180,6 +183,7 @@ struct RadioDialog: View {
                     .accessibilityIdentifier("dialogOk")
                 }
                 .padding(.top, 16)
+                }
             }
             .padding(.horizontal, 24).padding(.vertical, 28)
             .frame(width: 300)

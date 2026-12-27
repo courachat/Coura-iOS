@@ -19,7 +19,8 @@ struct NotificationsView: View {
             InfoSectionTitle(text: "Messages")
             InfoCard {
                 ToggleRow(title: "Notification", note: "Get a notification for new messages", isOn: $messages)
-                NavRow(title: "Customize", note: "Change sound and vibration settings")
+                // The system notification settings of COURA (Android opens the channel settings).
+                NavRow(title: "Customize", note: "Change sound and vibration settings") { openNotificationSettings() }
                 ToggleRow(title: "Conversation sounds", note: "Play a sound when opening a conversation", isOn: $conversationSounds)
             }
             InfoSectionTitle(text: "Calls")
@@ -38,20 +39,27 @@ struct NotificationsView: View {
                 }
                 // iOS wakes the app through Apple's push service (Android's FCM mode).
                 NavRow(title: "Background reception", value: "Push notifications")
-                NavRow(title: "Notifications on the lock screen", note: "Choose whether COURA content shows when the phone is locked")
+                NavRow(title: "Notifications on the lock screen", note: "Choose whether COURA content shows when the phone is locked") {
+                    openNotificationSettings()
+                }
             }
         }
         .overlay {
             if showContent {
                 RadioDialog(title: "Notification content",
                             options: [("full", "Name and content"), ("name_only", "Name only"), ("none", "Neither name nor content")],
-                            initial: content, onCancel: { showContent = false }) { key in
+                            initial: content, onCancel: { showContent = false }, onConfirm: { key in
                     content = key
                     showContent = false
-                }
+                }, instant: true)
             }
         }
     }
+}
+
+@MainActor
+func openNotificationSettings() {
+    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
 }
 
 // "Privacy", as Android's PrivacyScreen: who can see and reach me, app protection, conversations,
@@ -71,9 +79,10 @@ struct PrivacyView: View {
     @EnvironmentObject var account: Account
     @State private var sub: Sub?
     @State private var showChatLockCode = false
+    @ObservedObject private var appLock = AppLock.shared
 
     enum Sub: Hashable, Identifiable {
-        case photo, groups, messages, calls, blocked
+        case photo, groups, messages, calls, blocked, appLock
         var id: Self { self }
     }
 
@@ -92,7 +101,8 @@ struct PrivacyView: View {
             }
             InfoSectionTitle(text: "App protection")
             InfoCard {
-                NavRow(title: "App lock", value: "Off")
+                NavRow(title: "App lock", value: appLock.enabled ? "On" : "Off") { sub = .appLock }
+                    .accessibilityIdentifier("privacy-applock")
                 ToggleRow(title: "Incognito keyboard",
                           note: "Ask your keyboard not to remember what you type in Coura (works with most keyboards)",
                           isOn: $incognito)
@@ -133,6 +143,7 @@ struct PrivacyView: View {
             case .messages: PrivacyChoiceView(kind: .messages) { _ in republishDirectory() }
             case .calls: PrivacyChoiceView(kind: .calls)
             case .blocked: BlockedContactsView()
+            case .appLock: AppLockSettingsView()
             }
         }
         .overlay { if showChatLockCode { ChatLockCodeDialog(onDismiss: { showChatLockCode = false }) } }
