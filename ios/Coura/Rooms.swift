@@ -127,41 +127,58 @@ struct RoomView: View {
             store.sweepRooms()
             if store.channel(channelId) == nil { dismiss() }
         }
-        .overlay {
-            if menu {
-                let canShare = ChannelCreator.isMine(channelId) || c?.share == true
-                DropdownMenuView(items: [("info", "Room info")] + (canShare ? [("share", "Share the link")] : []) + [("mute", (c?.muted ?? false) ? "Unmute" : "Mute")]
-                                 + (ChannelCreator.isMine(channelId) ? [("approve", "Approve new participants")] : [])
-                                 + [("clear", "Clear content")]
-                                 + (ChannelCreator.isMine(channelId) ? [("destroy", "Destroy the room now")] : [("leave", "Leave the room")]),
-                                 danger: ["leave", "destroy"], onClose: { menu = false }) { id in
-                    menu = false
-                    if id == "share" { sharing = ChannelCreator.permanentLink(channelId) }
-                    if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
-                    if id == "approve" { let on = ChannelCreator.own(channelId)?.approve != true; if on { Toast.shared.show("Nobody joins the room until you accept them.") }; Task { await ChannelCreator.setApproval(channelId, on: on) } }
-                    if id == "leave" { confirmLeave = true }
-                    if id == "info" { showRoomInfo = true }
-                    if id == "clear", var ch = c { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
-                    if id == "destroy" { confirmDestroy = true }
-                }
-            }
-            if confirmDestroy {
-                DeleteConfirmDialog(title: "Destroy the room now", message: "The room and all its messages will be destroyed for everyone, now. This cannot be undone.",
-                                    confirmLabel: "Destroy", onCancel: { confirmDestroy = false }) {
-                    confirmDestroy = false
-                    Task { await ChannelCreator.closeChannel(channelId); dismiss() }
-                }
-            }
-            if confirmLeave {
-                DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
-                    confirmLeave = false
-                    Task { await ChannelEngine.leave(channelId) }
-                    dismiss()
-                }
-            }
-        }
+        .overlay { overlays(c) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
+        }
+    }
+
+    // The room's menu (Android's): info, share, mute, approval, clear, destroy (creator) or leave.
+    private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
+        let mine = ChannelCreator.isMine(channelId)
+        var items: [(String, String)] = [("info", "Room info")]
+        if mine || c?.share == true { items.append(("share", "Share the link")) }
+        items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
+        if mine { items.append(("approve", "Approve new participants")) }
+        items.append(("clear", "Clear content"))
+        items.append(mine ? ("destroy", "Destroy the room now") : ("leave", "Leave the room"))
+        return items
+    }
+
+    private func pick(_ id: String, _ c: ChannelRec?) {
+        menu = false
+        switch id {
+        case "share": sharing = ChannelCreator.permanentLink(channelId)
+        case "mute": if var ch = c { ch.muted.toggle(); store.upsert(ch) }
+        case "approve":
+            let on = ChannelCreator.own(channelId)?.approve != true
+            if on { Toast.shared.show("Nobody joins the room until you accept them.") }
+            Task { await ChannelCreator.setApproval(channelId, on: on) }
+        case "leave": confirmLeave = true
+        case "info": showRoomInfo = true
+        case "clear": if var ch = c { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
+        case "destroy": confirmDestroy = true
+        default: break
+        }
+    }
+
+    @ViewBuilder private func overlays(_ c: ChannelRec?) -> some View {
+        if menu {
+            DropdownMenuView(items: menuItems(c), danger: ["leave", "destroy"], onClose: { menu = false }) { id in pick(id, c) }
+        }
+        if confirmDestroy {
+            DeleteConfirmDialog(title: "Destroy the room now", message: "The room and all its messages will be destroyed for everyone, now. This cannot be undone.",
+                                confirmLabel: "Destroy", onCancel: { confirmDestroy = false }) {
+                confirmDestroy = false
+                Task { await ChannelCreator.closeChannel(channelId); dismiss() }
+            }
+        }
+        if confirmLeave {
+            DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+                confirmLeave = false
+                Task { await ChannelEngine.leave(channelId) }
+                dismiss()
+            }
         }
     }
 
