@@ -39,6 +39,8 @@ struct MainView: View {
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count + groups.groups.filter { $0.unread > 0 }.count) { tab = $0 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
+            // The keyboard covers the bottom bar, as on Android, instead of pushing it up.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .overlay {
                 if showMenu {
                     OverflowMenu(tab: tab, onClose: { showMenu = false }, onSelect: menuAction)
