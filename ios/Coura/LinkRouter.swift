@@ -61,6 +61,8 @@ final class CallLinkSignals: ObservableObject {
     @Published var openChat: String?
     // A one-time link waiting for "Connect" (Android InviteUi.pendingDeepLink).
     @Published var pendingInvite: String?
+    // A channel link waiting for its join screen.
+    @Published var pendingChannel: String?
     private var pendingHosts: [String: String] = [:]
 
     func open(_ url: URL) { open(url.absoluteString) }
@@ -73,6 +75,10 @@ final class CallLinkSignals: ObservableObject {
         }
         if CouraLink.isType(raw, "call") { openCall(raw); return }
         if CouraLink.isType(raw, "invite") { pendingInvite = raw; return }
+        // Channel links carry everything after "#" (CHANNELS §3.2).
+        if raw.lowercased().hasPrefix("https://link.courachat.org/channel#") || raw.lowercased().hasPrefix("coura://channel") {
+            pendingChannel = raw; return
+        }
         if let u = URL(string: raw), u.scheme == "https" || u.scheme == "http" { UIApplication.shared.open(u) }
     }
 

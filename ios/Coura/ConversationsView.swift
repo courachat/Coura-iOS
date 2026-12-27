@@ -25,7 +25,7 @@ struct MainView: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats, recoveryHub, recoveryCode, channel(String) }
     @State private var path: [Route] = []
 
     var body: some View {
@@ -65,7 +65,8 @@ struct MainView: View {
                                                  selected: $contactSelected, query: query)
                     case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
                     default:
-                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) }, query: query,
+                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) },
+                                         onOpenChannel: { path.append(.channel($0)) }, query: query,
                                          selected: $convSelected, onSecretCode: {
                             query = ""; searching = false
                             lock.revealed = true
@@ -115,11 +116,22 @@ struct MainView: View {
             // Leaving the locked chats screen (or the app) hides them again.
             .onChange(of: path) { _, p in if !p.contains(.lockedChats) { lock.revealed = false } }
             // An "add" link opens that ID's conversation.
+            // A channel link: its join screen first (CHANNELS §6), then the channel.
+            .fullScreenCover(isPresented: Binding(get: { linkSignals.pendingChannel != nil }, set: { if !$0 { linkSignals.pendingChannel = nil } })) {
+                if let link = linkSignals.pendingChannel {
+                    JoinChannelView(link: link) { id in
+                        linkSignals.pendingChannel = nil
+                        if let id { path = [.channel(id)] }
+                    }
+                }
+            }
             .onChange(of: linkSignals.openChat) { _, id in
                 guard let id else { return }
                 linkSignals.openChat = nil
                 // A group (from its notification) or a person.
-                if groups.group(id) != nil { path = [.group(id)] } else if id != account.couraId { path = [.chat(id)] }
+                if groups.group(id) != nil { path = [.group(id)] }
+                else if ChannelStore.shared.channel(id) != nil { path = [.channel(id)] }
+                else if id != account.couraId { path = [.chat(id)] }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background && lock.revealed { lock.revealed = false; path.removeAll() }
@@ -163,6 +175,7 @@ struct MainView: View {
                 case .help: HelpView()
                 case .recoveryHub: RecoveryHubView(onOpenCode: { path.append(.recoveryCode) }, onOpenBackup: {})
                 case .recoveryCode: RecoveryCodeView()
+                case .channel(let id): ChannelView(channelId: id)
                 case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                 }
             }
@@ -299,6 +312,8 @@ struct ConversationList: View {
     @ObservedObject var lock = ChatLock.shared
     let onOpen: (String) -> Void
     var onOpenGroup: (String) -> Void = { _ in }
+    var onOpenChannel: (String) -> Void = { _ in }
+    @ObservedObject private var channelStore = ChannelStore.shared
     var query = ""
     // Long press selects (Android selectedIds); while something is selected a tap selects too.
     @Binding var selected: Set<String>
@@ -318,14 +333,17 @@ struct ConversationList: View {
                 || c.lastText.localizedCaseInsensitiveContains(q)
         case .group(let g):
             return g.name.localizedCaseInsensitiveContains(q) || preview(g).localizedCaseInsensitiveContains(q)
+        case .channel(let c):
+            return c.name.localizedCaseInsensitiveContains(q) || c.lastPreview.localizedCaseInsensitiveContains(q)
         }
     }
 
     private enum Item: Identifiable {
-        case chat(ChatStore.Conversation), group(GroupStore.Group)
-        var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id } }
-        var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs } }
-        var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned } }
+        case chat(ChatStore.Conversation), group(GroupStore.Group), channel(ChannelRec)
+        var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id; case .channel(let c): return c.id } }
+        var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs; case .channel(let c): return c.lastActivity * 1000 } }
+        var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned; case .channel: return false } }
+        var isChannel: Bool { if case .channel = self { return true } else { return false } }
     }
 
     private func toggle(_ id: String) {
@@ -349,12 +367,15 @@ struct ConversationList: View {
 
     var body: some View {
         // Pinned first, then the most recent (Android: pinned desc, then rawTs desc).
-        let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) })
+        let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }
+                              + (lockedView ? [] : channelStore.channels.map { Item.channel($0) }))
             .filter { lock.isLocked($0.id) == lockedView }
             .sorted { $0.pinned != $1.pinned ? $0.pinned : $0.ts > $1.ts }
         let groupCount = all.filter { if case .group = $0 { return true } else { return false } }.count
-        let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all).filter(matches)
-        content(all: all, shown: shown, groupCount: groupCount)
+        let channelCount = all.filter(\.isChannel).count
+        let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } }
+                     : filter == "channels" ? all.filter(\.isChannel) : all).filter(matches)
+        content(all: all, shown: shown, groupCount: groupCount, channelCount: channelCount)
             .task(id: query) {
                 // The secret code in the search opens the locked chats; nothing shows while it is typed.
                 let q = query.trimmingCharacters(in: .whitespaces)
@@ -366,7 +387,7 @@ struct ConversationList: View {
     }
 
     @ViewBuilder
-    private func content(all: [Item], shown: [Item], groupCount: Int) -> some View {
+    private func content(all: [Item], shown: [Item], groupCount: Int, channelCount: Int = 0) -> some View {
         if all.isEmpty {
             VStack(spacing: 0) {
                 Image("ic_chats").renderingMode(.template)
@@ -380,12 +401,18 @@ struct ConversationList: View {
         } else {
             VStack(spacing: 0) {
                 // The chips only once there is something to sort: a group (Android hides the row otherwise).
-                if groupCount > 0 {
+                if groupCount > 0 || channelCount > 0 {
                     HStack(spacing: 8) {
                         FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
-                        FilterChip(label: "Groups", count: groupCount, selected: filter == "groups")
-                            .onTapGesture { filter = "groups" }
-                            .accessibilityIdentifier("chip-groups")
+                        if groupCount > 0 {
+                            FilterChip(label: "Groups", count: groupCount, selected: filter == "groups")
+                                .onTapGesture { filter = "groups" }
+                                .accessibilityIdentifier("chip-groups")
+                        }
+                        if channelCount > 0 {
+                            FilterChip(label: "Channels", count: channelCount, selected: filter == "channels")
+                                .onTapGesture { filter = "channels" }
+                        }
                         Spacer()
                     }
                     .padding(.horizontal, 16).padding(.vertical, 6)
@@ -410,6 +437,11 @@ struct ConversationList: View {
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityIdentifier("group-\(g.name)")
+                            case .channel(let ch):
+                                ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread),
+                                                preview: ch.lastPreview, ts: ch.lastActivity * 1000, muted: ch.muted)
+                                    .onTapGesture { onOpenChannel(ch.id) }
+                                    .accessibilityIdentifier("channel-\(ch.name)")
                             }
                         }
                     }

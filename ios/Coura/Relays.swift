@@ -14,6 +14,10 @@ final class RelayPool {
     ]
 
     private let session = URLSession(configuration: .default)
+    // A channel lives on its own relays (CHANNELS §3.5); nil: the user's.
+    private let only: [String]?
+    init(relays: [String]? = nil) { only = relays }
+    private var targets: [String] { only ?? RelaySettings.active }
 
     // Sends an event to every relay and counts those answering OK true, waiting at most `timeout`
     // seconds per relay. One short-lived connection per relay for now.
@@ -22,7 +26,7 @@ final class RelayPool {
               let message = try? JSONSerialization.data(withJSONObject: ["EVENT", eventJson]),
               let text = String(data: message, encoding: .utf8) else { return 0 }
         return await withTaskGroup(of: Bool.self) { group in
-            for relay in RelaySettings.active {
+            for relay in self.targets {
                 group.addTask { await self.publishOne(relay: relay, text: text, eventId: eventId, timeout: timeout) }
             }
             var ok = 0
@@ -63,7 +67,7 @@ extension RelayPool {
         guard let req = try? JSONSerialization.data(withJSONObject: ["REQ", String(subId), filter]),
               let text = String(data: req, encoding: .utf8) else { return [] }
         let lists = await withTaskGroup(of: [[String: Any]].self) { group in
-            for relay in RelaySettings.active {
+            for relay in self.targets {
                 group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
             }
             var all: [[String: Any]] = []

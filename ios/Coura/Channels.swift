@@ -1,0 +1,531 @@
+import SwiftUI
+import CryptoKit
+
+// Broadcast channels, reader side (CHANNELS.md, Android ChannelManager): a link opens the channel
+// with the keys its link item carries, the join packet makes this account a member in the
+// background, the posts are read under the weekly tags of each key generation, and the creator's
+// private channel brings the welcome, new keys or a refusal. Posting, comments, administrators and
+// private messages with the creator come later.
+struct ChannelKey: Codable, Equatable { var g: Int; var key: Data; var from: Int64 }
+
+struct ChannelPost: Codable, Identifiable, Equatable {
+    let id: String
+    var text: String
+    var files: [Attachment]
+    let ts: Int64            // seconds
+    var editedAt: Int64?
+    var deleted = false
+}
+
+struct ChannelRec: Codable, Identifiable, Equatable {
+    let id: String                     // channel_pk hex
+    var name: String
+    var about = ""
+    var memberSk: Data
+    var memberPk: String
+    var keys: [ChannelKey]
+    var relays: [String]               // empty: the COURA relays
+    var joinState = "pending"          // pending | member | refused
+    var since: Int64 = 0
+    var metaAt: Int64 = 0
+    var retention = 3
+    var posts: [ChannelPost] = []
+    var unread = 0
+    var muted = false
+    var createdAt: Int64
+    var lastSync: Int64 = 0
+    var lastActivity: Int64 { posts.filter { !$0.deleted }.map(\.ts).max() ?? createdAt }
+    var lastPreview: String {
+        guard let p = posts.filter({ !$0.deleted }).max(by: { $0.ts < $1.ts }) else { return "" }
+        return p.text.isEmpty ? (p.files.first?.preview ?? "") : p.text
+    }
+}
+
+@MainActor
+final class ChannelStore: ObservableObject {
+    static let shared = ChannelStore()
+    @Published private(set) var channels: [ChannelRec] = []
+    private var url: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("channels.json") }
+
+    init() {
+        if let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode([ChannelRec].self, from: d) { channels = c }
+    }
+    func save() {
+        if let d = try? JSONEncoder().encode(channels) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+    func reset() { channels = []; save() }
+    func channel(_ id: String) -> ChannelRec? { channels.first { $0.id == id } }
+    func upsert(_ c: ChannelRec) {
+        if let i = channels.firstIndex(where: { $0.id == c.id }) { channels[i] = c } else { channels.append(c) }
+        save()
+    }
+    func remove(_ id: String) { channels.removeAll { $0.id == id }; save() }
+    func markRead(_ id: String) { if var c = channel(id), c.unread > 0 { c.unread = 0; upsert(c) } }
+}
+
+@MainActor
+enum ChannelEngine {
+    static let day: Int64 = 86_400
+    static let metaTtl: Int64 = 30 * 86_400
+
+    enum Refusal { case invalid, expired, used, closed, blocked, notFound }
+    struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool }
+
+    static func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
+
+    private static func pool(_ relays: [String]) -> RelayPool {
+        RelayPool(relays: relays.isEmpty ? RelayPool.defaultRelays : Array(relays.prefix(5)))
+    }
+
+    // The latest link item under the link's join tag (§3.4), the channel's own first.
+    private static func linkItem(_ link: ChannelLinkFfi) async -> [String: Any]? {
+        guard let joinTag = try? couraChannelJoinTag(invitePkHex: link.invitePkHex),
+              let linkKey = try? couraChannelLinkKey(invitePkHex: link.invitePkHex) else { return nil }
+        let events = await pool(link.relays).query(["kinds": [1059], "#h": [joinTag], "limit": 200])
+        var items: [(signer: String, at: UInt64, item: [String: Any])] = []
+        for e in events {
+            guard let ev = try? couraEventFromJson(json: jsonString(e)),
+                  let inner = try? couraChannelUnwrap(outer: ev, convKey: linkKey),
+                  let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
+                  item["t"] as? String == "link" else { continue }
+            items.append((inner.pubkey, inner.createdAt, item))
+        }
+        // The channel's own latest item wins; else the latest one (an administrator's link).
+        let own = items.filter { $0.signer == link.channelPkHex }
+        return (own.isEmpty ? items : own).max(by: { $0.at < $1.at })?.item
+    }
+
+    private static func refusal(_ link: ChannelLinkFfi, _ item: [String: Any]?, member: String) -> Refusal? {
+        guard let item else { return .notFound }
+        if item["closed"] as? Bool == true { return .closed }
+        if ((item["blocked"] as? [String]) ?? []).contains(member) || ((item["removed"] as? [String]) ?? []).contains(member) { return .blocked }
+        if item["single"] as? Bool == true, item["used"] as? Bool == true { return .used }
+        return nil
+    }
+
+    static func message(_ r: Refusal) -> LocalizedStringKey {
+        switch r {
+        case .invalid: return "This channel link is not valid."
+        case .expired: return "This channel link has expired."
+        case .used: return "This channel link was already used."
+        case .closed: return "This channel link was closed."
+        case .blocked: return "You no longer have access to this channel."
+        case .notFound: return "This channel could not be reached. Try again later."
+        }
+    }
+
+    // What the join screen shows (§6); nothing sent, nothing stored.
+    static func preview(_ raw: String, accountSk: Data) async -> Result<Preview, RefusalBox> {
+        guard let link = try? couraChannelLinkParse(linkOrToken: raw) else { return .failure(RefusalBox(.invalid, nil)) }
+        if link.expiresAt != 0, Int64(link.expiresAt) < now() { return .failure(RefusalBox(.expired, link.name)) }
+        guard let member = try? couraChannelMemberKeypair(accountSk: accountSk, channelPkHex: link.channelPkHex) else { return .failure(RefusalBox(.invalid, link.name)) }
+        let item = await linkItem(link)
+        if let r = refusal(link, item, member: member.publicHex) { return .failure(RefusalBox(r, link.name)) }
+        let p = item?["preview"] as? [String: Any]
+        return .success(Preview(channelId: link.channelPkHex, name: (p?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? link.name,
+                                about: p?["about"] as? String ?? "", approval: item?["approval"] as? Bool ?? false,
+                                subscribers: (p?["subscribers"] as? NSNumber)?.intValue,
+                                creatorRelays: !((item?["relays"] as? [String]) ?? link.relays).isEmpty))
+    }
+    struct RefusalBox: Error { let reason: Refusal; let name: String?; init(_ r: Refusal, _ n: String?) { reason = r; name = n } }
+
+    // "Join" (§3.4, §6): the channel opens with the link item's keys, the join packet goes out after.
+    static func join(_ raw: String, accountSk: Data) async -> Refusal? {
+        guard let link = try? couraChannelLinkParse(linkOrToken: raw) else { return .invalid }
+        let store = ChannelStore.shared
+        if store.channel(link.channelPkHex)?.joinState == "member" { return nil }
+        guard let member = try? couraChannelMemberKeypair(accountSk: accountSk, channelPkHex: link.channelPkHex) else { return .invalid }
+        let item = await linkItem(link)
+        if let r = refusal(link, item, member: member.publicHex) { return r }
+        var keys: [ChannelKey] = []
+        for k in (item?["keys"] as? [[String: Any]]) ?? [] {
+            if let g = (k["g"] as? NSNumber)?.intValue, let hex = k["key"] as? String, let d = Data(hexString: hex) {
+                keys.append(ChannelKey(g: g, key: d, from: (k["from"] as? NSNumber)?.int64Value ?? 0))
+            }
+        }
+        var c = store.channel(link.channelPkHex) ?? ChannelRec(id: link.channelPkHex, name: link.name, memberSk: member.secret,
+                                                                memberPk: member.publicHex, keys: [], relays: [], createdAt: now())
+        for k in keys where !c.keys.contains(where: { $0.g == k.g }) { c.keys.append(k) }
+        c.relays = (item?["relays"] as? [String]) ?? link.relays
+        if c.joinState == "refused" { c.joinState = "pending" }
+        store.upsert(c)
+        await sync(c.id)
+        // The join packet: a sealed proof of the pseudonym, from a throwaway key (§6).
+        if let sealed = try? couraChannelSealJoin(invitePkHex: link.invitePkHex, memberSk: member.secret, ts: UInt64(now())),
+           let joinTag = try? couraChannelJoinTag(invitePkHex: link.invitePkHex) {
+            let throwaway = couraChannelRandomKeypair()
+            let t = UInt64(now())
+            if let ev = try? couraSignEvent(pubkeyHex: throwaway.publicHex, createdAt: t, kind: 1059,
+                                            tags: [["h", joinTag], ["expiration", String(t + UInt64(metaTtl))]],
+                                            content: sealed, privkey: throwaway.secret) {
+                _ = await pool(link.relays).publish(Publisher.eventJson(ev))
+            }
+        }
+        return nil
+    }
+
+    // Leaving: the leave packet to the creator, then the channel goes from this phone (§6).
+    static func leave(_ id: String) async {
+        guard let c = ChannelStore.shared.channel(id) else { return }
+        ChannelStore.shared.remove(id)
+        guard let current = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: current.key),
+              let sealed = try? couraChannelSealLeave(channelPkHex: id, memberSk: c.memberSk, ts: UInt64(now())) else { return }
+        let epoch = couraChannelEpoch(timeSecs: UInt64(now()))
+        var mac = Data("COURA-CHANNEL-LEAVE-V1".utf8)
+        withUnsafeBytes(of: epoch.bigEndian) { mac.append(contentsOf: $0) }
+        let tag = hmacHex(key: ck.tagKey, data: mac)
+        let throwaway = couraChannelRandomKeypair()
+        let t = UInt64(now())
+        if let ev = try? couraSignEvent(pubkeyHex: throwaway.publicHex, createdAt: t, kind: 1059,
+                                        tags: [["h", tag], ["expiration", String(t + UInt64(metaTtl))]], content: sealed, privkey: throwaway.secret) {
+            _ = await pool(c.relays).publish(Publisher.eventJson(ev))
+        }
+    }
+
+    // Everything new: the creator's private items (keys, refusal), then the posts (§8).
+    static func sync(_ id: String) async {
+        await syncMember(id)
+        await syncPosts(id)
+    }
+
+    private static func syncMember(_ id: String) async {
+        guard var c = ChannelStore.shared.channel(id), let conv = try? couraChannelMemberConv(ownSk: c.memberSk, otherPkHex: id) else { return }
+        let epochNow = couraChannelEpoch(timeSecs: UInt64(now()))
+        let from = couraChannelEpoch(timeSecs: UInt64(max(c.createdAt, c.lastSync - 3 * day))) - 1
+        let tags = (from...(epochNow + 1)).compactMap { try? couraChannelMemberTag(memberConv: conv, epoch: $0) }
+        var events: [[String: Any]] = []
+        for chunk in stride(from: 0, to: tags.count, by: 20) {
+            events += await pool(c.relays).query(["kinds": [1059], "#h": Array(tags[chunk..<min(chunk + 20, tags.count)]), "limit": 200])
+        }
+        var pq: Data? = UserDefaults.standard.data(forKey: "coura.channelPq." + id)
+        for e in events.sorted(by: { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }) {
+            guard let ev = try? couraEventFromJson(json: jsonString(e)) else { continue }
+            // welcome / refused carry the Kyber ciphertext: the hybrid key comes from it (§2.4).
+            if let ct = try? couraChannelOuterKemCt(outer: ev), !ct.isEmpty,
+               let key = try? couraChannelMemberDecapsulate(memberSk: c.memberSk, channelPkHex: id, kemCt: ct) {
+                pq = key
+                UserDefaults.standard.set(key, forKey: "coura.channelPq." + id)
+            }
+            guard let key = pq, let inner = try? couraChannelUnwrap(outer: ev, convKey: key), inner.pubkey == id,
+                  let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
+            switch item["t"] as? String {
+            case "welcome", "keys":
+                for k in (item["keys"] as? [[String: Any]]) ?? [] {
+                    if let g = (k["g"] as? NSNumber)?.intValue, let hex = k["key"] as? String, let d = Data(hexString: hex), !c.keys.contains(where: { $0.g == g }) {
+                        c.keys.append(ChannelKey(g: g, key: d, from: (k["from"] as? NSNumber)?.int64Value ?? 0))
+                    }
+                }
+                if item["t"] as? String == "welcome" { c.joinState = "member" }
+            case "refused": c.joinState = "refused"
+            case "removed", "closed":
+                ChannelStore.shared.remove(id); return
+            default: break
+            }
+        }
+        ChannelStore.shared.upsert(c)
+    }
+
+    private static func syncPosts(_ id: String) async {
+        guard var c = ChannelStore.shared.channel(id), !c.keys.isEmpty else { return }
+        let nowT = now()
+        let windowStart = c.lastSync > 0 ? c.lastSync - 3 * day : max(c.since > 0 ? c.since : c.createdAt - 365 * day, nowT - 365 * day)
+        let keys = c.keys.sorted { $0.from < $1.from }
+        let epochNow = couraChannelEpoch(timeSecs: UInt64(nowT))
+        var tagToKey: [String: Data] = [:]
+        var tagAuthors: [String: String] = [:]
+        for (i, k) in keys.enumerated() {
+            guard let ck = try? couraChannelContentKeys(contentKey: k.key) else { continue }
+            let first = couraChannelEpoch(timeSecs: UInt64(max(windowStart, k.from))) - 1
+            let last = i + 1 < keys.count ? couraChannelEpoch(timeSecs: UInt64(keys[i + 1].from)) + 1 : epochNow + 1
+            guard first <= last else { continue }
+            for e in first...last {
+                guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: e) else { continue }
+                tagToKey[tag] = ck.encKey
+                // Only the channel's weekly outer key writes there (§4.2b).
+                tagAuthors[tag] = try? couraChannelStaffOuterPubkey(staffPkHex: id, tagKey: ck.tagKey, epoch: e)
+            }
+        }
+        let tags = Array(tagToKey.keys)
+        var events: [[String: Any]] = []
+        for chunk in stride(from: 0, to: tags.count, by: 10) {
+            let part = Array(tags[chunk..<min(chunk + 10, tags.count)])
+            var f: [String: Any] = ["kinds": [1059], "#h": part, "limit": 500]
+            let authors = part.compactMap { tagAuthors[$0] }
+            if !authors.isEmpty { f["authors"] = authors }
+            events += await pool(c.relays).query(f, timeout: 8)
+        }
+        var inners: [Event] = []
+        for e in events {
+            guard let tag = (e["tags"] as? [[String]])?.first(where: { $0.first == "h" && $0.count > 1 })?[1], let key = tagToKey[tag],
+                  let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: key),
+                  inner.pubkey == id, Int64(inner.createdAt) <= nowT + day else { continue }
+            inners.append(inner)
+        }
+        // meta first, then posts, then what refers to them; by time.
+        func rank(_ e: Event) -> Int { e.content.contains("\"t\":\"meta\"") ? 0 : e.content.contains("\"t\":\"post\"") ? 1 : 2 }
+        var added = 0
+        for inner in inners.sorted(by: { (rank($0), $0.createdAt) < (rank($1), $1.createdAt) }) {
+            guard let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
+            let at = Int64(inner.createdAt)
+            switch item["t"] as? String {
+            case "meta":
+                guard at >= c.metaAt else { continue }
+                c.metaAt = at
+                c.name = (item["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) } ?? c.name
+                c.about = String((item["about"] as? String ?? "").prefix(512))
+                c.retention = (item["retention"] as? NSNumber)?.intValue ?? c.retention
+                c.since = (item["since"] as? NSNumber)?.int64Value ?? c.since
+                if let r = item["relays"] as? [String] { c.relays = r }
+                if item["closed"] as? Bool == true { ChannelStore.shared.remove(id); return }
+            case "post":
+                guard !c.posts.contains(where: { $0.id == inner.id }) else { continue }
+                let text = String((item["text"] as? String ?? "").prefix(4096))
+                let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
+                guard !text.isEmpty || !files.isEmpty else { continue }
+                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at))
+                if c.lastSync > 0 { c.unread += 1 }
+                added += 1
+            case "edit":
+                guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }),
+                      (c.posts[i].editedAt ?? 0) < at, !c.posts[i].deleted else { continue }
+                c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(4096))
+                if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
+                c.posts[i].editedAt = at
+            case "delete":
+                guard let target = item["target"] as? String, let i = c.posts.firstIndex(where: { $0.id == target }) else { continue }
+                c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
+            default: break
+            }
+        }
+        c.posts.sort { $0.ts < $1.ts }
+        c.lastSync = nowT
+        ChannelStore.shared.upsert(c)
+        if added > 0, !c.muted, let last = c.posts.last(where: { !$0.deleted }) {
+            Notifier.shared.message(conversation: id, sender: c.name, text: last.text.isEmpty ? (last.files.first?.preview ?? "") : last.text, muted: c.muted)
+        }
+    }
+
+    // A post's file reference (§5.1) as an attachment: https and a key only.
+    private static func attachment(_ f: [String: Any]) -> Attachment? {
+        guard let url = f["url"] as? String, url.hasPrefix("https://"), let key = f["key"] as? String, !key.isEmpty else { return nil }
+        let type = f["type"] as? String ?? "file"
+        let name = ((f["name"] as? String) ?? "file").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+        return Attachment(kind: ["image", "video", "audio", "audiofile"].contains(type) ? type : "file", name: name,
+                          mime: f["mime"] as? String ?? "application/octet-stream", size: (f["size"] as? NSNumber)?.int64Value ?? 0,
+                          url: url, key: key, inline: nil, local: nil, duration: (f["dur"] as? NSNumber)?.intValue,
+                          width: (f["w"] as? NSNumber)?.intValue, height: (f["h"] as? NSNumber)?.intValue)
+    }
+
+    private static func hmacHex(key: Data, data: Data) -> String {
+        HMAC<SHA256>.authenticationCode(for: data, using: SymmetricKey(data: key)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// The join screen (Android JoinChannelScreen): the channel's name, description and subscribers from
+// its link, then Cancel / Join; or why the link cannot be used.
+struct JoinChannelView: View {
+    let link: String
+    let onClose: (String?) -> Void
+    @EnvironmentObject var account: Account
+    @State private var preview: ChannelEngine.Preview?
+    @State private var refused: ChannelEngine.RefusalBox?
+    @State private var joining = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            if let p = preview {
+                channelAvatar(p.name, 104)
+                Text(p.name).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center).padding(.top, 18)
+                Text(p.subscribers.map { $0 == 1 ? "1 subscriber" : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
+                     ?? String(localized: "Channel", bundle: AppLanguage.bundle))
+                    .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                if !p.about.isEmpty {
+                    Text(p.about).font(roboto(15)).foregroundStyle(Palette.textWhite.opacity(0.8)).multilineTextAlignment(.center).padding(.top, 14)
+                }
+                if p.creatorRelays {
+                    Text("This channel uses relays chosen by its creator.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                        .multilineTextAlignment(.center).padding(.top, 14)
+                }
+            } else if let r = refused {
+                channelAvatar(r.name ?? "", 104)
+                if let n = r.name { Text(n).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 18) }
+                Text(ChannelEngine.message(r.reason)).font(roboto(15)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 14)
+            } else {
+                ProgressView().tint(Palette.accentBlue).scaleEffect(1.3)
+                Text("Opening the channel…").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 14)
+            }
+            Spacer()
+            if let p = preview {
+                HStack(spacing: 10) {
+                    button("Cancel", fill: Palette.surfaceBg2, ink: Palette.textWhite) { onClose(nil) }
+                    button(p.approval ? "Ask to join" : "Join", fill: Palette.accentBlue, ink: .white) { join() }
+                        .accessibilityIdentifier("joinChannel")
+                }
+            } else {
+                button(refused == nil ? "Cancel" : "Close", fill: Palette.surfaceBg2, ink: Palette.textWhite) { onClose(nil) }
+            }
+        }
+        .padding(.horizontal, 24).padding(.vertical, 16)
+        .background(Palette.bgDark.ignoresSafeArea())
+        .task {
+            guard let sk = account.privateKey() else { return }
+            if let id = (try? couraChannelLinkParse(linkOrToken: link))?.channelPkHex, ChannelStore.shared.channel(id)?.joinState == "member" {
+                onClose(id); return
+            }
+            switch await ChannelEngine.preview(link, accountSk: sk) {
+            case .success(let p): preview = p
+            case .failure(let r): refused = r
+            }
+        }
+    }
+
+    private func join() {
+        guard let sk = account.privateKey(), let p = preview else { return }
+        joining = true
+        Task {
+            if let r = await ChannelEngine.join(link, accountSk: sk) { refused = ChannelEngine.RefusalBox(r, p.name); preview = nil; joining = false }
+            else { onClose(p.channelId) }
+        }
+    }
+
+    private func button(_ label: LocalizedStringKey, fill: Color, ink: Color, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Group { if joining && fill == Palette.accentBlue { ProgressView().tint(.white) } else { Text(label).font(roboto(15, .semibold)) } }
+                .foregroundStyle(ink).frame(maxWidth: .infinity).frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: 14).fill(fill))
+        }
+        .buttonStyle(.plain).disabled(joining)
+    }
+}
+
+// A channel's round picture: its colored initial (the picture itself comes later).
+func channelAvatar(_ name: String, _ size: CGFloat) -> some View {
+    ZStack {
+        Circle().fill(Palette.accentBlue.opacity(0.18))
+        Text(String(name.prefix(1)).uppercased()).font(roboto(size * 0.4, .bold)).foregroundStyle(Palette.accentBlue)
+    }
+    .frame(width: size, height: size)
+}
+
+// A channel (Android ChannelScreen, reader): header, then its posts as bubbles on the channel
+// background; no writing bar for a reader.
+struct ChannelView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var menu = false
+    @State private var confirmLeave = false
+    @State private var viewing: Attachment?
+
+    var body: some View {
+        let c = store.channel(channelId)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                channelAvatar(c?.name ?? "", 40)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(c?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    Text(c?.joinState == "pending" ? "Waiting for approval…" : "Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                }
+                .padding(.leading, 12)
+                Spacer()
+                Button { menu = true } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 4)
+            .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+            Divider().overlay(Palette.border)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        let posts = (c?.posts ?? []).filter { !$0.deleted }
+                        if posts.isEmpty {
+                            Text("No recent posts. New ones will appear here.").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                                .frame(maxWidth: .infinity).padding(.top, 40)
+                        }
+                        ForEach(posts) { p in postBubble(p).id(p.id) }
+                    }
+                    .padding(12)
+                }
+                .onAppear { if let last = c?.posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                .refreshable { await ChannelEngine.sync(channelId) }
+            }
+            .background(ChatBackground().ignoresSafeArea())
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .task { store.markRead(channelId); Notifier.shared.openConversation = channelId; await ChannelEngine.sync(channelId) }
+        .onDisappear { if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil } }
+        .overlay {
+            if menu {
+                DropdownMenuView(items: [("mute", (c?.muted ?? false) ? "Unmute" : "Mute"), ("leave", "Leave channel")],
+                                 danger: ["leave"], onClose: { menu = false }) { id in
+                    menu = false
+                    if id == "mute", var ch = c { ch.muted.toggle(); store.upsert(ch) }
+                    if id == "leave" { confirmLeave = true }
+                }
+            }
+            if confirmLeave {
+                DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+                    confirmLeave = false
+                    Task { await ChannelEngine.leave(channelId) }
+                    dismiss()
+                }
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        }
+    }
+
+    private func postBubble(_ p: ChannelPost) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(p.files.enumerated()), id: \.offset) { i, f in
+                Button { open(p, i) } label: {
+                    HStack(spacing: 10) {
+                        FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                            Text(formatSize(f.size)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.top, 8)
+                }
+                .buttonStyle(.plain)
+            }
+            if !p.text.isEmpty {
+                Text(linkified(p.text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                    .padding(.horizontal, 12).padding(.top, 8)
+            }
+            HStack(spacing: 4) {
+                if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
+                Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 7).padding(.bottom, 3)
+        }
+        .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
+        .frame(maxWidth: 330, alignment: .leading)
+    }
+
+    // A file of a post: fetched, then a photo or a video opens here.
+    private func open(_ p: ChannelPost, _ i: Int) {
+        let f = p.files[i]
+        if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
+            if f.kind == "image" || f.kind == "video" { viewing = f }
+            return
+        }
+        let cid = channelId
+        MediaDownloads.shared.fetch(f, message: p.id + "-\(i)") { done in
+            guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), i < c.posts[pi].files.count else { return }
+            c.posts[pi].files[i] = done
+            ChannelStore.shared.upsert(c)
+            if done.kind == "image" || done.kind == "video" { viewing = done }
+        }
+    }
+}
