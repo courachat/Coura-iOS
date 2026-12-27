@@ -28,6 +28,7 @@ struct GroupInfoView: View {
     @State private var showVoice = false
     @State private var showAll = false
     @State private var confirmDelete = false
+    @State private var inviting = false
     private var amAdmin: Bool { groups.group(groupId)?.isAdmin(account.couraId ?? "") ?? false }
 
     private func name(_ id: String) -> String {
@@ -129,6 +130,8 @@ struct GroupInfoView: View {
                         InfoCard {
                             GroupActionRow(icon: "coura_person_add", label: "Add a member") { adding = true }
                                 .accessibilityIdentifier("group-add-member")
+                            Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
+                            GroupActionRow(icon: "ic_share_circles", label: "Invite via link or QR code") { inviting = true }
                         }
                     }
                     InfoSectionTitle(text: "Chat")
@@ -223,6 +226,7 @@ struct GroupInfoView: View {
                                  onForMe: { confirmClear = false; groups.clear(groupId) },
                                  onCancel: { confirmClear = false })
             }
+            if inviting { GroupInviteSheet(groupId: groupId, onClose: { inviting = false }) }
             if let m = selectedMember {
                 GroupMemberSheet(groupId: groupId, memberId: m, name: name(m), onMessage: { CallLinkSignals.shared.openChat = m },
                                  onClose: { selectedMember = nil })

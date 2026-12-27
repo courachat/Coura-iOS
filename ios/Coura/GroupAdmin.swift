@@ -132,6 +132,7 @@ enum GroupAdmin {
 
     // An administrator's instruction, applied only when its sender may give it.
     static func apply(_ type: String, from: String, payload: [String: Any], groups: GroupStore, chats: ChatStore, account: Account) {
+        if type.hasPrefix("group-join-") { GroupJoin.shared.handle(type, from: from, payload: payload); return }
         guard let gid = payload["groupId"] as? String, let g = groups.group(gid) else { return }
         let myId = account.couraId ?? ""
         switch type {

@@ -26,6 +26,7 @@ struct ContentView: View {
                 .overlay { CallOverlay() }
                 .overlay { GroupCallOverlay() }
                 .overlay { LinkOverlays() }
+                .overlay { GroupJoinOverlays() }
                 // COURA links opened from outside (coura://…) or tapped in a message.
                 .onOpenURL { CallLinkSignals.shared.open($0) }
                 .environment(\.openURL, OpenURLAction { url in
@@ -177,6 +178,8 @@ struct SessionRunner: ViewModifier {
                 CallEngine.shared.identity = (id, pub, sk, account.store)
                 CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
                 LinkEngine.shared.store = account.store
+                GroupJoin.shared.groups = groups
+                GroupJoin.shared.account = account
                 Notifier.shared.requestPermission()
                 GroupCallEngine.shared.identity = (id, pub, sk)
                 GroupCallEngine.shared.isContact = CallEngine.shared.isContact
@@ -254,7 +257,7 @@ struct SessionRunner: ViewModifier {
                     }
                     // Added to a group: Privacy → Groups (default "My contacts", a saved contact);
                     // updates of a group I am in always apply.
-                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || {
+                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || GroupJoin.shared.pending.contains(g.id) || {
                         switch PrivacyPrefs.groupPrivacy {
                         case "everyone": return true
                         case "nobody": return false
@@ -262,6 +265,11 @@ struct SessionRunner: ViewModifier {
                         }
                     }() {
                         let isNew = groups.group(g.id) == nil
+                        // A group I asked to join: open it once its info arrives.
+                        if GroupJoin.shared.pending.contains(g.id) {
+                            GroupJoin.shared.donePending(g.id)
+                            if GroupJoin.shared.waiting?.groupId == g.id { GroupJoin.shared.waiting = nil; CallLinkSignals.shared.openChat = g.id }
+                        }
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
                         // The administrators come only from the main one.
                         if g.from == g.adminId { groups.setAdmins(g.admins.filter { g.members.contains($0) }, group: g.id) }

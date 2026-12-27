@@ -48,7 +48,7 @@ final class GroupStore: ObservableObject {
         var lastTs: Int64 { messages.last?.ts ?? 0 }
     }
 
-    @Published private(set) var groups: [Group] = []
+    @Published var groups: [Group] = []
     private let url: URL
 
     init() {

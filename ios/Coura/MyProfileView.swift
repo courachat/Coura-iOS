@@ -259,13 +259,13 @@ private struct IdCopyRow: View {
 
 // Blue frame, white card, the QR code with COURA's logo in the middle, and the "Scan" caption.
 // My QR code as an image to send, on white so any scanner reads it.
-@MainActor private func renderQr(_ link: String) -> UIImage? {
+@MainActor func renderQr(_ link: String) -> UIImage? {
     let r = ImageRenderer(content: QrBox(link: link).padding(24).background(Color.white).environment(\.colorScheme, .light))
     r.scale = 3
     return r.uiImage
 }
 
-private struct QrBox: View {
+struct QrBox: View {
     let link: String?
     var body: some View {
         VStack(spacing: 0) {
