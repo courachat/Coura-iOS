@@ -499,6 +499,7 @@ struct ConversationRow: View {
     var pinned = false
     var isSelected = false
     @ObservedObject private var drafts = Drafts.shared
+    @ObservedObject private var mentionFlags = MentionFlags.shared
     // A channel whose name imitates COURA (not the official one).
     var unofficial = false
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
@@ -551,11 +552,17 @@ struct ConversationRow: View {
                 Text(formatTimestamp(ts ?? conv.lastTs))
                     .font(roboto(12))
                     .foregroundStyle(conv.unread > 0 ? Palette.accentBlue : Palette.textMuted)
+                HStack(spacing: 4) {
+                if mentionFlags.groups.contains(conv.id) {
+                    Text("@").font(roboto(12, .bold)).foregroundStyle(.white)
+                        .frame(width: 20, height: 20).background(Circle().fill(Palette.accentBlue))
+                }
                 if conv.unread > 0 {
-                    Text("\(conv.unread)")
+                    Text("\(conv.unread)"
                         .font(roboto(11, .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Palette.accentBlue))
+                }
                 }
             }
         }

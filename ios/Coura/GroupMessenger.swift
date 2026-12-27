@@ -55,8 +55,10 @@ enum GroupMessenger {
     // message of mine hands my key to everyone first. Returns true once one member got it.
     static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
                          me: Identity, relays: RelayPool, replyTo: String? = nil, poll: [String: Any]? = nil,
-                         preview: LinkPreview? = nil, ttl: Int64? = nil) async -> Bool {
+                         preview: LinkPreview? = nil, ttl: Int64? = nil, mentions: [(id: String, name: String)] = []) async -> Bool {
         var inner: [String: Any] = ["text": text, "senderId": me.id]
+        // Members mentioned with "@Name": notified even when the group is muted on their side.
+        if !mentions.isEmpty { inner["mentions"] = mentions.map { ["id": $0.id, "n": $0.name] } }
         if let ttl { inner["ttl"] = ttl; inner["deadline"] = ts + ttl * 1000 }
         if let preview { for (k, v) in preview.fields { inner[k] = v } }
         if let replyTo { inner["replyTo"] = replyTo }

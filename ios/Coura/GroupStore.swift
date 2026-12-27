@@ -21,6 +21,8 @@ final class GroupStore: ObservableObject {
         var expiresAt: Int64? = nil
         // A view-once message opened (by me if received, by a member if sent).
         var opened: Bool? = nil
+        // Who its author mentioned with "@Name" ({id, n}; id "*" for everyone).
+        var mentions: [[String: String]]? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex

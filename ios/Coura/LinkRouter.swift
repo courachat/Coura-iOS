@@ -380,5 +380,16 @@ func linkified(_ text: String, sent: Bool) -> AttributedString {
         out[a].underlineStyle = .single
         out[a].foregroundColor = sent ? .white : Palette.accentBlue
     }
+    let targets = MentionHighlight.targets
+    for r in mentionRanges(text, Array(targets.keys)) {
+        guard let a = Range(r, in: out) else { continue }
+        out[a].inlinePresentationIntent = .stronglyEmphasized
+        out[a].foregroundColor = sent ? .white : Palette.accentBlue
+        let name = String(text[r].dropFirst())
+        if let id = targets.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame })?.value,
+           id == MentionHighlight.selfId || (MentionHighlight.selfId != nil && id == mentionEveryoneId) {
+            out[a].backgroundColor = Palette.accentBlue.opacity(0.22)
+        }
+    }
     return out
 }

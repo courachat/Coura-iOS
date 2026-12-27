@@ -47,6 +47,29 @@ struct GroupChatView: View {
     var onLeft: () -> Void = {}
 
     // A member shows under the name this phone gave them, else their ID.
+    // Mentions: the members with the name this phone gives them (their id otherwise).
+    private var mentionMembers: [(id: String, name: String)] {
+        (groups.group(groupId)?.members ?? []).filter { $0 != account.couraId }.map { ($0, displayName($0)) }
+    }
+    // A received text with each "@Name" as this phone names that member.
+    private func shownText(_ m: GroupStore.Message) -> String {
+        guard !m.sent, let list = m.mentions, !list.isEmpty else { return m.text }
+        return localizeMentions(m.text, list, myId: account.couraId ?? "", myName: account.displayName,
+                                everyone: String(localized: "everyone", bundle: AppLanguage.bundle)) { id in
+            mentionMembers.first { $0.id == id }?.name
+        }
+    }
+
+    private func setMentionTargets() {
+        var t: [String: String] = [:]
+        for m in mentionMembers { t[m.name] = m.id }
+        if !account.displayName.isEmpty, let me = account.couraId { t[account.displayName] = me }
+        t[String(localized: "everyone", bundle: AppLanguage.bundle)] = mentionEveryoneId
+        MentionHighlight.targets = t
+        MentionHighlight.selfId = account.couraId
+        MentionFlags.shared.clear(groupId)
+    }
+
     private func displayName(_ id: String) -> String {
         if let c = chats.conversation(id), c.name != id { return c.name }
         return id
@@ -178,6 +201,7 @@ struct GroupChatView: View {
                 Text("Only admins can send messages").font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 14)
             } else {
+            MentionSuggestions(text: $draft, members: mentionMembers)
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
                      onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) },
@@ -202,8 +226,8 @@ struct GroupChatView: View {
             previewLoading = false
             pendingPreview = r?.0; pendingImage = r?.1
         }
-        .onAppear { groups.markRead(groupId); Notifier.shared.openConversation = groupId; Notifier.shared.clear(groupId); if draft.isEmpty { draft = Drafts.shared.text(groupId) } }
-        .onDisappear { if editTarget == nil { Drafts.shared.set(draft, for: groupId) }; if Notifier.shared.openConversation == groupId { Notifier.shared.openConversation = nil } }
+        .onAppear { setMentionTargets(); groups.markRead(groupId); Notifier.shared.openConversation = groupId; Notifier.shared.clear(groupId); if draft.isEmpty { draft = Drafts.shared.text(groupId) } }
+        .onDisappear { MentionHighlight.targets = [:]; MentionHighlight.selfId = nil; MentionFlags.shared.clear(groupId); if editTarget == nil { Drafts.shared.set(draft, for: groupId) }; if Notifier.shared.openConversation == groupId { Notifier.shared.openConversation = nil } }
         .overlay {
             if let m = pollCloseAsk {
                 DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
@@ -466,7 +490,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; return x }(),
+                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: shownText(m), ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; return x }(),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -612,9 +636,14 @@ struct GroupChatView: View {
                          expiresAt: ttl.map { ts + $0 * 1000 }), group: groupId)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members
+        // Who the text mentions: "@" and the name this phone gives them; "@everyone" for all.
+        let everyone = String(localized: "everyone", bundle: AppLanguage.bundle)
+        let mentions: [(id: String, name: String)] = text.contains("@")
+            ? (containsMention(text, everyone) ? [(mentionEveryoneId, everyone)] : []) + mentionMembers.filter { containsMention(text, $0.name) }
+            : []
         Task {
             let ok = await GroupMessenger.sendText(text, groupId: groupId, members: members, messageId: msgId, ts: ts,
-                                                   me: me, relays: RelayPool(), replyTo: replyTo, preview: preview, ttl: ttl)
+                                                   me: me, relays: RelayPool(), replyTo: replyTo, preview: preview, ttl: ttl, mentions: mentions)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: groupId)
         }
     }

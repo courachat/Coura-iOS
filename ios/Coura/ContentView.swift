@@ -325,11 +325,16 @@ struct SessionRunner: ViewModifier {
                         }
                         // A disappearing message already past its end is dropped on arrival.
                         if let end = m.expiresAt, end <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt),
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt, mentions: m.mentions),
                                    group: m.groupId)
+                        // Mentioned (me, or everyone): the "@" by the group until it is opened.
+                        let mentionsMe = (m.mentions ?? []).contains { $0["id"] == id || $0["id"] == mentionEveryoneId }
+                        if mentionsMe { MentionFlags.shared.set(m.groupId) }
                         let sender = chats.conversation(m.senderId).map { $0.name } ?? m.senderId
                         let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
-                        Notifier.shared.message(conversation: m.groupId, sender: sender, text: gBody, groupName: g.name, muted: g.isMuted)
+                        Notifier.shared.message(conversation: m.groupId, sender: sender,
+                                                text: mentionsMe ? "📣 " + String(localized: "New mention", bundle: AppLanguage.bundle) + "\n" + gBody : gBody,
+                                                groupName: g.name, muted: g.isMuted)
                         if let f = m.file {
                             let mid = m.id, gid = m.groupId
                             MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }

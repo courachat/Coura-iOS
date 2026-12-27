@@ -31,7 +31,7 @@ final class Inbox: ObservableObject {
         return (clearedBy, groupUpdates, wipeCommands)
     }
     struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String; var admins: [String] = [] }
-    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil; var preview: LinkPreview? = nil; var expiresAt: Int64? = nil }
+    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil; var preview: LinkPreview? = nil; var expiresAt: Int64? = nil; var mentions: [[String: String]]? = nil }
     // Group instructions from an administrator, checked when applied: settings, deletion, removals.
     private(set) var groupCommands: [(type: String, from: String, payload: [String: Any])] = []
     func takeGroupCommands() -> [(type: String, from: String, payload: [String: Any])] { defer { groupCommands = [] }; return groupCommands }
@@ -250,7 +250,10 @@ final class Inbox: ObservableObject {
         if let text = inner["text"] as? String {
             groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String,
                                               poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner),
-                                              expiresAt: Self.deadline(inner, ts: ts)))
+                                              expiresAt: Self.deadline(inner, ts: ts),
+                                              mentions: (inner["mentions"] as? [[String: Any]]).map { list in
+                                                  list.compactMap { o in (o["id"] as? String).flatMap { $0.isEmpty ? nil : ["id": $0, "n": String((o["n"] as? String ?? "").prefix(100))] } }
+                                              }))
         }
         return true
     }
