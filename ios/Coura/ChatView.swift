@@ -1000,6 +1000,8 @@ struct InputBar: View {
     var onVoice: (Data, Int) -> Void = { _, _ in }
     // The view-once switch (Android ViewOnceToggleBadge), in a conversation only.
     var viewOnce: Binding<Bool>? = nil
+    // A room whose creator turned voice messages off: the send button only (Android allowVoice).
+    var allowVoice = true
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
     @AppStorage("coura.pref.enterSends") private var enterSends = false
     @Environment(\.colorScheme) private var scheme
@@ -1024,7 +1026,7 @@ struct InputBar: View {
             }
             // Mic (hold to record) or send: blue in the light theme; in the dark theme the mic is light grey.
             Group {
-                if locked || !empty {
+                if locked || !empty || !allowVoice {
                     SendGlyph().fill(.white).frame(width: 20, height: 20)
                 } else {
                     Image("ic_mic").renderingMode(.template).resizable().frame(width: 20, height: 20)
@@ -1032,7 +1034,7 @@ struct InputBar: View {
                 }
             }
             .frame(width: 48, height: 48)
-            .background(Circle().fill(dark && empty && !locked ? Color(hex: 0xE8EAF0) : Palette.appAccent))
+            .background(Circle().fill(dark && empty && !locked && allowVoice ? Color(hex: 0xE8EAF0) : Palette.appAccent))
             .contentShape(Circle())
             .gesture(micGesture(empty: empty))
             .accessibilityElement().accessibilityAddTraits(.isButton)
@@ -1051,6 +1053,7 @@ struct InputBar: View {
                     pressed = true
                     if locked { return }
                     if !empty { onSend(); return }
+                    guard allowVoice else { return }
                     Task {
                         guard await VoiceRecorder.permission() else { return }
                         if pressed, recorder.start() { recording = true; dragX = 0 }

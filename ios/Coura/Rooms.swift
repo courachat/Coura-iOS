@@ -336,10 +336,23 @@ struct RoomView: View {
         Task { await upload(loaded, caption: "") }
     }
 
-    private func upload(_ loaded: [(Data, String, String)], caption: String) async {
+    // A voice message, disguised first when this room's voice disguise is on (as in a group).
+    private func sendVoice(_ data: Data, _ secs: Int) {
+        let mode = VoiceDisguise.mode(for: channelId)
+        guard mode != VoiceDisguise.off else { Task { await upload([(data, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs) }; return }
+        Task.detached {
+            let out = VoiceDisguise.apply(data, mode: mode)
+            await MainActor.run {
+                guard let out else { Toast.shared.show(String(localized: "Couldn't disguise the voice: the message was not sent.", bundle: AppLanguage.bundle)); return }
+                Task { await upload([(out, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs) }
+            }
+        }
+    }
+
+    private func upload(_ loaded: [(Data, String, String)], caption: String, voiceSeconds: Int? = nil) async {
         guard let sk = account.privateKey() else { return }
         for (n, x) in loaded.enumerated() {
-            guard let a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased()),
+            guard let a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds),
                   let up = await FileSender.upload(a, accountSk: sk),
                   await ChannelCreator.publishRoomPost(channelId, text: n == loaded.count - 1 ? caption : "", files: [up]) else {
                 Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); continue
@@ -368,23 +381,9 @@ struct RoomView: View {
         if let t = editTarget {
             ReplyComposerBar(author: String(localized: "Edit", bundle: AppLanguage.bundle), preview: t.text) { editTarget = nil; draft = "" }
         }
-        HStack(spacing: 8) {
-            // Files and polls, as in a group (Android ChannelComposer).
-            Button { attaching = true } label: {
-                Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
-            }
-            .accessibilityIdentifier("roomAttach")
-            TextField("", text: $draft, prompt: Text("Message…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
-                .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
-                .accessibilityIdentifier("roomField")
-            Button(action: send) {
-                SendGlyph().fill(.white).frame(width: 20, height: 20).frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
-            }
-            .accessibilityIdentifier("roomSend")
-        }
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        // The group's writing bar: files, camera, voice when the room allows it (Android ChannelComposer).
+        InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
+                 onVoice: { data, secs in sendVoice(data, secs) }, allowVoice: store.channel(channelId)?.voice ?? true)
     }
 
     private func send() {
