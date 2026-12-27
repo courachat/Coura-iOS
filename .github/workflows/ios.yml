@@ -23,6 +23,7 @@ jobs:
 
       - name: Rust and tools
         run: |
+          xcodebuild -version; ls /Applications | grep -i xcode || true
           rustup target add aarch64-apple-ios-sim
           brew install protobuf xcodegen
           echo "PROTOC=$(brew --prefix)/bin/protoc" >> "$GITHUB_ENV"
