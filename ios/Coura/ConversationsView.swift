@@ -162,16 +162,16 @@ struct ConversationList: View {
     var query = ""
     @State private var filter = "all"
 
-    // Search: the name, the ID or any message of the conversation (as Android).
+    // Search, as Android's list does: the name, the ID, or the last message shown in the row.
     private func matches(_ item: Item) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         switch item {
         case .chat(let c):
             return c.name.localizedCaseInsensitiveContains(q) || c.id.localizedCaseInsensitiveContains(q)
-                || c.messages.contains { $0.text.localizedCaseInsensitiveContains(q) }
+                || c.lastText.localizedCaseInsensitiveContains(q)
         case .group(let g):
-            return g.name.localizedCaseInsensitiveContains(q) || g.messages.contains { $0.text.localizedCaseInsensitiveContains(q) }
+            return g.name.localizedCaseInsensitiveContains(q) || preview(g).localizedCaseInsensitiveContains(q)
         }
     }
 
