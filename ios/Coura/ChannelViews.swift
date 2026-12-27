@@ -89,7 +89,7 @@ enum ChannelViews {
         for e in await pool.query(["kinds": [1059], "#h": tags, "limit": 1000], timeout: 8) {
             guard let content = e["content"] as? String, let from = e["pubkey"] as? String,
                   let json = try? couraNip44Decrypt(ciphertextB64: content, recipientPrivkeyHex: skHex, senderPubkeyHex: from),
-                  let inner = try? couraEventFromJson(json: json), couraVerifyEvent(event: inner),
+                  let inner = try? couraEventFromJson(json: json), (try? couraVerifyEvent(event: inner)) == true,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
                   item["t"] as? String == "views" else { continue }
             for kind in ["recv", "seen"] {
