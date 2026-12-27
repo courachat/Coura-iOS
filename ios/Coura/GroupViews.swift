@@ -38,6 +38,8 @@ struct GroupChatView: View {
     @State private var dismissedPreviewUrl: String?
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var viewing: Attachment?
+    @State private var viewOnceOpen: (GroupStore.Message, URL)?
+    @State private var viewOnceMode = false
     @State private var sharingFile: URL?
     @State private var choosing = false
     @ObservedObject private var calls = GroupCallEngine.shared
@@ -178,7 +180,8 @@ struct GroupChatView: View {
             } else {
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
+                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) },
+                     viewOnce: $viewOnceMode)
             }
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
@@ -297,6 +300,9 @@ struct GroupChatView: View {
         }
         .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
             if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0 { discardViewOnce() } })) {
+            if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") { discardViewOnce() } }
         }
         .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
             if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
@@ -459,7 +465,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview),
+                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: m.text, ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; return x }(),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -499,12 +505,39 @@ struct GroupChatView: View {
     // A file: fetched first; then a photo or a video opens here, anything else in another app.
     private func openFile(_ m: GroupStore.Message) {
         guard let f = m.file else { return }
+        // View-once: never again for its sender; once for each member, then gone.
+        if f.viewOnce == true {
+            if m.sent { Toast.shared.show("You can't view this sent message again"); return }
+            if m.opened == true { return }
+            if let url = f.localURL, FileManager.default.fileExists(atPath: url.path) {
+                groups.setOpened(m.id, group: groupId)
+                if UserDefaults.standard.bool(forKey: "coura.pref.readReceipts"), let g = groups.group(groupId), let id = account.couraId,
+                   let pub = account.pubkeyHex, let sk = account.privateKey() {
+                    let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+                    let members = g.members, gid = groupId, mid = m.id
+                    Task { _ = await GroupMessenger.sendViewOnceOpened(mid, groupId: gid, members: members, me: me) }
+                }
+                viewOnceOpen = (m, url)
+            } else {
+                let mid = m.id, gid = groupId
+                MediaDownloads.shared.fetch(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
+            }
+            return
+        }
         guard let url = f.localURL, FileManager.default.fileExists(atPath: url.path) else {
             let mid = m.id, gid = groupId
             MediaDownloads.shared.fetch(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
             return
         }
         if f.kind == "image" || f.kind == "video" { viewing = f } else if f.kind != "audio" { sharingFile = url }
+    }
+
+    private func discardViewOnce() {
+        guard let o = viewOnceOpen, var f = o.0.file else { viewOnceOpen = nil; return }
+        if let u = f.localURL { try? FileManager.default.removeItem(at: u) }
+        f.local = nil; f.url = nil; f.key = nil; f.inline = nil
+        groups.setFile(f, message: o.0.id, group: groupId)
+        viewOnceOpen = nil
     }
 
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
@@ -529,8 +562,11 @@ struct GroupChatView: View {
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members, gid = groupId
         let ttl = group.ttl
+        let once = viewOnceMode
+        viewOnceMode = false
         Task {
-            guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local,
                              expiresAt: ttl.map { ts + $0 * 1000 }), group: gid)
             guard let up = await FileSender.upload(local, accountSk: sk) else { groups.setStatus("error", message: msgId, group: gid); return }

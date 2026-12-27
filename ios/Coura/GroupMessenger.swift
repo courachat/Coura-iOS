@@ -72,6 +72,7 @@ enum GroupMessenger {
         var inner: [String: Any] = ["senderId": me.id, "fileEncKey": a.key ?? "", "fileEncIv": ""]
         if let ttl { inner["ttl"] = ttl; inner["deadline"] = ts + ttl * 1000 }
         if let url = a.url { inner["fileUrl"] = url }
+        if a.viewOnce == true { inner["isViewOnce"] = true }
         if a.isVoice {
             inner["isVoice"] = true; inner["voiceDur"] = a.duration ?? 0
         } else {
@@ -79,6 +80,12 @@ enum GroupMessenger {
             inner["hasFile"] = true
         }
         return await sendInner(inner, groupId: gid, members: members, messageId: messageId, ts: ts, me: me, relays: relays)
+    }
+
+    // A view-once message opened (Android group isViewOnceOpenedReceipt): its sender's bubble says so.
+    static func sendViewOnceOpened(_ messageId: String, groupId gid: String, members: [String], me: Identity) async -> Bool {
+        await sendInner(["isViewOnceOpenedReceipt": true, "messageId": messageId, "senderId": me.id], groupId: gid, members: members,
+                        messageId: UUID().uuidString.lowercased(), ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: RelayPool())
     }
 
     // Delivery receipt for a group message, to every member as soon as it arrives

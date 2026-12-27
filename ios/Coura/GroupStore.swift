@@ -19,6 +19,8 @@ final class GroupStore: ObservableObject {
         var preview: LinkPreview? = nil
         // Disappearing message: gone from every phone at this time (ms).
         var expiresAt: Int64? = nil
+        // A view-once message opened (by me if received, by a member if sent).
+        var opened: Bool? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -183,6 +185,12 @@ final class GroupStore: ObservableObject {
     }
 
     // A member left: off the roster (Android handles "group-member-left" the same way).
+    func setOpened(_ mid: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }), let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
+        groups[i].messages[j].opened = true
+        save()
+    }
+
     func setFile(_ file: Attachment, message mid: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }), let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
         groups[i].messages[j].file = file

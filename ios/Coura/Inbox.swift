@@ -44,6 +44,9 @@ final class Inbox: ObservableObject {
     private(set) var groupMessages: [GroupMessage] = []
     // Group messages of mine a member confirmed receiving: (groupId, messageId).
     private(set) var groupDelivered: [(String, String)] = []
+    // View-once group messages of mine a member opened: (groupId, messageId).
+    private(set) var groupOpened: [(String, String)] = []
+    func takeGroupOpened() -> [(String, String)] { defer { groupOpened = [] }; return groupOpened }
     // Members who left a group: (groupId, memberId), the member being the authenticated sender.
     private(set) var membersLeft: [(String, String)] = []
     private(set) var membersJoined: [(groupId: String, by: String, member: String)] = []
@@ -222,6 +225,9 @@ final class Inbox: ObservableObject {
         if inner["isMemberJoined"] as? Bool == true, let member = inner["memberId"] as? String {
             membersJoined.append((gid, sender, member))
             return true
+        }
+        if inner["isViewOnceOpenedReceipt"] as? Bool == true, let mid = inner["messageId"] as? String {
+            groupOpened.append((gid, mid)); return true
         }
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }

@@ -21,6 +21,14 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     // A poll (PollSpec JSON), and comments closed on this post by the creator (§5.5).
     var poll: String? = nil
     var commentsClosed: Bool? = nil
+    // Multilingual post (§5.1): the same post in other languages; one is shown, the reader's.
+    var lang: String? = nil
+    var langs: [String: String]? = nil
+    var shownText: String {
+        let code = AppLanguage.locale.language.languageCode?.identifier ?? "en"
+        if lang == code { return text }
+        return langs?[code] ?? text
+    }
 }
 
 // An administrator (§5.7): a member's pseudonym the creator lets post, from when, until when.
@@ -410,7 +418,8 @@ enum ChannelEngine {
                 let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(attachment)
                 let poll = PollSpec.parse(item["poll"] as? [String: Any])?.json
                 guard !text.isEmpty || !files.isEmpty else { continue }
-                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey, poll: poll))
+                c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey, poll: poll,
+                                           lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(4096)) } }))
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
@@ -419,6 +428,7 @@ enum ChannelEngine {
                 c.posts[i].text = String((item["text"] as? String ?? c.posts[i].text).prefix(4096))
                 if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
                 if let pl = item["poll"] as? [String: Any] { c.posts[i].poll = PollSpec.parse(pl)?.json }
+                if let l = item["langs"] as? [String: String] { c.posts[i].langs = l; c.posts[i].lang = item["lang"] as? String }
                 c.posts[i].editedAt = at
             // The creator closes or opens one post's comments; its author closes a poll.
             case "block":
@@ -843,7 +853,7 @@ struct ChannelView: View {
                         .buttonStyle(.plain)
                     }
                     if !p.text.isEmpty {
-                        Text(linkified(p.text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        Text(linkified(p.shownText, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
                             .padding(.horizontal, 12).padding(.top, 8)
                     }
                 }

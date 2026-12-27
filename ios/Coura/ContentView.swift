@@ -314,6 +314,7 @@ struct SessionRunner: ViewModifier {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
+                    for (gid, mid) in inbox.takeGroupOpened() { groups.setOpened(mid, group: gid) }
                     for c in inbox.takeGroupCommands() { GroupAdmin.apply(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) }
                     // Profile photos, and group photos from the group's administrator only.
                     let photoNotices = inbox.takePhotos()

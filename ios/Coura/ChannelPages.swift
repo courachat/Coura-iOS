@@ -231,7 +231,7 @@ struct ChannelSettingsView: View {
                         divider
                         toggle("Allow comments", nil, o?.commentsOpen ?? true) { on in Task { await ChannelCreator.setComments(channelId, open: on) } }
                         divider
-                        toggle("Allow emoji reactions", nil, c?.reactionsOpen ?? true) { on in Task { await ChannelCreator.setReactions(channelId, open: on) } }
+                        link("Emoji reactions", (c?.reactionsOpen ?? true) ? "On" : "Off") { ChannelReactionsView(channelId: channelId) }
                         divider
                         toggle("Protect content", "Subscribers can no longer copy, save, share or forward posts. Screenshots are already blocked in COURA.", c?.protect ?? false) { on in
                             Task { await ChannelCreator.update(channelId) { $0.protect = on } }
@@ -258,6 +258,8 @@ struct ChannelSettingsView: View {
                         toggle("Allow subscribers’ messages", nil, c?.allowDm ?? true) { on in
                             Task { await ChannelCreator.update(channelId) { $0.allowDm = on } }
                         }
+                        divider
+                        link("Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
                     }
                     InfoSectionTitle(text: "Administrators")
                     InfoCard {
@@ -328,6 +330,19 @@ struct ChannelSettingsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func link<D: View>(_ title: LocalizedStringKey, _ value: String, @ViewBuilder _ dest: () -> D) -> some View {
+        NavigationLink { dest() } label: {
+            HStack {
+                Text(title).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                Spacer()
+                Text(LocalizedStringKey(value)).font(roboto(14)).foregroundStyle(Palette.textMuted)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -538,5 +553,81 @@ struct ChannelStatsView: View {
         }
         .frame(maxWidth: .infinity).padding(.vertical, 20)
         .background(RoundedRectangle(cornerRadius: 14).fill(Palette.bgDark2))
+    }
+}
+
+// The reactions the channel offers (Android ChannelReactionsPage): up to eight, in the creator's order.
+struct ChannelReactionsView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @State private var chosen: [String] = []
+
+    var body: some View {
+        let c = store.channel(channelId)
+        VStack(spacing: 0) {
+            PageHeader(title: "Emoji reactions")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Allow emoji reactions").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        Spacer()
+                        CouraSwitch(isOn: Binding(get: { c?.reactionsOpen ?? true }, set: { on in Task { await ChannelCreator.setReactions(channelId, open: on) } }))
+                    }
+                    HStack(spacing: 6) {
+                        ForEach(chosen, id: \.self) { e in Text(e).font(.system(size: 26)) }
+                        Spacer()
+                        Text("\(chosen.count) / 8").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    }
+                    .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
+                        ForEach(Reactions.choices, id: \.self) { e in
+                            Text(e).font(.system(size: 28)).frame(width: 46, height: 46)
+                                .background(Circle().fill(chosen.contains(e) ? Palette.accentBlue.opacity(0.3) : Color.clear))
+                                .onTapGesture {
+                                    if let i = chosen.firstIndex(of: e) { chosen.remove(at: i) } else if chosen.count < 8 { chosen.append(e) }
+                                    let set = chosen
+                                    Task { await ChannelCreator.update(channelId) { $0.reactionSet = set } }
+                                }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { chosen = c.map { ChannelSocial.reactions($0) } ?? ChannelSocial.defaultReactions }
+    }
+}
+
+// Blocked subscribers (Android ChannelBlockedPage): each can be unblocked.
+struct ChannelBlockedView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    var body: some View {
+        let blocked = store.channel(channelId)?.blocked ?? []
+        VStack(spacing: 0) {
+            PageHeader(title: "Blocked subscribers")
+            ScrollView {
+                VStack(spacing: 0) {
+                    if blocked.isEmpty {
+                        Text("No one is blocked.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 40)
+                    }
+                    ForEach(blocked, id: \.self) { pk in
+                        HStack(spacing: 12) {
+                            ProfileAvatar(id: pk, name: roomPseudonym(pk), size: 40, fontSize: 14)
+                            Text(roomPseudonym(pk)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                            Spacer()
+                            Button { Task { await ChannelCreator.update(channelId) { $0.blocked = ($0.blocked ?? []).filter { $0 != pk } } } } label: {
+                                Text("Unblock").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                    }
+                }
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
