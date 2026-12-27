@@ -80,27 +80,35 @@ final class RelayPool {
 extension RelayPool {
     // One-off query on every relay (REQ … until EOSE or `timeout`), events merged by id.
     func query(_ filter: [String: Any], timeout: TimeInterval = 8) async -> [[String: Any]] {
+        await queryAnswered(filter, timeout: timeout).events
+    }
+
+    // answered: at least one relay finished its answer (EOSE), so an empty result means "none",
+    // not "nobody answered" (Android LookupOutcome NOT_FOUND vs NO_ANSWER).
+    func queryAnswered(_ filter: [String: Any], timeout: TimeInterval = 8) async -> (events: [[String: Any]], answered: Bool) {
         let subId = "q" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(20)
         guard let req = try? JSONSerialization.data(withJSONObject: ["REQ", String(subId), filter]),
-              let text = String(data: req, encoding: .utf8) else { return [] }
-        let lists = await withTaskGroup(of: [[String: Any]].self) { group in
+              let text = String(data: req, encoding: .utf8) else { return ([], false) }
+        let (lists, answered) = await withTaskGroup(of: ([[String: Any]], Bool).self) { group in
             for relay in self.targets {
                 group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
             }
             var all: [[String: Any]] = []
-            for await list in group { all.append(contentsOf: list) }
-            return all
+            var any = false
+            for await (list, eose) in group { all.append(contentsOf: list); any = any || eose }
+            return (all, any)
         }
         var seen = Set<String>()
-        return lists.filter { e in
+        let unique = lists.filter { e in
             guard let id = e["id"] as? String else { return false }
             return seen.insert(id).inserted
         }
+        return (unique, answered)
     }
 
-    private func queryOne(relay: String, text: String, subId: String, timeout: TimeInterval) async -> [[String: Any]] {
-        if Net.blocked { return [] }
-        guard let url = URL(string: relay) else { return [] }
+    private func queryOne(relay: String, text: String, subId: String, timeout: TimeInterval) async -> ([[String: Any]], Bool) {
+        if Net.blocked { return ([], false) }
+        guard let url = URL(string: relay) else { return ([], false) }
         let task = Net.session.webSocketTask(with: url)
         task.resume()
         // Closing the socket is what really stops a pending send or receive: a silent relay
@@ -108,6 +116,7 @@ extension RelayPool {
         let watchdog = Task { try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)); task.cancel() }
         defer { watchdog.cancel(); task.cancel(with: .goingAway, reason: nil) }
         var events: [[String: Any]] = []
+        var eose = false
         do {
             try await task.send(.string(text))
             let deadline = Date().addingTimeInterval(timeout)
@@ -116,11 +125,11 @@ extension RelayPool {
                 guard case .string(let s) = reply,
                       let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       arr.count >= 2, arr[1] as? String == subId else { continue }
-                if arr[0] as? String == "EOSE" { break }
+                if arr[0] as? String == "EOSE" { eose = true; break }
                 if arr[0] as? String == "EVENT", arr.count >= 3, let e = arr[2] as? [String: Any] { events.append(e) }
             }
         } catch { }
-        return events
+        return (events, eose)
     }
 }
 

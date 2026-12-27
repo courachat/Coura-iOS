@@ -189,6 +189,10 @@ enum Net {
     static var session: URLSession {
         if let cached { return cached }
         let conf = URLSessionConfiguration.default
+        // Each relay query is its own WebSocket: with iOS's default of a few connections per host,
+        // the catch-up right after opening the app queued a lookup's sockets past their timeout
+        // ("ID not found" for an ID that exists).
+        conf.httpMaximumConnectionsPerHost = 32
         if TorService.enabled {
             if #available(iOS 17.0, *) {
                 conf.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: UInt16(TorService.socksPort))))]

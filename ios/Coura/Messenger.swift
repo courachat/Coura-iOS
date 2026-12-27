@@ -9,10 +9,11 @@ import Foundation
 //    with the post-quantum envelope when the recipient published its envelope key).
 enum Messenger {
     enum Failure: Error, CustomStringConvertible {
-        case idNotFound, keysNotFound, notPublished, ambiguous
+        case idNotFound, keysNotFound, notPublished, ambiguous, noAnswer
         var description: String {
             switch self {
             case .ambiguous: return "Several accounts match this ID"
+            case .noAnswer: return "No relay answered"
             case .idNotFound: return "ID not found"
             case .keysNotFound: return "Keys not found for this ID"
             case .notPublished: return "No relay accepted the message"
@@ -27,7 +28,9 @@ enum Messenger {
     // strict: several distinct authenticated keys for the ID are refused instead of taking the
     // newest (Android AliasCollisionException), when a conversation is about to start with it.
     static func resolve(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> String {
-        let events = await relays.query(["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5])
+        let (events, answered) = await relays.queryAnswered(["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5])
+        // No relay answered: not "not found", which would be false.
+        if events.isEmpty && !answered { throw Failure.noAnswer }
         let verified: [(Int, String)] = events.compactMap { e in
             guard let pub = e["pubkey"] as? String, let content = e["content"] as? String,
                   let obj = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
