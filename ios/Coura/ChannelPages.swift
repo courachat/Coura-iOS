@@ -135,7 +135,25 @@ struct ChannelInfoView: View {
                     if mine {
                         InfoSectionTitle(text: "Management")
                         InfoCard {
-                            row("mo_group", room ? "Members" : "Subscribers", value: "\(ChannelCreator.own(channelId)?.members.count ?? 0)") { page = "members" }
+                            // A limited room counts its creator too (§15): "5 / 5" once full.
+                            let count = ChannelCreator.own(channelId)?.members.count ?? 0
+                            row("mo_group", room ? "Members" : "Subscribers",
+                                value: room && (c?.maxMembers ?? 0) > 0 ? "\(count + 1) / \(c?.maxMembers ?? 0)" : "\(count)") { page = "members" }
+                            if room {
+                                // A room's settings, switched from here (Android RoomSwitchRow).
+                                divider
+                                switchRow("coura_share", "Allow participants to share the link", c?.share ?? false) { on in
+                                    Task { await ChannelCreator.update(channelId) { $0.share = on } }
+                                }
+                                divider
+                                switchRow("coura_person_add", "Approve new participants", ChannelCreator.own(channelId)?.approve ?? false) { on in
+                                    Task { await ChannelCreator.setApproval(channelId, on: on) }
+                                }
+                                divider
+                                switchRow("ic_mic", "Allow voice messages", c?.voice ?? true) { on in
+                                    Task { await ChannelCreator.update(channelId) { $0.voice = on } }
+                                }
+                            }
                             if !room {
                                 divider
                                 row("mi_settings", "Channel settings") { page = "settings" }
@@ -217,6 +235,16 @@ struct ChannelInfoView: View {
 
     private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58) }
 
+    private func switchRow(_ icon: String, _ label: LocalizedStringKey, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 18) {
+            Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textMuted)
+            Text(label).font(roboto(16)).foregroundStyle(Palette.textWhite)
+            Spacer()
+            CouraSwitch(isOn: Binding(get: { on }, set: set))
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+    }
+
     private func row(_ icon: String, _ label: LocalizedStringKey, value: String? = nil, danger: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 18) {
@@ -274,6 +302,15 @@ struct ChannelSettingsView: View {
                         }
                     }
                     .padding(.top, 16)
+                    InfoSectionTitle(text: "Channel type")
+                    InfoCard {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Private").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                            Text("Only people with a link can join the channel.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18).padding(.vertical, 14)
+                    }
                     InfoSectionTitle(text: "Posts")
                     InfoCard {
                         textRow("Post duration", retentionLabel(c?.retention ?? 3)) { durations = true }
