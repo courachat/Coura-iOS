@@ -312,14 +312,13 @@ struct SessionRunner: ViewModifier {
                             groups.setAdmins(after, group: g.id)
                             // Administrators named or removed by the main one: a visible trace (Android).
                             if !isNew {
-                                func who(_ m: String) -> String { chats.conversation(m).map { $0.name } ?? m }
                                 for m in Set(after).subtracting(before) {
                                     groups.addNotice(m == id ? String(localized: "You are now an admin", bundle: AppLanguage.bundle)
-                                                     : String(format: String(localized: "%@ is now an admin", bundle: AppLanguage.bundle), who(m)), group: g.id)
+                                                     : String(format: String(localized: "%@ is now an admin", bundle: AppLanguage.bundle), chats.conversation(m)?.name ?? m), group: g.id)
                                 }
                                 for m in before.subtracting(after) {
                                     groups.addNotice(m == id ? String(localized: "You are no longer an admin", bundle: AppLanguage.bundle)
-                                                     : String(format: String(localized: "%@ is no longer an admin", bundle: AppLanguage.bundle), who(m)), group: g.id)
+                                                     : String(format: String(localized: "%@ is no longer an admin", bundle: AppLanguage.bundle), chats.conversation(m)?.name ?? m), group: g.id)
                                 }
                             }
                         }
