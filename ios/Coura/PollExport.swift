@@ -9,8 +9,14 @@ import UniformTypeIdentifiers
 enum PollExport {
     struct Row { let label: String; let votes: Int; let color: UIColor }
 
-    static let palette: [UIColor] = [0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x06B6D4, 0xEC4899, 0x84CC16, 0xF97316, 0x6366F1, 0x14B8A6, 0xA855F7, 0x64748B]
-        .map { UIColor(red: CGFloat(($0 >> 16) & 0xFF) / 255, green: CGFloat(($0 >> 8) & 0xFF) / 255, blue: CGFloat($0 & 0xFF) / 255, alpha: 1) }
+    private static let hexes: [Int] = [0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x06B6D4, 0xEC4899, 0x84CC16, 0xF97316, 0x6366F1, 0x14B8A6, 0xA855F7, 0x64748B]
+    private static func color(_ hex: Int) -> UIColor {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255
+        let g = CGFloat((hex >> 8) & 0xFF) / 255
+        let b = CGFloat(hex & 0xFF) / 255
+        return UIColor(red: r, green: g, blue: b, alpha: 1)
+    }
+    static let palette: [UIColor] = hexes.map(color)
 
     static func fileName(_ spec: PollSpec, ext: String) -> String {
         let q = String(spec.question.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " _-".unicodeScalars.contains($0) })
