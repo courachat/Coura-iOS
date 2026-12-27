@@ -231,7 +231,7 @@ struct SessionRunner: ViewModifier {
                     }
                     let commands = inbox.takeEnvelopeCommands()
                     for peer in commands.cleared { chats.clear(peer) }
-                    for u in commands.groupUpdates where groups.group(u.groupId)?.adminId == u.from {
+                    for u in commands.groupUpdates where groups.group(u.groupId)?.isAdmin(u.from) == true {
                         groups.setInfo(name: u.name, description: u.description, group: u.groupId)
                     }
                     // Remote destruction: never a command older than this account on this phone
@@ -263,6 +263,8 @@ struct SessionRunner: ViewModifier {
                     }() {
                         let isNew = groups.group(g.id) == nil
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
+                        // The administrators come only from the main one.
+                        if g.from == g.adminId { groups.setAdmins(g.admins.filter { g.members.contains($0) }, group: g.id) }
                         // The first notice of a group: the line Android shows, "X added you to the group".
                         if isNew {
                             let who = chats.conversation(g.from).map { $0.name } ?? g.from
@@ -274,7 +276,9 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     for m in inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else { continue }
-                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview),
+                        // A disappearing message already past its end is dropped on arrival.
+                        if let end = m.expiresAt, end <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
+                        groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt),
                                    group: m.groupId)
                         let sender = chats.conversation(m.senderId).map { $0.name } ?? m.senderId
                         let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
@@ -290,9 +294,10 @@ struct SessionRunner: ViewModifier {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
+                    for c in inbox.takeGroupCommands() { GroupAdmin.apply(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) }
                     // Profile photos, and group photos from the group's administrator only.
                     let photoNotices = inbox.takePhotos()
-                    let groupPhotoNotices = photoNotices.groups.filter { groups.group($0.groupId)?.adminId == $0.from }
+                    let groupPhotoNotices = photoNotices.groups.filter { groups.group($0.groupId)?.isAdmin($0.from) == true }
                     if !photoNotices.contacts.isEmpty || !groupPhotoNotices.isEmpty {
                         Task {
                             for p in photoNotices.contacts { await ProfilePhotos.shared.received(from: p.from, text: p.text, ts: p.ts) }
@@ -324,6 +329,7 @@ struct SessionRunner: ViewModifier {
                         else { CallEngine.shared.handle(from: s.from, payload: s.payload) }
                     }
                     chats.sweepExpired()
+                    groups.sweepExpired()
                     // Channels: read again every minute or so (Android keeps a live subscription).
                     // A photo change that could not reach everyone: tried again every few minutes.
                     if Int(Date().timeIntervalSince1970) % 300 < 6 {

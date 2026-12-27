@@ -17,6 +17,8 @@ final class GroupStore: ObservableObject {
         var poll: String? = nil
         var file: Attachment? = nil
         var preview: LinkPreview? = nil
+        // Disappearing message: gone from every phone at this time (ms).
+        var expiresAt: Int64? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -29,6 +31,13 @@ final class GroupStore: ObservableObject {
         var muted: Bool? = nil
         var createdAt: Int64? = nil
         var isMuted: Bool { muted ?? false }
+        // Administrators named by the main one (GROUPS.md §1), "only admins send", the group's
+        // disappearing delay (seconds, nil = off), and whether an administrator removed me.
+        var admins: [String]? = nil
+        var onlyAdmins: Bool? = nil
+        var ttl: Int64? = nil
+        var removedMe: Bool? = nil
+        func isAdmin(_ id: String) -> Bool { id == adminId || (admins ?? []).contains(id) }
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
         var pins: [String: ChatStore.Pin]? = nil
@@ -208,7 +217,7 @@ final class GroupStore: ObservableObject {
         try? FileManager.default.removeItem(at: url)
     }
 
-    private func save() {
+    func save() {
         guard let data = try? JSONEncoder().encode(groups) else { return }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }

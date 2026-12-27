@@ -21,6 +21,14 @@ struct GroupInfoView: View {
     @State private var picked: PhotosPickerItem?
     @State private var cropSource: UIImage?
     @State private var fullscreen = false
+    // Administration: a member's sheet, the name/description being edited, the delay picker.
+    @State private var selectedMember: String?
+    @State private var editing: String?
+    @State private var showTtl = false
+    @State private var showVoice = false
+    @State private var showAll = false
+    @State private var confirmDelete = false
+    private var amAdmin: Bool { groups.group(groupId)?.isAdmin(account.couraId ?? "") ?? false }
 
     private func name(_ id: String) -> String {
         if let c = chats.conversation(id), c.name != id { return c.name }
@@ -37,7 +45,7 @@ struct GroupInfoView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        let isAdmin = group?.adminId == account.couraId
+                        let isAdmin = amAdmin
                         let photo = photos.image(groupId)
                         ZStack(alignment: .bottomTrailing) {
                             ZStack {
@@ -61,9 +69,21 @@ struct GroupInfoView: View {
                                 .onTapGesture { picking = true }
                             }
                         }
-                        Text(group?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
+                        // Administrators edit the name and the description (visible to every member).
+                        Text(group?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 14)
+                            .onTapGesture { if amAdmin { editing = "name" } }
+                        let description = group?.description ?? ""
+                        if amAdmin {
+                            Text(description.isEmpty ? String(localized: "+ Add a description", bundle: AppLanguage.bundle) : description)
+                                .font(roboto(13)).foregroundStyle(Palette.accentBlue).multilineTextAlignment(.center)
+                                .padding(.horizontal, 24).padding(.top, 4)
+                                .onTapGesture { editing = "description" }
+                        } else if !description.isEmpty {
+                            Text(description).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                                .padding(.horizontal, 24).padding(.top, 4)
+                        }
                         Text(createdLine(group, count: members.count)).font(roboto(13)).foregroundStyle(Palette.textMuted)
-                            .padding(.top, 6)
+                            .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 32)
                     Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 1)
@@ -82,32 +102,78 @@ struct GroupInfoView: View {
                     .padding(.horizontal, 16)
                     Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 1)
 
+                    // Members: the list (the first five, then "See all"), then the group's cards;
+                    // Settings: the same cards on their own (Android GroupInfoTabs).
                     if tab == 0 {
                         Text(members.count == 1 ? "1 member" : "\(members.count) members")
                             .font(roboto(12, .bold)).kerning(1).foregroundStyle(accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 20).padding(.vertical, 12)
-                        // The administrator adds members (Android "Add a member").
-                        if group?.adminId == account.couraId {
+                        ForEach(showAll ? members : Array(members.prefix(5)), id: \.self) { m in
+                            let isMe = m == account.couraId
+                            MemberRow(id: m, avatarName: isMe ? account.displayName : name(m), label: isMe ? "You" : name(m),
+                                      isAdmin: group?.isAdmin(m) ?? false, accent: accent, photoKey: isMe ? ProfilePhotos.myKey : nil)
+                                .contentShape(Rectangle())
+                                .onTapGesture { if !isMe { selectedMember = m } }
+                        }
+                        if !showAll && members.count > 5 {
+                            Text("See all (\(members.count - 5) more)").font(roboto(15, .medium)).foregroundStyle(Palette.accentBlue)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 20).padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                                .onTapGesture { showAll = true }
+                        }
+                    }
+                    if amAdmin {
+                        InfoSectionTitle(text: "Invite")
+                        InfoCard {
                             GroupActionRow(icon: "coura_person_add", label: "Add a member") { adding = true }
                                 .accessibilityIdentifier("group-add-member")
                         }
-                        ForEach(members, id: \.self) { m in
-                            let isMe = m == account.couraId
-                            MemberRow(id: m, avatarName: isMe ? account.displayName : name(m), label: isMe ? "You" : name(m),
-                                      isAdmin: m == group?.adminId, accent: accent)
-                        }
-                        InfoSectionTitle(text: "Chat")
-                        InfoCard {
-                            GroupActionRow(icon: muted ? "ic_bell_off" : "ic_bell", label: muted ? "Unmute" : "Mute") {
-                                groups.setMuted(!muted, group: groupId)
+                    }
+                    InfoSectionTitle(text: "Chat")
+                    InfoCard {
+                        if amAdmin {
+                            HStack(spacing: 18) {
+                                Image("coura_lock").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                                    .foregroundStyle(Palette.textMuted)
+                                Text("Only the admin can send").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                                CouraSwitch(isOn: Binding(get: { group?.onlyAdmins ?? false }, set: { v in
+                                    GroupAdmin.updateSettings(groupId, onlyAdmins: v, ttl: group?.ttl, groups: groups, account: account)
+                                }))
                             }
-                        }
-                        InfoSectionTitle(text: "Sensitive actions")
-                        InfoCard {
-                            GroupActionRow(icon: "coura_trash_sweep", label: "Clear the chat", danger: true) { confirmClear = true }
+                            .padding(.horizontal, 18).padding(.vertical, 12)
                             Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
-                            GroupActionRow(icon: "mo_logout", label: "Leave the group", danger: true) { confirmLeave = true }
+                            HStack(spacing: 18) {
+                                Image("mo_timer").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                                    .foregroundStyle(Palette.textMuted)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Disappearing messages").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                    Text(LocalizedStringKey(ChatPrefs.ttlLabel(group?.ttl ?? ChatPrefs.ttlNever))).font(roboto(13))
+                                        .foregroundStyle(Palette.textMuted)
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+                            .onTapGesture { showTtl = true }
+                            Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
+                            GroupActionRow(icon: "mo_record_voice_over", label: "Disguise my voice") { showVoice = true }
+                            Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
+                        }
+                        GroupActionRow(icon: muted ? "ic_bell_off" : "ic_bell", label: muted ? "Unmute" : "Mute") {
+                            groups.setMuted(!muted, group: groupId)
+                        }
+                    }
+                    InfoSectionTitle(text: "Sensitive actions")
+                    InfoCard {
+                        GroupActionRow(icon: "coura_trash_sweep", label: "Clear the chat", danger: true) { confirmClear = true }
+                        Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
+                        GroupActionRow(icon: "mo_logout", label: "Leave the group", danger: true) { confirmLeave = true }
+                        // The main administrator only (GROUPS.md §2).
+                        if group?.adminId == account.couraId {
+                            Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58)
+                            GroupActionRow(icon: "ic_delete_trash", label: "Delete the group", danger: true) { confirmDelete = true }
                         }
                     }
                 }
@@ -144,6 +210,8 @@ struct GroupInfoView: View {
                 })
             }
         }
+        .navigationDestination(isPresented: $showTtl) { GroupTtlView(groupId: groupId) }
+        .navigationDestination(isPresented: $showVoice) { VoiceDisguiseView(convId: groupId) }
         .sheet(isPresented: $adding) {
             AddMembersView(exclude: Set(members), onDone: { ids in adding = false; addMembers(ids) })
                 .presentationDetents([.large])
@@ -154,6 +222,28 @@ struct GroupInfoView: View {
                                  onForEveryone: { confirmClear = false; clearForEveryone() },
                                  onForMe: { confirmClear = false; groups.clear(groupId) },
                                  onCancel: { confirmClear = false })
+            }
+            if let m = selectedMember {
+                GroupMemberSheet(groupId: groupId, memberId: m, name: name(m), onMessage: { CallLinkSignals.shared.openChat = m },
+                                 onClose: { selectedMember = nil })
+            }
+            if let field = editing, let g = groups.group(groupId) {
+                GroupTextDialog(title: field == "name" ? "Group name" : "Group description",
+                                hint: field == "name" ? "Group name…" : "Add a description…",
+                                initial: field == "name" ? g.name : g.description, maxLength: field == "name" ? 50 : 200,
+                                multiline: field != "name", onCancel: { editing = nil }) { value in
+                    editing = nil
+                    if field == "name" { if !value.isEmpty { GroupAdmin.updateInfo(groupId, name: value, groups: groups, account: account) } }
+                    else { GroupAdmin.updateInfo(groupId, description: value, groups: groups, account: account) }
+                }
+            }
+            if confirmDelete {
+                DeleteConfirmDialog(title: "Delete this group?", message: "This cannot be undone, for all members.", confirmLabel: "Delete",
+                                    onCancel: { confirmDelete = false }) {
+                    confirmDelete = false
+                    GroupAdmin.deleteForEveryone(groupId, groups: groups, account: account)
+                    onLeft()
+                }
             }
             if confirmLeave {
                 DeleteConfirmDialog(title: "Leave this group?", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
@@ -237,9 +327,10 @@ private struct MemberRow: View {
     let label: String
     let isAdmin: Bool
     let accent: Color
+    var photoKey: String? = nil
     var body: some View {
         HStack(spacing: 14) {
-            ProfileAvatar(id: id, name: avatarName, size: 40, fontSize: 14)
+            ProfileAvatar(id: id, name: avatarName, size: 40, fontSize: 14, photoKey: photoKey)
             Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1)
             Spacer()
             if isAdmin {

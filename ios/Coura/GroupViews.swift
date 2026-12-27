@@ -153,9 +153,26 @@ struct GroupChatView: View {
                     dismissedPreviewUrl = pendingPreview?.url; pendingPreview = nil; pendingImage = nil
                 }
             }
+            // Removed by an administrator: read-only, with a way to delete it. Only admins send: a
+            // line in place of the input for the others (Android GroupChatScreen).
+            if group?.removedMe == true {
+                VStack(spacing: 4) {
+                    Text("You are no longer part of this group.").font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                    Button { groups.delete(groupId); dismiss() } label: {
+                        Text("Delete the group").font(roboto(14, .semibold)).foregroundStyle(Palette.danger)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Palette.bgDark2)
+            } else if group?.onlyAdmins == true && !(group?.isAdmin(account.couraId ?? "") ?? false) {
+                Text("Only admins can send messages").font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 14)
+            } else {
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
                      onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) })
+            }
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
@@ -504,11 +521,13 @@ struct GroupChatView: View {
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members, gid = groupId
+        let ttl = group.ttl
         Task {
             guard let local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
-            groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local), group: gid)
+            groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local,
+                             expiresAt: ttl.map { ts + $0 * 1000 }), group: gid)
             guard let up = await FileSender.upload(local, accountSk: sk) else { groups.setStatus("error", message: msgId, group: gid); return }
-            let ok = await GroupMessenger.sendFile(up, caption: caption, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool())
+            let ok = await GroupMessenger.sendFile(up, caption: caption, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool(), ttl: ttl)
             groups.setFile(up, message: msgId, group: gid)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: gid)
         }
@@ -520,11 +539,13 @@ struct GroupChatView: View {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         let text = spec.fallbackText
-        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", poll: spec.json), group: groupId)
+        let ttl = group.ttl
+        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", poll: spec.json,
+                         expiresAt: ttl.map { ts + $0 * 1000 }), group: groupId)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members, gid = groupId
         Task {
-            let ok = await GroupMessenger.sendText(text, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool(), poll: spec.dict)
+            let ok = await GroupMessenger.sendText(text, groupId: gid, members: members, messageId: msgId, ts: ts, me: me, relays: RelayPool(), poll: spec.dict, ttl: ttl)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: gid)
         }
     }
@@ -540,12 +561,14 @@ struct GroupChatView: View {
         pendingPreview = nil; pendingImage = nil; dismissedPreviewUrl = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
-        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo, preview: preview), group: groupId)
+        let ttl = group.ttl
+        groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo, preview: preview,
+                         expiresAt: ttl.map { ts + $0 * 1000 }), group: groupId)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members
         Task {
             let ok = await GroupMessenger.sendText(text, groupId: groupId, members: members, messageId: msgId, ts: ts,
-                                                   me: me, relays: RelayPool(), replyTo: replyTo, preview: preview)
+                                                   me: me, relays: RelayPool(), replyTo: replyTo, preview: preview, ttl: ttl)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: groupId)
         }
     }

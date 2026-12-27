@@ -55,8 +55,9 @@ enum GroupMessenger {
     // message of mine hands my key to everyone first. Returns true once one member got it.
     static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
                          me: Identity, relays: RelayPool, replyTo: String? = nil, poll: [String: Any]? = nil,
-                         preview: LinkPreview? = nil) async -> Bool {
+                         preview: LinkPreview? = nil, ttl: Int64? = nil) async -> Bool {
         var inner: [String: Any] = ["text": text, "senderId": me.id]
+        if let ttl { inner["ttl"] = ttl; inner["deadline"] = ts + ttl * 1000 }
         if let preview { for (k, v) in preview.fields { inner[k] = v } }
         if let replyTo { inner["replyTo"] = replyTo }
         if let poll { inner["poll"] = poll }
@@ -67,8 +68,9 @@ enum GroupMessenger {
     // A file or a voice message to the group (GroupManager.encryptGroupFileMessage /
     // encryptGroupVoiceMessage): its fields with the key as "fileEncKey" and an empty IV.
     static func sendFile(_ a: Attachment, caption: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
-                         me: Identity, relays: RelayPool) async -> Bool {
+                         me: Identity, relays: RelayPool, ttl: Int64? = nil) async -> Bool {
         var inner: [String: Any] = ["senderId": me.id, "fileEncKey": a.key ?? "", "fileEncIv": ""]
+        if let ttl { inner["ttl"] = ttl; inner["deadline"] = ts + ttl * 1000 }
         if let url = a.url { inner["fileUrl"] = url }
         if a.isVoice {
             inner["isVoice"] = true; inner["voiceDur"] = a.duration ?? 0

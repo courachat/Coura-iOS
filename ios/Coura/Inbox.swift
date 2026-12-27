@@ -30,8 +30,11 @@ final class Inbox: ObservableObject {
         defer { clearedBy = []; groupUpdates = []; wipeCommands = [] }
         return (clearedBy, groupUpdates, wipeCommands)
     }
-    struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String }
-    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil; var preview: LinkPreview? = nil }
+    struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String; var admins: [String] = [] }
+    struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil; var preview: LinkPreview? = nil; var expiresAt: Int64? = nil }
+    // Group instructions from an administrator, checked when applied: settings, deletion, removals.
+    private(set) var groupCommands: [(type: String, from: String, payload: [String: Any])] = []
+    func takeGroupCommands() -> [(type: String, from: String, payload: [String: Any])] { defer { groupCommands = [] }; return groupCommands }
 
     @Published private(set) var messages: [Message] = []
     // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
@@ -137,7 +140,7 @@ final class Inbox: ObservableObject {
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
                 groupInvites.append(GroupInvite(id: gid, name: name, adminId: env.payload["adminId"] as? String ?? env.from,
                                                 members: members, description: env.payload["description"] as? String ?? "",
-                                                from: env.from))
+                                                from: env.from, admins: env.payload["admins"] as? [String] ?? []))
             case "group_skdm":
                 guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store),
                       let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
@@ -183,6 +186,8 @@ final class Inbox: ObservableObject {
             // This conversation's disappearing delay, chosen by the peer.
             case "conversation-ttl-update":
                 controls.append(Control(from: env.from, type: "conversation-ttl-update", body: env.payload, ts: ts))
+            case "group-settings-update", "group-deleted", "group-kicked", "group-member-removed":
+                groupCommands.append((env.payload["type"] as? String ?? "", env.from, env.payload))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:
@@ -222,17 +227,25 @@ final class Inbox: ObservableObject {
             if o["fileKey"] == nil { o["fileKey"] = inner["fileEncKey"] }
             if inner["isVoice"] as? Bool == true { o["fileName"] = o["fileName"] ?? "voice.aac"; o["fileType"] = o["fileType"] ?? "audio/aac" }
             groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: inner["caption"] as? String ?? "", ts: ts,
-                                              replyTo: inner["replyTo"] as? String, file: Attachment.from(o)))
+                                              replyTo: inner["replyTo"] as? String, file: Attachment.from(o), expiresAt: Self.deadline(inner, ts: ts)))
             return true
         }
         if let text = inner["text"] as? String {
             groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: text, ts: ts, replyTo: inner["replyTo"] as? String,
-                                              poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner)))
+                                              poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner),
+                                              expiresAt: Self.deadline(inner, ts: ts)))
         }
         return true
     }
 
     struct Envelope { let from: String; let payload: [String: Any] }
+
+    // A disappearing group message's end: its "deadline", else its time plus its delay.
+    nonisolated static func deadline(_ inner: [String: Any], ts: Int64) -> Int64? {
+        if let d = (inner["deadline"] as? NSNumber)?.int64Value, d > 0 { return d }
+        if let t = (inner["ttl"] as? NSNumber)?.int64Value, t > 0, t < ChatPrefs.ttlNever { return ts + t * 1000 }
+        return nil
+    }
 
     nonisolated static func open(_ e: [String: Any], privkey: Data) -> Envelope? {
         guard let wrapPub = e["pubkey"] as? String, let wrapContent = e["content"] as? String,
