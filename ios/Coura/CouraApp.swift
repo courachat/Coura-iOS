@@ -12,7 +12,7 @@ struct CouraApp: App {
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
             FileKeyValueStore().eraseAll()
-            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize"] {
+            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
             try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -27,6 +27,8 @@ struct CouraApp: App {
             ContentView().environmentObject(account).environmentObject(chats).environmentObject(settings).environmentObject(groups)
                 .overlay { ToastHost() }
                 .preferredColorScheme(settings.colorScheme)
+                .environment(\.locale, AppLanguage.locale(settings.language))
+                .environment(\.layoutDirection, AppLanguage.isRightToLeft(settings.language) ? .rightToLeft : .leftToRight)
         }
     }
 }

@@ -8,7 +8,7 @@ struct AppearanceView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picker: Picker?
 
-    enum Picker: Identifiable { case theme, fontSize; var id: Self { self } }
+    enum Picker: Identifiable { case theme, fontSize, language; var id: Self { self } }
 
     private var themeLabel: String {
         switch settings.themeMode {
@@ -45,7 +45,8 @@ struct AppearanceView: View {
 
                     InfoSectionTitle(text: "Language and theme")
                     InfoCard {
-                        AppearanceRow(title: "Language", value: "System language") {}
+                        AppearanceRow(title: "Language", value: AppLanguage.label(settings.language)) { picker = .language }
+                            .accessibilityIdentifier("appearance-language")
                         AppearanceRow(title: "Theme", value: themeLabel) { picker = .theme }
                             .accessibilityIdentifier("appearance-theme")
                     }
@@ -83,6 +84,11 @@ struct AppearanceView: View {
                             initial: settings.messageFontSize,
                             onCancel: { picker = nil }) { key in
                     settings.messageFontSize = key
+                    picker = nil
+                }
+            case .language:
+                LanguagePickerDialog(current: settings.language, onCancel: { picker = nil }) { code in
+                    settings.language = code
                     picker = nil
                 }
             case nil: EmptyView()

@@ -13,6 +13,11 @@ final class AppSettings: ObservableObject {
         didSet { UserDefaults.standard.set(airplane, forKey: "coura.airplane") }
     }
 
+    // The app language code (AppLanguage), empty for the system one.
+    @Published var language: String {
+        didSet { UserDefaults.standard.set(language, forKey: "coura.language") }
+    }
+
     // Message text size id (MessageFontSize).
     @Published var messageFontSize: String {
         didSet { UserDefaults.standard.set(messageFontSize, forKey: "coura.fontSize") }
@@ -20,6 +25,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         messageFontSize = UserDefaults.standard.string(forKey: "coura.fontSize") ?? "normal"
+        language = UserDefaults.standard.string(forKey: "coura.language") ?? ""
         themeMode = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "coura.theme") ?? "") ?? .system
         airplane = UserDefaults.standard.bool(forKey: "coura.airplane")
     }
