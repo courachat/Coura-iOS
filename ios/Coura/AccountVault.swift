@@ -11,7 +11,7 @@ enum AccountVault {
     private static let fm = FileManager.default
     private static let accountKeys = ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"]
     // Device-bound, never per account: the app lock, the device id, airplane mode, the vault itself.
-    private static let globalPrefixes = ["coura.lock.", "coura.deviceId", "coura.vault.", "coura.airplane"]
+    private static let globalPrefixes = ["coura.lock.", "coura.deviceId", "coura.vault.", "coura.airplane", "coura.tor."]
 
     private static var support: URL { fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
     private static var vaultRoot: URL { support.appendingPathComponent("vault") }
@@ -35,7 +35,7 @@ enum AccountVault {
         guard let id = account.couraId else { return }
         let target = dir(id)
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        for name in (try? fm.contentsOfDirectory(atPath: support.path)) ?? [] where name != "vault" {
+        for name in (try? fm.contentsOfDirectory(atPath: support.path)) ?? [] where name != "vault" && name != "tor" {
             let to = target.appendingPathComponent(name)
             try? fm.removeItem(at: to)
             try fm.moveItem(at: support.appendingPathComponent(name), to: to)

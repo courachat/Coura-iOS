@@ -73,7 +73,7 @@ enum FileTransfer {
 
     // Uploads to the first file server that takes it (Settings → Network → Files); its URL.
     static func upload(_ body: Data, accountSk: Data, contentType: String = "application/octet-stream") async -> String? {
-        guard !AppSettings.airplaneOn else { return nil }
+        guard !Net.blocked else { return nil }
         let hashHex = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
         let list = ServerList.files
         let servers = list.custom.filter(\.active).map(\.address) + (list.useDefaults ? list.enabledDefaults : [])
@@ -83,7 +83,7 @@ enum FileTransfer {
             req.httpMethod = "PUT"
             req.setValue(auth, forHTTPHeaderField: "Authorization")
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            guard let (data, resp) = try? await URLSession.shared.upload(for: req, from: body),
+            guard let (data, resp) = try? await Net.session.upload(for: req, from: body),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { continue }
@@ -106,7 +106,7 @@ enum FileTransfer {
     // Deletes a file this account uploaded (BUD-02 DELETE, signed with the file's own key). A file
     // on a built-in server goes from all of them; a server without it answers 404.
     static func delete(_ blobUrl: String, accountSk: Data) async {
-        guard !AppSettings.airplaneOn, let u = URL(string: blobUrl), let host = u.host, let scheme = u.scheme else { return }
+        guard !Net.blocked, let u = URL(string: blobUrl), let host = u.host, let scheme = u.scheme else { return }
         let hash = (u.lastPathComponent as NSString).deletingPathExtension
         guard hash.count == 64 else { return }
         let defaultHosts = ServerList.files.defaults.compactMap { URL(string: $0)?.host }
@@ -127,13 +127,13 @@ enum FileTransfer {
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "DELETE"
         req.setValue("Nostr " + value, forHTTPHeaderField: "Authorization")
-        _ = try? await URLSession.shared.data(for: req)
+        _ = try? await Net.session.data(for: req)
     }
 
     // Downloads a file from a received message (https only).
     static func download(_ url: String) async -> Data? {
-        guard !AppSettings.airplaneOn, let u = URL(string: url), u.scheme == "https" else { return nil }
-        guard let (data, resp) = try? await URLSession.shared.data(from: u),
+        guard !Net.blocked, let u = URL(string: url), u.scheme == "https" else { return nil }
+        guard let (data, resp) = try? await Net.session.data(from: u),
               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
         return data
     }

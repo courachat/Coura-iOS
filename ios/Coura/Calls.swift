@@ -604,6 +604,8 @@ struct CallLinkSheet: View {
             generating = false
             return
         }
+        // Under Tor the call would reveal the IP address: no link is made (Android call_link_disabled_tor).
+        if TorService.enabled { Toast.shared.show("🧅 Link creation disabled while Tor is on — IP not protected"); generating = false; return }
         if let old = record { links.cancel(old.roomId) }
         var r = await links.create(type: callType, approval: approval, account: account)
         if !name.isEmpty { r.name = name; links.update(r) }

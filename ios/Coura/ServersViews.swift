@@ -67,7 +67,7 @@ enum RelaySettings {
     // A real TLS handshake with the relay's host (not an ICMP ping, which servers often block), in
     // ms; nil when it fails (Android pingHost).
     static func ping(_ url: String, timeout: TimeInterval = 2) async -> Int? {
-        guard !AppSettings.airplaneOn, let comps = URLComponents(string: url), let host = comps.host else { return nil }
+        guard !Net.blocked, let comps = URLComponents(string: url), let host = comps.host else { return nil }
         let port = NWEndpoint.Port(integerLiteral: NWEndpoint.Port.IntegerLiteralType(comps.port ?? 443))
         let start = Date()
         return await withCheckedContinuation { cont in
@@ -93,8 +93,8 @@ enum RelaySettings {
 
     // Reachable as a relay: a WebSocket that opens (Android testRelay). wss only (ws for .onion).
     static func test(_ url: String) async -> Bool {
-        guard isValid(url), !AppSettings.airplaneOn, let u = URL(string: url) else { return false }
-        let task = URLSession.shared.webSocketTask(with: u)
+        guard isValid(url), !Net.blocked, let u = URL(string: url) else { return false }
+        let task = Net.session.webSocketTask(with: u)
         task.resume()
         defer { task.cancel(with: .goingAway, reason: nil) }
         return await withTaskGroup(of: Bool.self) { g in
@@ -451,7 +451,7 @@ struct ServerList {
 // STUN Binding Request over UDP (RFC 5389): the reachability probe for STUN/TURN, the reply's
 // magic cookie and transaction id checked (Android stunPing).
 func stunPing(_ address: String, timeout: TimeInterval = 2) async -> Int? {
-    guard !AppSettings.airplaneOn else { return nil }
+    guard !Net.blocked else { return nil }
     let parts = address.split(separator: ":")
     let host = String(parts.first ?? ""), port = UInt16(parts.count > 1 ? String(parts[1]) : "3478") ?? 3478
     var tid = [UInt8](repeating: 0, count: 12)

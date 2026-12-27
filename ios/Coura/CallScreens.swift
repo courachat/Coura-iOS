@@ -24,6 +24,8 @@ final class CallSession: ObservableObject {
 
     func start(peer: String, type: String) {
         guard !active else { return }
+        // Under Tor, calls would reveal the IP address (Android call_disabled_tor).
+        if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden"); return }
         peerId = peer; callType = type; outgoing = true
         status = .calling; muted = false; speaker = type == "video"; cameraOn = type == "video"
         minimized = false; connectedAt = nil

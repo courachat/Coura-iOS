@@ -14,6 +14,7 @@ struct ContentView: View {
 
     var body: some View {
         content
+            .onAppear { TorService.shared.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { lock.didEnterBackground(); disguise.backToCover() }
                 if phase == .active { lock.willEnterForeground() }

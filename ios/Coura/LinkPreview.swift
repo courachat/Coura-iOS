@@ -40,11 +40,11 @@ struct LinkPreview: Codable, Equatable {
 
     // The page's Open Graph tags, then its image; nil on any failure (the text goes alone).
     static func fetch(_ url: String, accountSk: Data) async -> (LinkPreview, Data?)? {
-        guard enabled, !AppSettings.airplaneOn, let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
+        guard enabled, !Net.blocked, let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
               let host = u.host, !isLocal(host) else { return nil }
         var req = URLRequest(url: u, timeoutInterval: 6)
         req.setValue("Mozilla/5.0 (compatible; facebookexternalhit/1.1)", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await Net.session.data(for: req),
               (resp as? HTTPURLResponse).map({ (200..<400).contains($0.statusCode) }) == true else { return nil }
         let html = String(decoding: data.prefix(512 * 1024), as: UTF8.self)
         let title = meta(html, "og:title") ?? meta(html, "twitter:title") ?? tagTitle(html)
@@ -53,7 +53,7 @@ struct LinkPreview: Codable, Equatable {
         var image: Data? = nil
         if let img = meta(html, "og:image") ?? meta(html, "twitter:image"), let iu = URL(string: img, relativeTo: u)?.absoluteURL,
            iu.scheme == "https", let ih = iu.host, !isLocal(ih),
-           let (d, r) = try? await URLSession.shared.data(for: URLRequest(url: iu, timeoutInterval: 6)),
+           let (d, r) = try? await Net.session.data(for: URLRequest(url: iu, timeoutInterval: 6)),
            (r as? HTTPURLResponse)?.statusCode == 200, d.count < 3 * 1024 * 1024, UIImage(data: d) != nil {
             image = d
         }

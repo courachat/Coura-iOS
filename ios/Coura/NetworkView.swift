@@ -28,11 +28,7 @@ struct NetworkView: View {
         SettingsPage(title: "Network and servers") {
             InfoSectionTitle(text: "Network privacy")
             InfoCard {
-                // Tor comes last to iOS: until it routes the traffic, the switch stays off rather than
-                // claiming a protection that is not there.
-                IconToggleRow(icon: "coura_tor", iconSize: 22, gap: 20, title: "Tor",
-                              note: "Route all app traffic through the Tor network to hide your IP address and strengthen your anonymity. Applies to every account on this phone.",
-                              isOn: .constant(false))
+                TorRow()
             }
             InfoSectionTitle(text: "Cut the connection")
             InfoCard {

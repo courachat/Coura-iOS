@@ -84,6 +84,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
     // MARK: join / leave
 
     func join(_ groupId: String, type: String, title: String, targets: [String]? = nil) {
+        if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden"); return }
         guard let me = identity, roomId == nil, !CallSession.shared.active, !AppSettings.airplaneOn else { return }
         Task {
             guard await self.requestMedia(video: type == "video") else { return }
