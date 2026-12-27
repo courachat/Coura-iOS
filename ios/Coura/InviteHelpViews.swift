@@ -131,9 +131,9 @@ struct HelpView: View {
                 Item(icon: "mi_lightbulb", color: 0xfacc15, title: "Version", desc: version, tappable: false),
             ]),
             ("Get in touch", [
-                Item(icon: "mi_campaign", color: 0x6366f1, title: "Official COURA channel", desc: "News and announcements"),
+                Item(icon: "mi_campaign", color: 0x6366f1, title: "Official COURA channel", desc: "News and announcements", url: OfficialChannel.link),
                 Item(icon: "mi_forum", color: 0x0ea5e9, title: "Write to the team", desc: "Privately, without revealing your ID",
-                     note: "This subscribes you to the official channel. You can leave it whenever you want."),
+                     note: "This subscribes you to the official channel. You can leave it whenever you want.", dest: "team"),
                 Item(icon: "mi_mail", color: 0x22c55e, title: "Email", desc: "contact@courachat.org", url: "mailto:contact@courachat.org"),
             ]),
             ("Troubleshooting", [Item(icon: "mi_warning", color: 0xef4444, title: "Debug log", desc: "To help us fix a bug")]),
@@ -184,11 +184,15 @@ struct HelpView: View {
                 case "guide": UserGuideView()
                 case "about": AboutCouraView()
                 case "source": SourceCodeView()
+                case "team": TeamChatView()
                 default: LegalView()
                 }
             } label: { content }
             .buttonStyle(.plain)
             .accessibilityIdentifier("help-hub-" + dest)
+        } else if let url = item.url, url.hasPrefix("https://link.courachat.org/") {
+            // A COURA link opens in the app (the official channel's join screen).
+            Button { CallLinkSignals.shared.open(url) } label: { content }.buttonStyle(.plain)
         } else if let url = item.url, let link = URL(string: url) {
             Link(destination: link) { content }.buttonStyle(.plain)
         } else {

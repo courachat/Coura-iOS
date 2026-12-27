@@ -252,6 +252,14 @@ enum ChannelEngine {
                     var a = c.atts ?? [:]; a[String(g)] = att + "|" + String(day); c.atts = a
                 }
             case "refused": c.joinState = "refused"
+            // The creator's private answer (§5.8).
+            case "dm":
+                let text = String((item["text"] as? String ?? "").prefix(4000))
+                if !text.isEmpty {
+                    let isNew = !ChannelDms.list(id).contains { $0.id == inner.id }
+                    ChannelDms.add(id, ChannelDm(id: inner.id, text: text, fromCreator: true, ts: Int64(inner.createdAt), status: "received"))
+                    if isNew { Notifier.shared.message(conversation: id, sender: c.name, text: text, muted: c.muted) }
+                }
             case "removed", "closed":
                 ChannelStore.shared.remove(id); return
             default: break
