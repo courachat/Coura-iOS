@@ -294,6 +294,7 @@ final class Inbox: ObservableObject {
               let body = Data(base64Encoded: parts[2]),
               let plain = try? couraLsDecrypt(store: store, ns: Publisher.ns, local: myId, peer: from, prekey: type == 3, body: body)
         else { return nil }
+        if type == 3 { SafetyPin.check(from, store: store) }
         return String(data: plain, encoding: .utf8)
     }
 }

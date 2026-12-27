@@ -96,6 +96,7 @@ enum Messenger {
         let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
         let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: p.bundle,
                                    plaintext: Data(text.utf8), nowMs: nowMs)
+        if c.prekey { SafetyPin.check(alias, store: store) }
         return "SIG3.\(c.prekey ? 3 : 1).\(c.body.base64EncodedString())"
     }
 

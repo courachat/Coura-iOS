@@ -319,6 +319,11 @@ struct SessionRunner: ViewModifier {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     GroupRecovery.shared.tick(inbox: inbox, groups: groups, me: me)
                     LongTexts.shared.register(chats: chats, groups: groups)
+                    // A contact's security code changed: a lasting line in the conversation.
+                    for peer in SafetyPin.takeChanged() where chats.conversation(peer) != nil {
+                        let name = chats.conversation(peer).map { $0.name } ?? peer
+                        chats.addNotice(String(format: String(localized: "Your security code with %@ has changed. This happens after a reinstall or an account recovery. If in doubt, verify it again with them.", bundle: AppLanguage.bundle), name), peer: peer)
+                    }
                     Notifier.shared.register(account: account, chats: chats, groups: groups)
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
