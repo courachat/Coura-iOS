@@ -21,13 +21,25 @@ final class RelayPool {
 
     // Sends an event to every relay and counts those answering OK true, waiting at most `timeout`
     // seconds per relay. One short-lived connection per relay for now.
-    func publish(_ eventJson: [String: Any], timeout: TimeInterval = 10) async -> Int {
+    // remake: makes the event again with NIP-13 work when a flooded relay asks for it ("pow: N",
+    // CHANNELS §7.5); it then goes to that relay only, with nothing for the user to do.
+    func publish(_ eventJson: [String: Any], timeout: TimeInterval = 10, remake: (@Sendable (UInt8) -> [String: Any]?)? = nil) async -> Int {
         guard let eventId = eventJson["id"] as? String,
               let message = try? JSONSerialization.data(withJSONObject: ["EVENT", eventJson]),
               let text = String(data: message, encoding: .utf8) else { return 0 }
         return await withTaskGroup(of: Bool.self) { group in
             for relay in self.targets {
-                group.addTask { await self.publishOne(relay: relay, text: text, eventId: eventId, timeout: timeout) }
+                group.addTask {
+                    var pow: Int?
+                    if await self.publishOne(relay: relay, text: text, eventId: eventId, timeout: timeout, powAsked: &pow) { return true }
+                    guard let bits = pow, bits > 0, bits <= 24, let remake, let again = remake(UInt8(bits)),
+                          let againId = again["id"] as? String,
+                          let m2 = try? JSONSerialization.data(withJSONObject: ["EVENT", again]), let t2 = String(data: m2, encoding: .utf8) else { return false }
+                    var unused: Int?
+                    let ok = await self.publishOne(relay: relay, text: t2, eventId: againId, timeout: timeout * 3, powAsked: &unused)
+                    clog("RELAY", "sent again with proof of work ((bits) bits): (ok)")
+                    return ok
+                }
             }
             var ok = 0
             for await accepted in group where accepted { ok += 1 }
@@ -36,7 +48,7 @@ final class RelayPool {
         }
     }
 
-    private func publishOne(relay: String, text: String, eventId: String, timeout: TimeInterval) async -> Bool {
+    private func publishOne(relay: String, text: String, eventId: String, timeout: TimeInterval, powAsked: inout Int?) async -> Bool {
         // Airplane mode: nothing goes out.
         if Net.blocked { return false }
         guard let url = URL(string: relay) else { return false }

@@ -380,13 +380,18 @@ enum ChannelCreator {
         }
         let signer = mine?.channelSk ?? c.memberSk
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
+        let published = UInt64(ChannelEngine.now()), content = jsonString(item), encKey = ck.encKey
         guard let end = c.endsAt, t < end,
-              let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: UInt64(ChannelEngine.now()))),
-              let w = try? couraChannelWrap(signingSk: signer, content: jsonString(item), createdAt: UInt64(t), publishedAt: UInt64(ChannelEngine.now()),
-                                            convKey: ck.encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
+              let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: published)),
+              let w = try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
+                                            convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
         c.posts.append(ChannelPost(id: w.inner.id, text: text, files: [], ts: t, author: w.inner.pubkey))
         ChannelStore.shared.upsert(c)
-        return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+        // The same message with proof of work when a flooded relay asks for it (§7.5).
+        return await pool(c).publish(Publisher.eventJson(w.outer)) { bits in
+            (try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
+                                   convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: bits)).map { Publisher.eventJson($0.outer) }
+        } > 0
     }
 }
 

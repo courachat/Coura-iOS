@@ -94,10 +94,15 @@ enum ChannelSocial {
               let body = attested(c, key.g, item) else { return nil }
         guard let tag = try? couraChannelCommentTag(tagKey: ck.tagKey, postIdHex: post.id) else { return nil }
         let exp = postExpiration(c, post)
-        guard let w = try? couraChannelWrap(signingSk: signer(c), content: jsonString(body), createdAt: UInt64(at), publishedAt: UInt64(ChannelEngine.now()),
-                                            convKey: ck.encKey, tag: tag, expiration: exp.map { UInt64($0) }, kemCt: nil, staffTagKey: nil, powBits: 0)
+        let sk = signer(c), content = jsonString(body), published = UInt64(ChannelEngine.now()), encKey = ck.encKey, expU = exp.map { UInt64($0) }
+        guard let w = try? couraChannelWrap(signingSk: sk, content: content, createdAt: UInt64(at), publishedAt: published,
+                                            convKey: encKey, tag: tag, expiration: expU, kemCt: nil, staffTagKey: nil, powBits: 0)
         else { return nil }
-        let sent = await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+        // The same item with proof of work when a flooded relay asks for it (§7.5).
+        let sent = await pool(c).publish(Publisher.eventJson(w.outer)) { bits in
+            (try? couraChannelWrap(signingSk: sk, content: content, createdAt: UInt64(at), publishedAt: published,
+                                   convKey: encKey, tag: tag, expiration: expU, kemCt: nil, staffTagKey: nil, powBits: bits)).map { Publisher.eventJson($0.outer) }
+        } > 0
         return (w.inner.id, sent)
     }
 
