@@ -3,17 +3,5 @@
 "The access to this folder is used for this encryption only and not kept." = "L'accès à ce dossier sert uniquement à ce chiffrement et n'est pas conservé.";
 "iOS did not allow destroying the whole original." = "iOS n'a pas permis de détruire tout l'original.";
 "Folder saved." = "Dossier enregistré.";
-"%lld files · %lld sub-folders · %@" = "%lld fichiers · %lld sous-dossiers · %@";
-"%lld files · %@" = "%lld fichiers · %@";
-"%@ could not be added: their setting only accepts groups from their contacts. You can invite them privately." = "%@ n'a pas pu être ajouté : son réglage n'accepte les groupes que de ses contacts. Vous pouvez l'inviter en privé.";
-"You were a member of “%@”" = "Vous faisiez partie de « %@ »";
-"%@ left the group" = "%@ a quitté le groupe";
-"%@ is now the main admin" = "%@ est maintenant l’admin principal";
 "Kept only on this phone, in COURA's private storage." = "Conservé uniquement sur ce téléphone, dans le stockage privé de COURA.";
-"upload rejected (HTTP %lld)" = "envoi refusé (HTTP %lld)";
-"Reason: %@" = "Raison : %@";
-"⚠ Server: %@" = "⚠ Serveur : %@";
-"Exported %@" = "Exporté le %@";
 "Block private messages" = "Bloquer ses messages privés";
-"Subscriber-%@" = "Abonné-%@";
-"Commenting as %@" = "Commenter en tant que %@";
