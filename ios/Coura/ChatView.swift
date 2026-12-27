@@ -284,6 +284,8 @@ struct Tick: View {
 struct InputBar: View {
     @Binding var text: String
     let onSend: () -> Void
+    // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
+    @AppStorage("coura.pref.enterSends") private var enterSends = false
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         let dark = scheme == .dark
@@ -296,6 +298,12 @@ struct InputBar: View {
                 TextField("", text: $text, prompt: Text("Message…").font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),
                           axis: .vertical)
                     .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
+                    .submitLabel(enterSends ? .send : .return)
+                    .onChange(of: text) { _, v in
+                        // A vertical field puts the return key in the text: taken as "send" when asked.
+                        if enterSends, v.hasSuffix("
+") { text = String(v.dropLast()); onSend() }
+                    }
                     .accessibilityIdentifier("messageField")
                 if empty {
                     Image(systemName: "camera").font(.system(size: 22))
