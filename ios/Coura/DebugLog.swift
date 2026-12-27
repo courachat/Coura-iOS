@@ -60,7 +60,8 @@ enum DebugLog {
         func flush() { if count > 1, !out.isEmpty { out[out.count - 1] += "  (×\(count))" } }
         for case let e as OSLogEntryLog in entries {
             let tag = e.category.isEmpty ? (e.subsystem.isEmpty ? "app" : e.subsystem) : e.category
-            let body = "[" + tag + "] " + e.composedMessage
+            // COURA's own lines (clog) already carry their [TAG].
+            let body = e.subsystem == "org.courachat.coura" ? e.composedMessage : "[" + tag + "] " + e.composedMessage
             if noise.contains(where: { body.contains($0) }) { continue }
             if body == last { count += 1; continue }
             flush()
