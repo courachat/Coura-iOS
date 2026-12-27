@@ -10,7 +10,7 @@ final class TorTests: XCTestCase {
 
     func testTorConnects() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-uitestReset"]
+        app.launchArguments = ["-uitestReset", "-uitestNoOffers"]
         app.launch()
         app.buttons["haveAccount"].tap()
         let field = app.textFields["codeField"]
