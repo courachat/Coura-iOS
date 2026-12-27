@@ -74,6 +74,12 @@ final class Inbox: ObservableObject {
     var blocked: Set<String> = []
     private func allowed(_ gid: String, _ sender: String) -> Bool { groupMembers[gid].map { $0.contains(sender) } ?? true }
 
+    // Group messages waiting for their sender key: which group, which sender (GroupRecovery asks).
+    func parkedKeys() -> [(String, String)] {
+        var seen = Set<String>()
+        return parked.compactMap { seen.insert($0.groupId + "|" + $0.sender).inserted ? ($0.groupId, $0.sender) : nil }
+    }
+
     func takeGroupInvites() -> [GroupInvite] { defer { groupInvites = [] }; return groupInvites }
     func takeGroupDelivered() -> [(String, String)] { defer { groupDelivered = [] }; return groupDelivered }
     func takeGroupMessages() -> [GroupMessage] { defer { groupMessages = [] }; return groupMessages }
@@ -193,7 +199,8 @@ final class Inbox: ObservableObject {
             case "conversation-ttl-update":
                 controls.append(Control(from: env.from, type: "conversation-ttl-update", body: env.payload, ts: ts))
             case "group-settings-update", "group-deleted", "group-kicked", "group-member-removed",
-                 "group-join-request", "group-join-approved", "group-join-denied", "group-join-cancel":
+                 "group-join-request", "group-join-approved", "group-join-denied", "group-join-cancel",
+                 "group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared":
                 groupCommands.append((env.payload["type"] as? String ?? "", env.from, env.payload))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }

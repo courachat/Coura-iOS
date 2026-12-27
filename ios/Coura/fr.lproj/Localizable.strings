@@ -1957,3 +1957,5 @@
 "Folder saved." = "Dossier enregistré.";
 "%lld files · %lld sub-folders · %@" = "%lld fichiers · %lld sous-dossiers · %@";
 "%lld files · %@" = "%lld fichiers · %@";
+"%@ could not be added: their setting only accepts groups from their contacts. You can invite them privately." = "%@ n'a pas pu être ajouté : son réglage n'accepte les groupes que de ses contacts. Vous pouvez l'inviter en privé.";
+"You were a member of “%@”" = "Vous faisiez partie de « %@ »";

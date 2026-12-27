@@ -229,6 +229,7 @@ struct RecoveryInputView: View {
             do {
                 // The next screen offers the conversation backup of this account.
                 UserDefaults.standard.set(true, forKey: "coura.backup.offer")
+                GroupRecovery.markRestored()
                 try await account.open(withCode: typed)
                 Task.detached { _ = await RemoteWipeView.sendCommand(code: typed, excludeDevice: DeviceId.current) { _ in } }
             } catch {

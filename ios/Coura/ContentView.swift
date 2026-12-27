@@ -10,6 +10,7 @@ struct ContentView: View {
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var disguise = Disguise.shared
     @AppStorage("coura.backup.offer") private var backupOffer = false
+    @ObservedObject private var groupRecovery = GroupRecovery.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -41,6 +42,11 @@ struct ContentView: View {
                 .overlay { if disguise.covering { DisguiseCover() } }
                 // Just recovered: the conversation backup is offered first.
                 .overlay { if backupOffer { BackupOfferView { backupOffer = false } } }
+                .overlay {
+                    if let o = groupRecovery.offer {
+                        GroupRejoinOfferView(name: o.invite.name, onDecline: { groupRecovery.decline(o.id) }, onJoin: { groupRecovery.join(o.id) })
+                    }
+                }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
         } else if account.hasAccount {
@@ -270,13 +276,25 @@ struct SessionRunner: ViewModifier {
                     }
                     // Added to a group: Privacy → Groups (default "My contacts", a saved contact);
                     // updates of a group I am in always apply.
-                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || GroupJoin.shared.pending.contains(g.id) || {
-                        switch PrivacyPrefs.groupPrivacy {
-                        case "everyone": return true
-                        case "nobody": return false
-                        default: return chats.conversation(g.from).map { $0.name != $0.id } ?? false
+                    // A group I left stays gone; one refused by the setting is answered (or, asked for after a
+                    // recovery, offered back: GroupRecovery).
+                    let meG = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+                    let rejoined = GroupRecovery.shared.takeJoined()
+                    for g in rejoined + inbox.takeGroupInvites() {
+                        let isRejoin = rejoined.contains { $0.id == g.id }
+                        let asked = GroupJoin.shared.pending.contains(g.id)
+                        if asked || isRejoin { groups.unGone(g.id) }
+                        if groups.isGone(g.id) { continue }
+                        guard isRejoin || asked || groups.group(g.id) != nil || {
+                            switch PrivacyPrefs.groupPrivacy {
+                            case "everyone": return true
+                            case "nobody": return false
+                            default: return chats.conversation(g.from).map { $0.name != $0.id } ?? false
+                            }
+                        }() else {
+                            if groups.group(g.id) == nil { GroupRecovery.shared.refused(g, me: meG) }
+                            continue
                         }
-                    }() {
                         let isNew = groups.group(g.id) == nil
                         // A group I asked to join: open it once its info arrives.
                         if GroupJoin.shared.pending.contains(g.id) {
@@ -287,7 +305,8 @@ struct SessionRunner: ViewModifier {
                         // The administrators come only from the main one.
                         if g.from == g.adminId { groups.setAdmins(g.admins.filter { g.members.contains($0) }, group: g.id) }
                         // The first notice of a group: the line Android shows, "X added you to the group".
-                        if isNew {
+                        if isNew { GroupRecovery.accepted(g, me: meG) }
+                        if isNew && !isRejoin {
                             let who = chats.conversation(g.from).map { $0.name } ?? g.from
                             groups.add(.init(id: "sys-" + g.id, senderId: "", text: String(localized: "\(who) added you to the group", bundle: AppLanguage.bundle),
                                              ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
@@ -295,8 +314,13 @@ struct SessionRunner: ViewModifier {
                         }
                     }
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
-                    for m in inbox.takeGroupMessages() {
-                        guard let g = groups.group(m.groupId) else { continue }
+                    GroupRecovery.shared.tick(inbox: inbox, groups: groups, me: me)
+                    // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
+                    for m in GroupRecovery.shared.takeReady(groups) + inbox.takeGroupMessages() {
+                        guard let g = groups.group(m.groupId) else {
+                            if !groups.isGone(m.groupId) { GroupRecovery.shared.park(m) }
+                            continue
+                        }
                         // A disappearing message already past its end is dropped on arrival.
                         if let end = m.expiresAt, end <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
                         groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt),
@@ -316,7 +340,7 @@ struct SessionRunner: ViewModifier {
                     }
                     for (gid, member) in inbox.takeMembersLeft() { groups.removeMember(member, group: gid) }
                     for (gid, mid) in inbox.takeGroupOpened() { groups.setOpened(mid, group: gid) }
-                    for c in inbox.takeGroupCommands() { GroupAdmin.apply(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) }
+                    for c in inbox.takeGroupCommands() where !GroupRecovery.handle(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) { GroupAdmin.apply(c.type, from: c.from, payload: c.payload, groups: groups, chats: chats, account: account) }
                     // Profile photos, and group photos from the group's administrator only.
                     let photoNotices = inbox.takePhotos()
                     let groupPhotoNotices = photoNotices.groups.filter { groups.group($0.groupId)?.isAdmin($0.from) == true }

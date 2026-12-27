@@ -215,8 +215,18 @@ final class GroupStore: ObservableObject {
         save()
     }
 
+    // A group left, deleted or destroyed here stays gone: its info, replayed by the relays for days,
+    // must not bring it back (Android isGroupLeft). Only asking to join it again clears this.
+    private static let goneKey = "coura.groups.gone"
+    func isGone(_ id: String) -> Bool { (UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []).contains(id) }
+    func unGone(_ id: String) {
+        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []).filter { $0 != id }, forKey: Self.goneKey)
+    }
+
     func delete(_ id: String) {
         groups.removeAll { $0.id == id }
+        var gone = UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []
+        if !gone.contains(id) { gone.append(id); UserDefaults.standard.set(Array(gone.suffix(500)), forKey: Self.goneKey) }
         save()
     }
 
