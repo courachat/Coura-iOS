@@ -117,6 +117,9 @@ struct NewConversationView: View {
         scanning = false
         // A one-time QR or link: the link handshake, as Android's ScannedCode.Invite.
         if CouraLink.isType(raw, "invite") { CallLinkSignals.shared.connect(raw); dismiss(); return }
+        // Any other COURA link (channel, room, group, call): the same path as a link opened from
+        // another app, with the same confirmation (Android CouraLinkRouter).
+        if Self.isOtherCouraLink(raw) { dismiss(); CallLinkSignals.shared.open(raw); return }
         var text = raw.trimmingCharacters(in: .whitespaces)
         for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count))
@@ -131,7 +134,16 @@ struct NewConversationView: View {
     }
 
     // As triggerLink on Android: the ID must resolve and have keys before the conversation opens.
+    static func isOtherCouraLink(_ raw: String) -> Bool {
+        let l = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        return CouraLink.isType(l, "call") || CouraLink.isType(l, "join")
+            || ["https://link.courachat.org/channel#", "https://link.courachat.org/room#", "coura://channel", "coura://room"].contains { l.hasPrefix($0) }
+    }
+
     private func link() {
+        // A COURA link pasted in the field: opened like a scanned one.
+        let pasted = input.trimmingCharacters(in: .whitespaces)
+        if CouraLink.isType(pasted, "invite") || CouraLink.isType(pasted, "add") || Self.isOtherCouraLink(pasted) { handleScan(pasted); return }
         let id = input.trimmingCharacters(in: .whitespaces).uppercased()
         guard id.count >= 5, !linking else { return }
         if id == account.couraId { error = String(localized: "⚠ This is your own ID", bundle: AppLanguage.bundle); return }
