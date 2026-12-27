@@ -490,7 +490,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: shownText(m), ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; return x }(),
+                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: shownText(m), ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; x.longRef = m.longRef; return x }(),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),

@@ -126,6 +126,8 @@ enum Messenger {
                          replyTo: String? = nil, ttl: Int64? = nil, poll: [String: Any]? = nil,
                          preview: LinkPreview? = nil, isKeyed: Bool = false,
                          keyedFileUrl: String? = nil) async throws -> Int {
+        // Too large for the relays: uploaded, a marker goes instead (LongText).
+        guard let text = isKeyed ? text : await LongText.prepare(text, accountSk: privkey) else { throw Failure.notPublished }
         // A link conversation: on its own channel (LinkMessenger.send).
         if LinkEngine.isLink(alias) {
             guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(Date().timeIntervalSince1970 * 1000),

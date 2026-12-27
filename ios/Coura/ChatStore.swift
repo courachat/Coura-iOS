@@ -28,6 +28,8 @@ final class ChatStore: ObservableObject {
         var poll: String? = nil
         // The link preview the sender made (Android linkPreview*).
         var preview: LinkPreview? = nil
+        // A long text still showing its beginning: where the full text is (LongText.Ref JSON).
+        var longRef: String? = nil
         // Key mode: the text encrypted with the shared key (base64), shown once the key is typed.
         var keyed: String? = nil
         // A keyed file: where its encrypted file is (the key and name are in "keyed").
@@ -85,6 +87,13 @@ final class ChatStore: ObservableObject {
     // False when the message was already there.
     @discardableResult
     func add(_ message: Message, peer: String) -> Bool {
+        var message = message
+        if !message.sent, let ref = LongText.parse(message.text), let json = try? JSONEncoder().encode(ref) {
+            message.text = LongText.placeholder(ref)
+            message.longRef = String(decoding: json, as: UTF8.self)
+            let id = message.id
+            Task { @MainActor in LongTexts.shared.resolve(id, tapped: false) }
+        }
         if let i = conversations.firstIndex(where: { $0.id == peer }) {
             guard !conversations[i].messages.contains(where: { $0.id == message.id }) else { return false }
             conversations[i].messages.append(message)
@@ -117,6 +126,14 @@ final class ChatStore: ObservableObject {
     // A new text for a message (mine when I edit it, theirs when its author did). False when it
     // was not newer.
     @discardableResult
+    func setLongText(_ id: String, peer: String, text: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        conversations[i].messages[j].text = text
+        conversations[i].messages[j].longRef = nil
+        save()
+    }
+
     func applyEdit(_ id: String, peer: String, text: String, at: Int64) -> Bool {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }),

@@ -56,6 +56,7 @@ enum GroupMessenger {
     static func sendText(_ text: String, groupId gid: String, members: [String], messageId: String, ts: Int64,
                          me: Identity, relays: RelayPool, replyTo: String? = nil, poll: [String: Any]? = nil,
                          preview: LinkPreview? = nil, ttl: Int64? = nil, mentions: [(id: String, name: String)] = []) async -> Bool {
+        guard let text = await LongText.prepare(text, accountSk: me.privkey) else { return false }
         var inner: [String: Any] = ["text": text, "senderId": me.id]
         // Members mentioned with "@Name": notified even when the group is muted on their side.
         if !mentions.isEmpty { inner["mentions"] = mentions.map { ["id": $0.id, "n": $0.name] } }

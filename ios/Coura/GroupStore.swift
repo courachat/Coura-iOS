@@ -23,6 +23,8 @@ final class GroupStore: ObservableObject {
         var opened: Bool? = nil
         // Who its author mentioned with "@Name" ({id, n}; id "*" for everyone).
         var mentions: [[String: String]]? = nil
+        // A long text still showing its beginning (LongText.Ref JSON).
+        var longRef: String? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -84,6 +86,13 @@ final class GroupStore: ObservableObject {
     }
 
     func add(_ message: Message, group id: String, countsUnread: Bool = true) {
+        var message = message
+        if !message.sent, let ref = LongText.parse(message.text), let json = try? JSONEncoder().encode(ref) {
+            message.text = LongText.placeholder(ref)
+            message.longRef = String(decoding: json, as: UTF8.self)
+            let mid = message.id
+            Task { @MainActor in LongTexts.shared.resolve(mid, tapped: false) }
+        }
         guard let i = groups.firstIndex(where: { $0.id == id }),
               !groups[i].messages.contains(where: { $0.id == message.id }) else { return }
         groups[i].messages.append(message)
@@ -101,6 +110,14 @@ final class GroupStore: ObservableObject {
     }
 
     @discardableResult
+    func setLongText(_ mid: String, group id: String, text: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
+        groups[i].messages[j].text = text
+        groups[i].messages[j].longRef = nil
+        save()
+    }
+
     func applyEdit(_ mid: String, group id: String, text: String, at: Int64) -> Bool {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               let j = groups[i].messages.firstIndex(where: { $0.id == mid }),

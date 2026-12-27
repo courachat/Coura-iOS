@@ -836,6 +836,13 @@ struct MessageBubble: View {
                         .font(roboto(MessageFontSize.size(settings.messageFontSize)))
                         .foregroundStyle(message.sent ? .white : Palette.textWhite)
                         .fixedSize(horizontal: false, vertical: true)
+                    // The rest of a long text, from a server the sender chose: on a tap.
+                    if message.longRef != nil {
+                        Button { LongTexts.shared.resolve(message.id, tapped: true) } label: {
+                            Label("Download", systemImage: "arrow.down.circle").font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue)
+                        }
+                        .buttonStyle(.plain).padding(.top, 4)
+                    }
                     if let p = message.preview { LinkPreviewCard(preview: p, sent: message.sent).padding(.horizontal, -2).padding(.top, 4) }
                 }
                 HStack(spacing: 4) {

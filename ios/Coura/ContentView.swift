@@ -244,7 +244,7 @@ struct SessionRunner: ViewModifier {
                             if let c = chats.conversation(m.from) {
                                 let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
                                     : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
-                                Notifier.shared.message(conversation: m.from, sender: c.name, text: body, muted: c.isMuted)
+                                Notifier.shared.message(conversation: m.from, sender: c.name, text: LongText.displayText(body), muted: c.isMuted)
                             }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
@@ -315,6 +315,7 @@ struct SessionRunner: ViewModifier {
                     }
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     GroupRecovery.shared.tick(inbox: inbox, groups: groups, me: me)
+                    LongTexts.shared.register(chats: chats, groups: groups)
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
