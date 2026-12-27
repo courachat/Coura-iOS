@@ -183,7 +183,7 @@ struct NewGroupView: View {
 
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    let contacts = chats.conversations
+                    let contacts = chats.conversations.filter { !ChatLock.shared.isLocked($0.id) }
                         .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.id.contains(search.uppercased()) }
                         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                     ForEach(contacts) { c in

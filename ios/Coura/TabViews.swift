@@ -35,38 +35,67 @@ struct CallsTab: View {
 
 struct ContactsTab: View {
     @EnvironmentObject var chats: ChatStore
+    @ObservedObject var lock = ChatLock.shared
+    // A tap opens the contact's info (Android onContactClick).
     let onOpen: (String) -> Void
     var onAdd: () -> Void = {}
+    @Binding var selected: Set<String>
+    var query = ""
+
     var body: some View {
+        // Saved contacts: the ones given a nickname. A locked chat's contact is hidden too.
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let contacts = chats.conversations
+            .filter { $0.name != $0.id && !lock.isLocked($0.id) }
+            .filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         ZStack(alignment: .bottomTrailing) {
-            // Saved contacts: the ones given a nickname.
-            let contacts = chats.conversations.filter { $0.name != $0.id }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             if contacts.isEmpty {
-                EmptyState(asset: "ic_contacts", title: "No contacts", message: "Your contacts\nwill appear here")
+                EmptyState(asset: "ic_contacts", title: "No contacts", message: "Tap + to add\na secure contact")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(contacts) { c in
-                            Button { onOpen(c.id) } label: {
-                                HStack(spacing: 0) {
+                            let isSelected = selected.contains(c.id)
+                            HStack(spacing: 0) {
+                                ZStack(alignment: .bottomTrailing) {
                                     ProfileAvatar(id: c.id, name: c.name, size: 48, fontSize: 17)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                                        Text(c.id).font(mono(14)).kerning(1.5).foregroundStyle(Palette.textMuted)
+                                    if isSelected {
+                                        Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
+                                            .frame(width: 16, height: 16).background(Circle().fill(Palette.accentBlue))
                                     }
-                                    .padding(.leading, 14)
-                                    Spacer()
                                 }
-                                .padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
+                                .frame(width: 48, height: 48)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                                    Text(c.id).font(mono(14)).kerning(1.5).foregroundStyle(Palette.textMuted)
+                                }
+                                .padding(.leading, 14)
+                                Spacer()
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(isSelected ? Palette.accentBlue.opacity(0.2) : .clear)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if selected.isEmpty { onOpen(c.id) }
+                                else if isSelected { selected.remove(c.id) } else { selected.insert(c.id) }
+                            }
+                            .onLongPressGesture(minimumDuration: 0.4) {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                if isSelected { selected.remove(c.id) } else { selected.insert(c.id) }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("contact-\(c.id)")
                         }
                     }
-                    .padding(.top, 8)
                 }
             }
-            SquareFab(systemName: "plus", action: onAdd)
-                .padding(16)
+            // No "+" while selecting.
+            if selected.isEmpty {
+                SquareFab(systemName: "plus", action: onAdd)
+                    .padding(16)
+            }
         }
     }
 }

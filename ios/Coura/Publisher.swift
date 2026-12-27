@@ -28,8 +28,17 @@ enum Publisher {
         return Result(directory: await d, prekeys: await p)
     }
 
-    static func directoryEvent(couraId: String, pubkeyHex: String, privkey: Data) throws -> Event {
-        let content = jsonString(["alias": couraId, "pubkey": pubkeyHex])
+    // The directory entry alone, again: after a change of Privacy → Messages.
+    static func publishDirectory(couraId: String, pubkeyHex: String, privkey: Data, relays: RelayPool) async -> Int {
+        guard let e = try? directoryEvent(couraId: couraId, pubkeyHex: pubkeyHex, privkey: privkey) else { return 0 }
+        return await relays.publish(eventJson(e))
+    }
+
+    // Not discoverable (Privacy → Messages set to My contacts or Nobody): the entry stays, without
+    // the key, so the ID no longer leads to it (Android publishProfile).
+    static func directoryEvent(couraId: String, pubkeyHex: String, privkey: Data,
+                               discoverable: Bool = PrivacyPrefs.idPrivacy == "everyone") throws -> Event {
+        let content = jsonString(["alias": couraId, "pubkey": discoverable ? pubkeyHex : ""])
         let tags = [["d", couraId], ["alias", couraId], ["client", "COURA"]]
         return try couraSignEvent(pubkeyHex: pubkeyHex, createdAt: UInt64(Date().timeIntervalSince1970),
                                   kind: kindDirectory, tags: tags, content: content, privkey: privkey)

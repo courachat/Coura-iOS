@@ -1,32 +1,88 @@
 import SwiftUI
 
-// "Contact info", as Android's ContactInfoScreen for an open conversation: the avatar, name and ID,
-// the three quick actions, then the chat, security and sensitive-actions cards.
+// "Contact info", as Android's ContactInfoScreen: the avatar, name (tap to rename) and ID, the three
+// quick actions, then, from an open chat, the chat, security and sensitive-actions cards; from the
+// Contacts tab, managing the contact (rename, share, forward) and its sensitive actions.
 struct ContactInfoView: View {
     let peerId: String
+    var fromContacts = false
+    var onMessage: (String) -> Void = { _ in }
     let onDeleted: () -> Void
     @EnvironmentObject var chats: ChatStore
+    @Environment(\.dismiss) private var dismiss
     @State private var showClear = false
+    @State private var showBlock = false
+    @State private var showRename = false
+    @ObservedObject private var blockList = BlockList.shared
 
     var body: some View {
         let conv = chats.conversation(peerId)
         let name = conv?.name ?? peerId
-        let muted = conv?.isMuted ?? false
+        let blocked = blockList.isBlocked(peerId)
         VStack(spacing: 0) {
             PageHeader(title: "Contact info")
             ScrollView {
                 VStack(spacing: 0) {
                     ProfileAvatar(id: peerId, name: name, size: 96, fontSize: 32).padding(.top, 32)
                     Text(name).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 12)
+                        .onTapGesture { showRename = true }
                     Text(peerId).font(mono(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                     HStack(spacing: 24) {
-                        QuickAction(icon: "ic_chats", label: "Message")
+                        QuickAction(icon: "ic_chats", label: "Message") { onMessage(peerId) }
+                            .accessibilityIdentifier("info-message")
                         QuickAction(icon: "ic_calls", label: "Audio")
                         QuickAction(icon: "ic_videocam", label: "Video")
                     }
                     .padding(.top, 28)
                     Spacer().frame(height: 12)
 
+                    if fromContacts {
+                        contactCards(name: name, blocked: blocked)
+                    } else {
+                        chatCards(conv: conv, blocked: blocked)
+                    }
+                }
+                .padding(.bottom, 28)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
+            if showBlock { BlockDialog(peerId: peerId, name: name, onClose: { showBlock = false }) }
+            if showRename { ContactDialog(prefillId: peerId, existingName: name, onClose: { showRename = false }) }
+        }
+    }
+
+    // No conversation (opened from the Contacts tab): managing the contact.
+    @ViewBuilder
+    private func contactCards(name: String, blocked: Bool) -> some View {
+        InfoSectionTitle(text: "Contact")
+        InfoCard {
+            ActionRow(icon: "coura_edit", label: "Rename") { showRename = true }
+            InfoRowDivider()
+            ShareLink(item: String(localized: "COURA contact — \(name): \(peerId)", bundle: AppLanguage.bundle)) {
+                ActionRowLabel(icon: "coura_share", label: "Share")
+            }
+            .buttonStyle(.plain)
+            InfoRowDivider()
+            ActionRow(icon: "ic_forward", label: "Forward") {}
+        }
+        InfoSectionTitle(text: "Sensitive actions")
+        InfoCard {
+            ActionRow(icon: "mo_block", label: blocked ? "Unblock" : "Block", danger: true) { showBlock = true }
+            InfoRowDivider()
+            ActionRow(icon: "ic_delete_trash", label: "Delete", danger: true) {
+                chats.deleteContact(peerId)
+                dismiss()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chatCards(conv: ChatStore.Conversation?, blocked: Bool) -> some View {
+        let muted = conv?.isMuted ?? false
+        Group {
                     InfoSectionTitle(text: "Chat")
                     InfoCard {
                         ActionRow(icon: muted ? "ic_bell_off" : "ic_bell", label: muted ? "Unmute" : "Mute") {
@@ -48,7 +104,7 @@ struct ContactInfoView: View {
                     InfoCard {
                         ActionRow(icon: "coura_trash_sweep", label: "Clear content", danger: true) { showClear = true }
                         InfoRowDivider()
-                        ActionRow(icon: "mo_block", label: "Block", danger: true) {}
+                        ActionRow(icon: "mo_block", label: blocked ? "Unblock" : "Block", danger: true) { showBlock = true }
                         InfoRowDivider()
                         // From an open chat, only the conversation goes, never a saved contact.
                         ActionRow(icon: "ic_delete_trash", label: "Delete", danger: true) {
@@ -56,28 +112,41 @@ struct ContactInfoView: View {
                             onDeleted()
                         }
                     }
-                }
-                .padding(.bottom, 28)
-            }
         }
-        .background(Palette.infoPage.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .overlay { if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) } }
     }
 }
 
 private struct QuickAction: View {
     let icon: String
     let label: String
+    var action: () -> Void = {}
     var body: some View {
-        VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(Palette.accentBlue.opacity(0.15))
-                Image(icon).renderingMode(.template).resizable().frame(width: 24, height: 24).foregroundStyle(Palette.accentBlue)
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16).fill(Palette.accentBlue.opacity(0.15))
+                    Image(icon).renderingMode(.template).resizable().frame(width: 24, height: 24).foregroundStyle(Palette.accentBlue)
+                }
+                .frame(width: 52, height: 52)
+                Text(LocalizedStringKey(label)).font(roboto(12)).foregroundStyle(Palette.textMuted)
             }
-            .frame(width: 52, height: 52)
-            Text(LocalizedStringKey(label)).font(roboto(12)).foregroundStyle(Palette.textMuted)
         }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ActionRowLabel: View {
+    let icon: String
+    let label: String
+    var danger = false
+    var body: some View {
+        HStack(spacing: 18) {
+            Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
+                .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
+            Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+        .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
     }
 }
 
@@ -87,16 +156,8 @@ private struct ActionRow: View {
     var danger = false
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 18) {
-                Image(icon).renderingMode(.template).resizable().frame(width: 22, height: 22)
-                    .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
-                Text(LocalizedStringKey(label)).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-            }
-            .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        Button(action: action) { ActionRowLabel(icon: icon, label: label, danger: danger) }
+            .buttonStyle(.plain)
     }
 }
 

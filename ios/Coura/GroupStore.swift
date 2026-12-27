@@ -23,6 +23,8 @@ final class GroupStore: ObservableObject {
         var muted: Bool? = nil
         var createdAt: Int64? = nil
         var isMuted: Bool { muted ?? false }
+        var pinned: Bool? = nil
+        var isPinned: Bool { pinned ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
     }
 
@@ -80,6 +82,12 @@ final class GroupStore: ObservableObject {
     func setMuted(_ muted: Bool, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].muted = muted
+        save()
+    }
+
+    func setPinned(_ pinned: Bool, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        groups[i].pinned = pinned
         save()
     }
 

@@ -14,29 +14,58 @@ struct MainView: View {
     @State private var showAddContact = false
     @State private var searching = false
     @State private var query = ""
+    @State private var convSelected: Set<String> = []
+    @State private var contactSelected: Set<String> = []
+    @State private var showConvDelete = false
+    @State private var lockAfterSetup: [String]? = nil
+    @ObservedObject private var lock = ChatLock.shared
+    @Environment(\.scenePhase) private var scenePhase
     // Screens on top of the main one, as Android's navigation back stack.
-    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile }
+    enum Route: Hashable { case chat(String), newConversation, profile, settings, appearance, notifications, privacy, chatSettings, network, invite, help, contactInfo(String), contactCard(String), group(String), newGroup, groupInfo(String), encryptFile, decryptFile, lockedChats }
     @State private var path: [Route] = []
 
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true })
+                if tab == "chats" && !convSelected.isEmpty {
+                    convSelectionBar
+                } else if tab == "contacts" && !contactSelected.isEmpty {
+                    SelectionHeader(count: contactSelected.count, onClose: { contactSelected = [] }) {
+                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") {
+                            for id in contactSelected { chats.deleteContact(id) }
+                            contactSelected = []
+                        }
+                    }
+                } else {
+                    AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true })
+                }
                 if searching && tab == "chats" { SearchPill(text: $query) }
+                if searching && tab == "contacts" { SearchPill(text: $query, placeholder: "Search contacts…") }
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
                     case "calls": CallsTab()
-                    case "contacts": ContactsTab(onOpen: { path.append(.chat($0)) }, onAdd: { showAddContact = true })
+                    case "contacts": ContactsTab(onOpen: { path.append(.contactCard($0)) }, onAdd: { showAddContact = true },
+                                                 selected: $contactSelected, query: query)
                     case "coura": FilesTab(onOpen: { path.append($0 == "encrypt" ? .encryptFile : .decryptFile) })
                     default:
-                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) }, query: query)
+                        ConversationList(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) }, query: query,
+                                         selected: $convSelected, onSecretCode: {
+                            query = ""; searching = false
+                            lock.revealed = true
+                            path.append(.lockedChats)
+                        })
                         // FAB: dark navy in dark mode, accent blue with a light shadow in light mode.
                         FabButton { path.append(.newConversation) }
                             .padding(16)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 }.count + groups.groups.filter { $0.unread > 0 }.count) { tab = $0 }
+                // Locked chats never count in the badge.
+                BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count
+                          + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count) {
+                    tab = $0
+                    convSelected = []; contactSelected = []
+                }
             }
             .background(Palette.bgDark.ignoresSafeArea())
             // The keyboard covers the bottom bar, as on Android, instead of pushing it up.
@@ -46,12 +75,29 @@ struct MainView: View {
                     OverflowMenu(tab: tab, onClose: { showMenu = false }, onSelect: menuAction)
                 }
                 if showAddContact { ContactDialog(onClose: { showAddContact = false }) }
+                if showConvDelete {
+                    DeleteConfirmDialog(title: convSelected.count > 1 ? "Delete \(convSelected.count) chats?" : "Delete this chat?",
+                                        onCancel: { showConvDelete = false }) {
+                        for id in convSelected { if id.hasPrefix("GRP-") { groups.delete(id) } else { chats.delete(id) } }
+                        convSelected = []
+                        showConvDelete = false
+                    }
+                }
+                if let ids = lockAfterSetup {
+                    ChatLockSetupDialog(onDismiss: { lockAfterSetup = nil }, onDone: { lockAfterSetup = nil; lockChats(ids) })
+                }
+            }
+            // Leaving the locked chats screen (or the app) hides them again.
+            .onChange(of: path) { _, p in if !p.contains(.lockedChats) { lock.revealed = false } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background && lock.revealed { lock.revealed = false; path.removeAll() }
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .chat(let id): ChatView(peerId: id, onContactInfo: { path.append(.contactInfo(id)) })
                 // Deleting the conversation goes back to the list.
-                case .contactInfo(let id): ContactInfoView(peerId: id, onDeleted: { path = [] })
+                case .contactInfo(let id): ContactInfoView(peerId: id, onMessage: openChatFromInfo, onDeleted: { path = [] })
+                case .contactCard(let id): ContactInfoView(peerId: id, fromContacts: true, onMessage: openChatFromInfo, onDeleted: { path = [] })
                 // The chat replaces "New conversation", as on Android: back goes to the list.
                 case .newConversation: NewConversationView(onOpen: { id in path = [.chat(id)] }, onNewGroup: { path = [.newGroup] })
                 case .group(let id): GroupChatView(groupId: id, onInfo: { path.append(.groupInfo(id)) })
@@ -86,9 +132,56 @@ struct MainView: View {
                 case .network: NetworkView()
                 case .invite: InviteFriendView()
                 case .help: HelpView()
+                case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    // "Message" in a contact's info: back to its chat when the info was opened from it, otherwise
+    // the chat takes the info's place.
+    private func openChatFromInfo(_ id: String) {
+        if path.count >= 2, path[path.count - 2] == .chat(id) { path.removeLast() }
+        else { if !path.isEmpty { path.removeLast() }; path.append(.chat(id)) }
+    }
+
+    private func lockChats(_ ids: [String]) {
+        lock.setLocked(ids, true)
+        Toast.shared.show("Locked")
+    }
+
+    // Android's conversation selection bar: back, the count, then Info (one chat only), Mute,
+    // Pin, Lock and Delete.
+    private var convSelectionBar: some View {
+        let allMuted = convSelected.allSatisfy { id in id.hasPrefix("GRP-") ? groups.group(id)?.isMuted == true : chats.conversation(id)?.isMuted == true }
+        let allPinned = convSelected.allSatisfy { id in id.hasPrefix("GRP-") ? groups.group(id)?.isPinned == true : chats.conversation(id)?.isPinned == true }
+        return SelectionHeader(count: convSelected.count, onClose: { convSelected = [] }) {
+            if convSelected.count == 1, let id = convSelected.first {
+                BarIcon(asset: "mo_info", id: "sel-info") {
+                    convSelected = []
+                    path.append(id.hasPrefix("GRP-") ? .groupInfo(id) : .contactInfo(id))
+                }
+            }
+            BarIcon(asset: allMuted ? "ic_bell" : "ic_bell_off", id: "sel-mute") {
+                for id in convSelected {
+                    if id.hasPrefix("GRP-") { groups.setMuted(!allMuted, group: id) } else { chats.setMuted(!allMuted, peer: id) }
+                }
+                convSelected = []
+            }
+            BarIcon(asset: "coura_pin", id: "sel-pin") {
+                for id in convSelected {
+                    if id.hasPrefix("GRP-") { groups.setPinned(!allPinned, group: id) } else { chats.setPinned(!allPinned, peer: id) }
+                }
+                convSelected = []
+            }
+            // Lock: the secret code is chosen at the first one.
+            BarIcon(asset: "mo_lock", id: "sel-lock") {
+                let ids = Array(convSelected)
+                convSelected = []
+                if lock.hasCode { lockChats(ids) } else { lockAfterSetup = ids }
+            }
+            BarIcon(asset: "ic_delete_trash", id: "sel-delete") { showConvDelete = true }
         }
     }
 
@@ -157,9 +250,16 @@ struct IconButton: View {
 struct ConversationList: View {
     @EnvironmentObject var chats: ChatStore
     @EnvironmentObject var groups: GroupStore
+    @ObservedObject var lock = ChatLock.shared
     let onOpen: (String) -> Void
     var onOpenGroup: (String) -> Void = { _ in }
     var query = ""
+    // Long press selects (Android selectedIds); while something is selected a tap selects too.
+    @Binding var selected: Set<String>
+    // The locked chats screen: only the locked ones. Otherwise they never show.
+    var lockedView = false
+    // The exact secret code typed in the search.
+    var onSecretCode: () -> Void = {}
     @State private var filter = "all"
 
     // Search, as Android's list does: the name, the ID, or the last message shown in the row.
@@ -179,6 +279,16 @@ struct ConversationList: View {
         case chat(ChatStore.Conversation), group(GroupStore.Group)
         var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id } }
         var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs } }
+        var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned } }
+    }
+
+    private func toggle(_ id: String) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
+
+    private func tap(_ id: String, open: () -> Void) {
+        if selected.isEmpty { open() } else if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
     }
 
     private func preview(_ g: GroupStore.Group) -> String {
@@ -190,8 +300,25 @@ struct ConversationList: View {
     }
 
     var body: some View {
-        let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }).sorted { $0.ts > $1.ts }
+        // Pinned first, then the most recent (Android: pinned desc, then rawTs desc).
+        let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) })
+            .filter { lock.isLocked($0.id) == lockedView }
+            .sorted { $0.pinned != $1.pinned ? $0.pinned : $0.ts > $1.ts }
+        let groupCount = all.filter { if case .group = $0 { return true } else { return false } }.count
         let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } } : all).filter(matches)
+        content(all: all, shown: shown, groupCount: groupCount)
+            .task(id: query) {
+                // The secret code in the search opens the locked chats; nothing shows while it is typed.
+                let q = query.trimmingCharacters(in: .whitespaces)
+                guard !lockedView, q.count >= ChatLock.minCodeLength, lock.hasCode else { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if Task.isCancelled { return }
+                if await lock.matches(q) { onSecretCode() }
+            }
+    }
+
+    @ViewBuilder
+    private func content(all: [Item], shown: [Item], groupCount: Int) -> some View {
         if all.isEmpty {
             VStack(spacing: 0) {
                 Image("ic_chats").renderingMode(.template)
@@ -205,10 +332,10 @@ struct ConversationList: View {
         } else {
             VStack(spacing: 0) {
                 // The chips only once there is something to sort: a group (Android hides the row otherwise).
-                if !groups.groups.isEmpty {
+                if groupCount > 0 {
                     HStack(spacing: 8) {
                         FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
-                        FilterChip(label: "Groups", count: groups.groups.count, selected: filter == "groups")
+                        FilterChip(label: "Groups", count: groupCount, selected: filter == "groups")
                             .onTapGesture { filter = "groups" }
                             .accessibilityIdentifier("chip-groups")
                         Spacer()
@@ -220,16 +347,21 @@ struct ConversationList: View {
                         ForEach(shown) { item in
                             switch item {
                             case .chat(let c):
-                                Button { onOpen(c.id) } label: { ConversationRow(conv: c, muted: c.isMuted) }
-                                    .buttonStyle(.plain)
+                                ConversationRow(conv: c, muted: c.isMuted, pinned: c.isPinned, isSelected: selected.contains(c.id))
+                                    .onTapGesture { tap(c.id) { onOpen(c.id) } }
+                                    .onLongPressGesture(minimumDuration: 0.4) { toggle(c.id) }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isButton)
                                     .accessibilityIdentifier("conv-\(c.id)")
                             case .group(let g):
-                                Button { onOpenGroup(g.id) } label: {
-                                    ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
-                                                    isGroup: true, preview: preview(g), ts: g.lastTs, muted: g.isMuted)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("group-\(g.name)")
+                                ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
+                                                isGroup: true, preview: preview(g), ts: g.lastTs, muted: g.isMuted,
+                                                pinned: g.isPinned, isSelected: selected.contains(g.id))
+                                    .onTapGesture { tap(g.id) { onOpenGroup(g.id) } }
+                                    .onLongPressGesture(minimumDuration: 0.4) { toggle(g.id) }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityIdentifier("group-\(g.name)")
                             }
                         }
                     }
@@ -264,12 +396,22 @@ struct ConversationRow: View {
     var preview: String? = nil
     var ts: Int64? = nil
     var muted = false
+    var pinned = false
+    var isSelected = false
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
     @AppStorage("coura.pref.chatPreviews") private var showPreviews = true
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
-            ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup)
+            ZStack(alignment: .bottomTrailing) {
+                ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup)
+                // Selected: a blue check on the avatar.
+                if isSelected {
+                    Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 18, height: 18).background(Circle().fill(Palette.accentBlue))
+                }
+            }
+            .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(conv.name)
@@ -278,6 +420,10 @@ struct ConversationRow: View {
                         .lineLimit(1)
                     if muted {
                         Image("ic_bell_off").renderingMode(.template).resizable().frame(width: 14, height: 14)
+                            .foregroundStyle(Palette.textMuted)
+                    }
+                    if pinned {
+                        Image("coura_pin").renderingMode(.template).resizable().frame(width: 14, height: 14)
                             .foregroundStyle(Palette.textMuted)
                     }
                 }
@@ -303,6 +449,7 @@ struct ConversationRow: View {
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
+        .background(isSelected ? Palette.accentBlue.opacity(0.2) : .clear)
         .contentShape(Rectangle())
     }
 }
@@ -400,12 +547,13 @@ struct TabIcon: View {
 // blue-grey, 13 pt text.
 struct SearchPill: View {
     @Binding var text: String
+    var placeholder: LocalizedStringKey = "Search…"
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Color(hex: 0x6b8aaa))
-            TextField("", text: $text, prompt: Text("Search…").foregroundColor(Palette.textMuted.opacity(0.6)))
+            TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Palette.textMuted.opacity(0.6)))
                 .font(roboto(13)).foregroundStyle(Palette.textWhite).focused($focused)
                 .accessibilityIdentifier("searchField")
         }

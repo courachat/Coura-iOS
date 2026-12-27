@@ -12,13 +12,13 @@ struct CouraApp: App {
         if ProcessInfo.processInfo.arguments.contains("-uitestReset") {
             for key in ["coura.privkey", "coura.pubkey", "coura.id", "coura.recovery"] { Keychain.delete(key) }
             FileKeyValueStore().eraseAll()
-            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] {
+            for key in ["coura.displayName", "coura.theme", "coura.airplane", "coura.fontSize", "coura.language"] + PrivacyPrefs.allKeys {
                 UserDefaults.standard.removeObject(forKey: key)
             }
-            try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("chats.json"))
-            try? FileManager.default.removeItem(at: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("groups.json"))
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json"] {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+            }
         }
     }
 

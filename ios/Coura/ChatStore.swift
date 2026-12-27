@@ -22,6 +22,8 @@ final class ChatStore: ObservableObject {
         // A conversation once written in stays in the list after its content is cleared; a contact
         // saved without any message does not appear there.
         var started: Bool? = nil
+        var pinned: Bool? = nil
+        var isPinned: Bool { pinned ?? false }
         var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
@@ -98,9 +100,32 @@ final class ChatStore: ObservableObject {
         save()
     }
 
-    // The conversation goes from the list (Android deleteConversation).
+    // The conversation leaves the list with its history (Android deleteConversation); a saved
+    // contact stays a contact.
     func delete(_ peer: String) {
-        conversations.removeAll { $0.id == peer }
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        if conversations[i].name != peer {
+            conversations[i].messages = []
+            conversations[i].unread = 0
+            conversations[i].started = false
+            conversations[i].muted = nil
+            conversations[i].pinned = nil
+        } else {
+            conversations.remove(at: i)
+        }
+        save()
+    }
+
+    func setPinned(_ pinned: Bool, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        conversations[i].pinned = pinned
+        save()
+    }
+
+    // A saved contact goes back to a bare ID; one with no conversation leaves the phone.
+    func deleteContact(_ id: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == id }) else { return }
+        if conversations[i].inList { conversations[i].name = id } else { conversations.remove(at: i) }
         save()
     }
 

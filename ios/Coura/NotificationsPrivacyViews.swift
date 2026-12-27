@@ -63,15 +63,32 @@ struct PrivacyView: View {
     @Pref("keyMode") private var keyMode = false
     @Pref("linkApproval") private var linkApproval = false
     @Pref("stripMetadata") private var stripMetadata = true
+    @AppStorage(PrivacyPrefs.photoKey) private var photo = "contacts"
+    @AppStorage(PrivacyPrefs.photosHiddenKey) private var photosHidden = false
+    @AppStorage(PrivacyPrefs.groupKey) private var group = "contacts"
+    @AppStorage(PrivacyPrefs.idKey) private var idPrivacy = "everyone"
+    @AppStorage(PrivacyPrefs.callKey) private var call = "contacts"
+    @EnvironmentObject var account: Account
+    @State private var sub: Sub?
+    @State private var showChatLockCode = false
+
+    enum Sub: Hashable, Identifiable {
+        case photo, groups, messages, calls, blocked
+        var id: Self { self }
+    }
 
     var body: some View {
         SettingsPage(title: "Privacy") {
             InfoSectionTitle(text: "Who can see and reach me")
             InfoCard {
-                NavRow(title: "Profile photo", value: "My contacts")
-                NavRow(title: "Groups", value: "My contacts")
-                NavRow(title: "Messages", value: "Everyone")
-                NavRow(title: "Calls", value: "My contacts")
+                NavRow(title: "Profile photo", value: photosHidden ? "Hidden" : PrivacyPrefs.label(photo)) { sub = .photo }
+                    .accessibilityIdentifier("privacy-photo")
+                NavRow(title: "Groups", value: PrivacyPrefs.label(group)) { sub = .groups }
+                    .accessibilityIdentifier("privacy-groups")
+                NavRow(title: "Messages", value: PrivacyPrefs.label(idPrivacy)) { sub = .messages }
+                    .accessibilityIdentifier("privacy-messages")
+                NavRow(title: "Calls", value: PrivacyPrefs.label(call)) { sub = .calls }
+                    .accessibilityIdentifier("privacy-calls")
             }
             InfoSectionTitle(text: "App protection")
             InfoCard {
@@ -98,8 +115,10 @@ struct PrivacyView: View {
                           note: "Location, date, phone model and other hidden information are removed before sending. Turn off only to send an original, for example as evidence.",
                           isOn: $stripMetadata)
                 NavRow(title: "Disguise my voice", value: "Off")
-                NavRow(title: "Blocked contacts")
-                NavRow(title: "Chats secret code")
+                NavRow(title: "Blocked contacts") { sub = .blocked }
+                    .accessibilityIdentifier("privacy-blocked")
+                NavRow(title: "Chats secret code") { showChatLockCode = true }
+                    .accessibilityIdentifier("privacy-chatlock")
             }
             InfoSectionTitle(text: "In an emergency")
             InfoCard {
@@ -107,5 +126,21 @@ struct PrivacyView: View {
                        note: "Destroy the data of a lost or stolen device as soon as it next connects, from any other device")
             }
         }
+        .navigationDestination(item: $sub) { s in
+            switch s {
+            case .photo: PhotoPrivacyView()
+            case .groups: PrivacyChoiceView(kind: .groups)
+            case .messages: PrivacyChoiceView(kind: .messages) { _ in republishDirectory() }
+            case .calls: PrivacyChoiceView(kind: .calls)
+            case .blocked: BlockedContactsView()
+            }
+        }
+        .overlay { if showChatLockCode { ChatLockCodeDialog(onDismiss: { showChatLockCode = false }) } }
+    }
+
+    // Takes effect on the relays at once (the entry published again, with or without the key).
+    private func republishDirectory() {
+        guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        Task { _ = await Publisher.publishDirectory(couraId: id, pubkeyHex: pub, privkey: sk, relays: RelayPool()) }
     }
 }

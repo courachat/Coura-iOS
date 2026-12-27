@@ -12,6 +12,14 @@ enum AppLanguage {
 
     static func locale(_ code: String) -> Locale { code.isEmpty ? .autoupdatingCurrent : Locale(identifier: code) }
 
+    // The string table of the chosen language, for texts built outside a view (stored notices,
+    // shared text): the system's choice when none is set.
+    static var bundle: Bundle {
+        let code = UserDefaults.standard.string(forKey: "coura.language") ?? ""
+        guard !code.isEmpty, let path = Bundle.main.path(forResource: code, ofType: "lproj"), let b = Bundle(path: path) else { return .main }
+        return b
+    }
+
     static func isRightToLeft(_ code: String) -> Bool {
         let lang = code.isEmpty ? (Locale.preferredLanguages.first ?? "en") : code
         return lang.hasPrefix("ar") || lang.hasPrefix("fa")

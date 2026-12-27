@@ -159,8 +159,19 @@ struct SessionRunner: ViewModifier {
                 }
                 while !Task.isCancelled {
                     inbox.groupMembers = groups.memberSets
+                    inbox.blocked = Set(BlockList.shared.contacts.keys)
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
                     for m in inbox.messages {
+                        // Privacy → Messages, only for the first message of someone with no conversation
+                        // here: an existing thread keeps working whatever the setting.
+                        if chats.conversation(m.from)?.inList != true {
+                            let saved = chats.conversation(m.from).map { $0.name != $0.id } ?? false
+                            switch PrivacyPrefs.idPrivacy {
+                            case "nobody": continue
+                            case "contacts": if !saved { continue }
+                            default: break
+                            }
+                        }
                         // New here: the sender gets its delivery receipt (the second tick), as Android does.
                         if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered"), peer: m.from) {
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
@@ -168,15 +179,21 @@ struct SessionRunner: ViewModifier {
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
                         }
                     }
-                    // Added to a group: taken from people I already talk with (the Android default,
-                    // "My contacts"); updates of a group I am in always apply.
-                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || chats.conversation(g.from) != nil {
+                    // Added to a group: Privacy → Groups (default "My contacts", a saved contact);
+                    // updates of a group I am in always apply.
+                    for g in inbox.takeGroupInvites() where groups.group(g.id) != nil || {
+                        switch PrivacyPrefs.groupPrivacy {
+                        case "everyone": return true
+                        case "nobody": return false
+                        default: return chats.conversation(g.from).map { $0.name != $0.id } ?? false
+                        }
+                    }() {
                         let isNew = groups.group(g.id) == nil
                         groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
                         // The first notice of a group: the line Android shows, "X added you to the group".
                         if isNew {
                             let who = chats.conversation(g.from).map { $0.name } ?? g.from
-                            groups.add(.init(id: "sys-" + g.id, senderId: "", text: "(who) added you to the group",
+                            groups.add(.init(id: "sys-" + g.id, senderId: "", text: String(localized: "\(who) added you to the group", bundle: AppLanguage.bundle),
                                              ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
                                        group: g.id, countsUnread: false)
                         }

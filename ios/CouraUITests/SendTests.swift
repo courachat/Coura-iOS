@@ -73,6 +73,41 @@ final class SendTests: XCTestCase {
         }
         app.descendants(matching: .any).matching(identifier: "tab-chats").firstMatch.tap()
         sleep(1)
+        // Long press: the selection bar, the delete dialog, then locking the chat with a new secret
+        // code, finding it again by typing the code in the search, and unlocking it.
+        let conv = app.descendants(matching: .any).matching(identifier: "conv-" + SendTests.androidId).firstMatch
+        conv.press(forDuration: 1.0)
+        sleep(1)
+        shot("26a-conv-select.png")
+        app.buttons["sel-delete"].tap()
+        sleep(1)
+        shot("26b-delete-dialog.png")
+        app.buttons["deleteCancel"].tap()
+        sleep(1)
+        app.buttons["sel-lock"].tap()
+        let lockCode = app.secureTextFields["lockCode"]
+        if lockCode.waitForExistence(timeout: 5) {
+            lockCode.tap(); lockCode.typeText("4321")
+            let lockConfirm = app.secureTextFields["lockConfirm"]
+            lockConfirm.tap(); lockConfirm.typeText("4321")
+            shot("26c-lock-setup.png")
+            app.buttons["alertConfirm"].tap()
+            sleep(3)
+            shot("26d-locked-hidden.png")
+            app.buttons["search"].tap()
+            let field = app.textFields["searchField"]
+            if field.waitForExistence(timeout: 5) {
+                field.typeText("4321")
+                sleep(5)
+                shot("26e-locked-chats.png")
+                conv.press(forDuration: 1.0)
+                sleep(1)
+                app.buttons["sel-unlock"].tap()
+                sleep(1)
+                app.buttons["back"].tap()
+                sleep(1)
+            }
+        }
         // The ⋮ menu, then my profile (name typed, ID copied), then the same screens in dark theme.
         app.buttons["menu"].tap()
         sleep(1)
@@ -134,6 +169,25 @@ final class SendTests: XCTestCase {
             app.buttons["back"].tap()
             sleep(1)
         }
+        // Privacy's sub-pages: who can reach me, blocked contacts, the chats secret code.
+        app.descendants(matching: .any).matching(identifier: "settings-privacy").firstMatch.tap()
+        sleep(1)
+        for (row, name) in [("photo", "59f-privacy-photo.png"), ("groups", "59g-privacy-groups.png"), ("messages", "59h-privacy-messages.png"),
+                            ("calls", "59i-privacy-calls.png"), ("blocked", "59j-blocked.png")] {
+            app.descendants(matching: .any).matching(identifier: "privacy-" + row).firstMatch.tap()
+            sleep(1)
+            shot(name)
+            app.buttons["back"].tap()
+            sleep(1)
+        }
+        app.swipeUp()
+        app.descendants(matching: .any).matching(identifier: "privacy-chatlock").firstMatch.tap()
+        sleep(1)
+        shot("59k-chatlock-change.png")
+        app.buttons["alertDismiss"].tap()
+        sleep(1)
+        app.buttons["back"].tap()
+        sleep(1)
         app.buttons["back"].tap()
         sleep(1)
         app.buttons["menu"].tap()
@@ -170,6 +224,26 @@ final class SendTests: XCTestCase {
         sleep(1)
         shot("66-contact-info-end.png")
         app.buttons["back"].tap()
+        sleep(1)
+        // The saved contact in the Contacts tab: its card, then its selection bar.
+        app.buttons["back"].tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "tab-contacts").firstMatch.tap()
+        sleep(1)
+        shot("67-contacts-saved.png")
+        let contactRow = app.descendants(matching: .any).matching(identifier: "contact-" + SendTests.androidId).firstMatch
+        contactRow.tap()
+        sleep(1)
+        shot("67b-contact-card.png")
+        app.buttons["back"].tap()
+        sleep(1)
+        contactRow.press(forDuration: 1.0)
+        sleep(1)
+        shot("67c-contact-select.png")
+        app.buttons["sel-close"].tap()
+        app.descendants(matching: .any).matching(identifier: "tab-chats").firstMatch.tap()
+        sleep(1)
+        app.descendants(matching: .any).matching(identifier: "conv-" + SendTests.androidId).firstMatch.tap()
         sleep(1)
         // A group with the Android account, created from the main menu, and a first message in it.
         // Only in the runs that wait for a reply: each run would otherwise add a group on the Android side.

@@ -32,6 +32,8 @@ final class Inbox: ObservableObject {
     // Members of the groups known on this phone, set before each refresh: a known group only takes
     // keys and messages from its members (GroupManager.handleIncomingSkdm).
     var groupMembers: [String: Set<String>] = [:]
+    // Blocked contacts, set before each refresh too.
+    var blocked: Set<String> = []
     private func allowed(_ gid: String, _ sender: String) -> Bool { groupMembers[gid].map { $0.contains(sender) } ?? true }
 
     func takeGroupInvites() -> [GroupInvite] { defer { groupInvites = [] }; return groupInvites }
@@ -50,6 +52,8 @@ final class Inbox: ObservableObject {
             guard let id = e["id"] as? String, !handled.contains(id) else { continue }
             handled.insert(id)
             guard let env = Inbox.open(e, privkey: privkey) else { continue }
+            // Blocked contact: everything from them is ignored, before any routing.
+            if blocked.contains(env.from) { continue }
             let ts = (env.payload["ts"] as? NSNumber)?.int64Value ?? 0
             switch env.payload["type"] as? String {
             case "message":
