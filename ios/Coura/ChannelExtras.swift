@@ -187,6 +187,8 @@ extension ChannelCreator {
         spec.closedAt = t
         c.posts[i].poll = spec.json
         ChannelStore.shared.upsert(c)
+        // In a room, its author closes it like any of their items.
+        if c.isRoom { _ = await publishRoomItem(c, item: ["t": "poll_close", "target": postId], at: t); return }
         guard let w = staffWrap(c, content: jsonString(["t": "poll_close", "target": postId]), at: t,
                                expiration: c.endsAt ?? (t + (retentionSecs(c.retention) ?? keepLongest))) else { return }
         _ = await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer))

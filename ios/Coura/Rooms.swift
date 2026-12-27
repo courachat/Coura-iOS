@@ -49,6 +49,11 @@ struct RoomView: View {
     @State private var showRoomInfo = false
     @State private var sharing: String?
     @State private var confirmLeave = false
+    @ObservedObject var polls = PollStore.shared
+    @State private var newPoll = false
+    @State private var editingPoll: ChannelPost?
+    @State private var pollMenu: ChannelPost?
+    @State private var closePollAsk: String?
 
     var body: some View {
         let c = store.channel(channelId)
@@ -98,6 +103,11 @@ struct RoomView: View {
             }
             .background(ChatBackground().ignoresSafeArea())
             HStack(spacing: 8) {
+                // Polls, as in a group (Android ChannelComposer onPoll).
+                Button { newPoll = true } label: {
+                    Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
+                }
+                .accessibilityIdentifier("roomPoll")
                 TextField("", text: $draft, prompt: Text("Message…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
                     .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -127,9 +137,69 @@ struct RoomView: View {
             store.sweepRooms()
             if store.channel(channelId) == nil { dismiss() }
         }
+        // Votes and reactions of the latest messages, every 15 s while the room is open (Android).
+        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in
+            Task { await ChannelSocial.sync(channelId) }
+        }
         .overlay { overlays(c) }
+        .overlay { pollOverlays(me) }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(isPresented: $newPoll) {
+            // Names in a room's polls are pseudonyms already: whoever makes one may still hide them.
+            NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in
+                newPoll = false
+                Task { if !(await ChannelCreator.publishRoomPost(channelId, text: "", poll: spec)) { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) } }
+            }
+        }
+        .fullScreenCover(item: $editingPoll) { p in
+            NewPollView(showHideNames: true, initial: PollSpec.parse(json: p.poll), onDismiss: { editingPoll = nil }) { spec in
+                editingPoll = nil
+                Task { if !(await ChannelCreator.editPoll(channelId, postId: p.id, spec: spec)) { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) } }
+            }
+        }
+    }
+
+    // Votes counted in the room: blocked people's left out (Android).
+    private func roomVotes(_ postId: String) -> [PollVote] {
+        let blocked = Set(store.channel(channelId)?.blocked ?? [])
+        return polls.votes("ch:" + channelId, postId).filter { !blocked.contains($0.voter) }
+    }
+
+    // A poll's actions on a long press: close or edit it (its author), take my vote back (Android).
+    private func pollActions(_ p: ChannelPost, me: String) -> [(String, String)] {
+        guard let spec = PollSpec.parse(json: p.poll) else { return [] }
+        let now = ChannelEngine.now()
+        let open = spec.closedAt == nil && (spec.endTime.map { $0 > now } ?? true)
+        let votes = roomVotes(p.id)
+        var items: [(String, String)] = []
+        if open && spec.revote && votes.contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) { items.append(("retract", "Take back my vote")) }
+        if (p.author ?? channelId) == me && open {
+            items.append(("close", "Close the poll"))
+            if !votes.contains(where: { !$0.choices.isEmpty || $0.other }) && (now - p.ts) * 1000 < Reactions.editWindowMs { items.append(("edit", "Edit")) }
+        }
+        return items
+    }
+
+    @ViewBuilder private func pollOverlays(_ me: String) -> some View {
+        if let p = pollMenu {
+            DropdownMenuView(items: pollActions(p, me: me), danger: [], onClose: { pollMenu = nil }) { id in
+                pollMenu = nil
+                switch id {
+                case "retract": Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
+                case "close": closePollAsk = p.id
+                case "edit": editingPoll = p
+                default: break
+                }
+            }
+        }
+        if let pid = closePollAsk {
+            DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
+                                confirmLabel: "Close the poll", onCancel: { closePollAsk = nil }) {
+                closePollAsk = nil
+                Task { await ChannelCreator.closePoll(channelId, postId: pid) }
+            }
         }
     }
 
@@ -198,13 +268,22 @@ struct RoomView: View {
                     Text(p.author == channelId ? (store.channel(channelId)?.name ?? "") : roomPseudonym(p.author ?? ""))
                         .font(roboto(13, .bold)).foregroundStyle(AvatarColors.brightColor(p.author ?? channelId)).lineLimit(1)
                 }
-                Text(p.text).font(roboto(16)).foregroundStyle(mine ? .white : Palette.textWhite)
+                if let spec = PollSpec.parse(json: p.poll) {
+                    let me = ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "")
+                    PollCard(spec: spec, votes: roomVotes(p.id), myId: me, isAuthor: mine, shuffleSeed: p.id + me, onBubble: mine) { choices, other, text in
+                        Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
+                    }
+                    .frame(minWidth: 240)
+                } else {
+                    Text(p.text).font(roboto(16)).foregroundStyle(mine ? .white : Palette.textWhite)
+                }
                 Text(formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle((mine ? Color.white : Palette.textWhite).opacity(0.55))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 12).fill(mine ? Palette.bubbleSent : Palette.bubbleReceived))
             .fixedSize(horizontal: false, vertical: true)
+            .onLongPressGesture { if p.poll != nil && !pollActions(p, me: ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "")).isEmpty { pollMenu = p } }
             if !mine { Spacer(minLength: 60) }
         }
         .padding(.horizontal, 12)

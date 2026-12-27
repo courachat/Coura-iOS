@@ -367,31 +367,52 @@ enum ChannelCreator {
 
     // A room message, from any member (or the creator): signed with its key, its attestation for
     // the current key inside (§7.4, §15).
-    static func publishRoomPost(_ id: String, text: String) async -> Bool {
-        guard var c = ChannelStore.shared.channel(id), c.isRoom, let key = c.keys.max(by: { $0.g < $1.g }),
-              let ck = try? couraChannelContentKeys(contentKey: key.key) else { return false }
-        let mine = own(id)
-        var item: [String: Any] = ["t": "post", "text": String(text.prefix(4096))]
+    // A poll in a room: a message carrying it (Android publishPoll).
+    static func publishRoomPost(_ id: String, text: String, poll: PollSpec? = nil) async -> Bool {
+        guard var c = ChannelStore.shared.channel(id), c.isRoom else { return false }
+        let body = poll?.fallbackText ?? String(text.prefix(4096))
+        var item: [String: Any] = ["t": "post", "text": body]
+        if let poll { item["poll"] = poll.dict }
+        let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
+        guard let wrapped = roomWrap(c, item: item, at: t) else { return false }
+        let (w, remake) = wrapped
+        c.posts.append(ChannelPost(id: w.inner.id, text: body, files: [], ts: t, author: w.inner.pubkey, poll: poll?.json))
+        ChannelStore.shared.upsert(c)
+        return await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0
+    }
+
+    // Any other item of mine in a room (a poll edited or closed): the same wrapping as a message.
+    static func publishRoomItem(_ c: ChannelRec, item: [String: Any], at t: Int64) async -> Bool {
+        guard let wrapped = roomWrap(c, item: item, at: t) else { return false }
+        let (w, remake) = wrapped
+        return await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0
+    }
+
+    // A room item from me, a member or the creator: signed with my key, my attestation for the
+    // current key inside for a member (§7.4, §15); with the same item remade with proof of work when
+    // a flooded relay asks for it (§7.5).
+    static func roomWrap(_ c: ChannelRec, item given: [String: Any], at t: Int64)
+        -> (ChannelWrappedFfi, @Sendable (UInt8) -> [String: Any]?)? {
+        guard c.isRoom, let key = c.keys.max(by: { $0.g < $1.g }),
+              let ck = try? couraChannelContentKeys(contentKey: key.key) else { return nil }
+        let mine = own(c.id)
+        var item = given
         if mine == nil {
             guard let a = c.atts?[String(key.g)], let bar = a.firstIndex(of: "|") else {
-                Toast.shared.show(String(localized: "Waiting for approval…", bundle: AppLanguage.bundle)); return false
+                Toast.shared.show(String(localized: "Waiting for approval…", bundle: AppLanguage.bundle)); return nil
             }
             item["att"] = String(a[..<bar]); item["att_j"] = Int64(a[a.index(after: bar)...]) ?? 0
         }
         let signer = mine?.channelSk ?? c.memberSk
-        let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         let published = UInt64(ChannelEngine.now()), content = jsonString(item), encKey = ck.encKey
         guard let end = c.endsAt, t < end,
               let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: published)),
               let w = try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
-                                            convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
-        c.posts.append(ChannelPost(id: w.inner.id, text: text, files: [], ts: t, author: w.inner.pubkey))
-        ChannelStore.shared.upsert(c)
-        // The same message with proof of work when a flooded relay asks for it (§7.5).
-        return await pool(c).publish(Publisher.eventJson(w.outer)) { bits in
+                                            convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return nil }
+        return (w, { bits in
             (try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
                                    convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: bits)).map { Publisher.eventJson($0.outer) }
-        } > 0
+        })
     }
 }
 
