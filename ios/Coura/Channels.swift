@@ -1041,7 +1041,22 @@ struct ChannelView: View {
                     }
                     .padding(12)
                 } else {
-                    ForEach(Array(p.files.enumerated()), id: \.offset) { i, f in
+                    // Photos and videos shown as such, one or a grid (Android ChannelMedia); the rest as files.
+                    let media = p.files.indices.filter { p.files[$0].kind == "image" || p.files[$0].kind == "video" }
+                    if !media.isEmpty {
+                        let cells = media.map { i in ChatStore.Message(id: p.id + "-\(i)", text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
+                        Group {
+                            if cells.count == 1, let f = cells[0].file {
+                                let ratio: CGFloat = (f.width ?? 0) > 0 && (f.height ?? 0) > 0 ? min(max(CGFloat(f.height!) / CGFloat(f.width!), 0.5), 1.6) : 0.75
+                                MediaBubble(message: cells[0], file: f, onOpen: { open(p, media[0]) }, cell: CGSize(width: 250, height: 250 * ratio))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            } else {
+                                MediaGridBubble(msgs: cells, onOpen: { cm in if let k = cells.firstIndex(where: { $0.id == cm.id }) { open(p, media[k]) } }, showMeta: false)
+                            }
+                        }
+                        .padding(4)
+                    }
+                    ForEach(Array(p.files.enumerated()).filter { !media.contains($0.offset) }, id: \.offset) { i, f in
                         Button { open(p, i) } label: {
                             HStack(spacing: 10) {
                                 FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 36)

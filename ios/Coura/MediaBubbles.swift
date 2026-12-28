@@ -523,6 +523,8 @@ struct MediaBubble: View {
 struct MediaGridBubble: View {
     let msgs: [ChatStore.Message]
     var onOpen: (ChatStore.Message) -> Void
+    // In a channel post: its own time and text show under it.
+    var showMeta = true
     private let w: CGFloat = 250, gap: CGFloat = 2
     var body: some View {
         let half = (w - gap) / 2
@@ -542,17 +544,19 @@ struct MediaGridBubble: View {
                         }
                     }
                 }
-                HStack(spacing: 2) {
-                    Text(formatTimestamp(last.ts)).font(roboto(11))
-                    if last.sent { Tick(status: last.status) }
+                if showMeta {
+                    HStack(spacing: 2) {
+                        Text(formatTimestamp(last.ts)).font(roboto(11))
+                        if last.sent { Tick(status: last.status) }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(.black.opacity(0.4)))
+                    .padding(6)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(.black.opacity(0.4)))
-                .padding(6)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            if !caption.isEmpty {
+            if showMeta && !caption.isEmpty {
                 Text(caption).font(roboto(14)).foregroundStyle(last.sent ? .white : Palette.textWhite).padding(.horizontal, 8).padding(.vertical, 6)
             }
         }
