@@ -17,7 +17,7 @@ enum Publisher {
 
     static func publishIdentity(couraId: String, pubkeyHex: String, privkey: Data, store: FileKeyValueStore,
                                 relays: RelayPool) async throws -> Result {
-        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let nowMs = UInt64(TrustedClock.now * 1000)
         // Creates the Signal identity and prekeys if missing; never replaces existing ones.
         try couraLsInitKeys(store: store, ns: ns, nowMs: nowMs)
 
@@ -40,7 +40,7 @@ enum Publisher {
                                discoverable: Bool = PrivacyPrefs.idPrivacy == "everyone") throws -> Event {
         let content = jsonString(["alias": couraId, "pubkey": discoverable ? pubkeyHex : ""])
         let tags = [["d", couraId], ["alias", couraId], ["client", "COURA"]]
-        return try couraSignEvent(pubkeyHex: pubkeyHex, createdAt: UInt64(Date().timeIntervalSince1970),
+        return try couraSignEvent(pubkeyHex: pubkeyHex, createdAt: UInt64(TrustedClock.now),
                                   kind: kindDirectory, tags: tags, content: content, privkey: privkey)
     }
 

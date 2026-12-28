@@ -56,7 +56,7 @@ final class CallSession: ObservableObject {
         let name = peerName.isEmpty ? peer : peerName
         CallLog.shared.add(CallLogEntry(id: UUID().uuidString, peerId: peer, name: name, callType: callType,
                                         outgoing: outgoing, missed: connectedAt == nil, durationSeconds: secs,
-                                        ts: Int64(Date().timeIntervalSince1970 * 1000)))
+                                        ts: Int64(TrustedClock.now * 1000)))
         status = .ended
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, self.status == .ended else { return }

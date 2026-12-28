@@ -136,7 +136,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         let secs = joinedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         CallLog.shared.add(CallLogEntry(id: UUID().uuidString, peerId: gid, name: title.isEmpty ? gid : title, isGroup: true,
                                         callType: callType, outgoing: iStarted, missed: !everConnected, durationSeconds: secs,
-                                        ts: Int64(Date().timeIntervalSince1970 * 1000)))
+                                        ts: Int64(TrustedClock.now * 1000)))
         for p in Set(told) { Task { _ = await signal(p, ["type": "group-call-leave", "groupId": gid]) } }
         if othersStill { dismissed.insert(gid) } else { activeCalls[gid] = nil; dismissed.remove(gid) }
         for pc in pcs.values { pc.close() }
@@ -183,7 +183,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
     func handle(from: String, payload p: [String: Any]) {
         let type = p["type"] as? String ?? ""
         guard let gid = p["groupId"] as? String, !gid.isEmpty else { return }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         let ts = (p["ts"] as? NSNumber)?.int64Value ?? now
         let key = gid + "|" + from
         switch type {
@@ -417,7 +417,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         var payload = body
         payload["from"] = me.id
         payload["to"] = to
-        payload["ts"] = Int64(Date().timeIntervalSince1970 * 1000)
+        payload["ts"] = Int64(TrustedClock.now * 1000)
         for attempt in 0..<3 {
             if (try? await Messenger.sendPayload(payload, to: to, myPubkeyHex: me.pub, privkey: me.sk, relays: RelayPool())) != nil { return true }
             if attempt < 2 { try? await Task.sleep(nanoseconds: 2_500_000_000) }

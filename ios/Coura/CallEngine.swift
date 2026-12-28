@@ -83,7 +83,7 @@ final class CallEngine: NSObject, ObservableObject {
 
     func handle(from: String, payload p: [String: Any]) {
         let type = p["type"] as? String ?? ""
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         let ts = (p["ts"] as? NSNumber)?.int64Value ?? 0
         switch type {
         case "call-offer":
@@ -342,7 +342,7 @@ final class CallEngine: NSObject, ObservableObject {
         var payload = body
         payload["from"] = me.id
         payload["to"] = to
-        payload["ts"] = Int64(Date().timeIntervalSince1970 * 1000)
+        payload["ts"] = Int64(TrustedClock.now * 1000)
         for attempt in 0..<3 {
             if (try? await Messenger.sendPayload(payload, to: to, myPubkeyHex: me.pub, privkey: me.sk, relays: RelayPool())) != nil { return true }
             if attempt < 2 { try? await Task.sleep(nanoseconds: 2_500_000_000) }

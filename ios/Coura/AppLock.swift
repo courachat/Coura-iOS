@@ -82,7 +82,7 @@ final class AppLock: ObservableObject {
     func recordFailure() {
         let d = UserDefaults.standard
         d.set(d.integer(forKey: K.attempts) + 1, forKey: K.attempts)
-        d.set(Date().timeIntervalSince1970, forKey: K.lastFail)
+        d.set(TrustedClock.now, forKey: K.lastFail)
     }
     func resetAttempts() { UserDefaults.standard.set(0, forKey: K.attempts) }
     var lockoutRemaining: Int {
@@ -90,7 +90,7 @@ final class AppLock: ObservableObject {
         let n = d.integer(forKey: K.attempts)
         let seconds = n >= 10 ? 900 : n >= 7 ? 300 : n >= 5 ? 120 : n >= 3 ? 60 : 0
         guard seconds > 0 else { return 0 }
-        let elapsed = Int(Date().timeIntervalSince1970 - d.double(forKey: K.lastFail))
+        let elapsed = Int(TrustedClock.now - d.double(forKey: K.lastFail))
         return max(0, seconds - elapsed)
     }
 }

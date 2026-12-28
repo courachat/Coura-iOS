@@ -51,7 +51,7 @@ final class GroupStore: ObservableObject {
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
         var pins: [String: ChatStore.Pin]? = nil
-        func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
+        func pinnedIds(now: Int64 = Int64(TrustedClock.now * 1000)) -> [String] {
             (pins ?? [:]).filter { entry in entry.value.pinned && (entry.value.until ?? .max) > now && messages.contains { m in m.id == entry.key } }
                 .sorted { $0.value.at > $1.value.at }.map { $0.key }
         }
@@ -82,7 +82,7 @@ final class GroupStore: ObservableObject {
             groups[i].description = description
         } else {
             groups.append(Group(id: id, name: name, adminId: adminId, members: members, description: description,
-                                messages: [], unread: 0, createdAt: Int64(Date().timeIntervalSince1970 * 1000)))
+                                messages: [], unread: 0, createdAt: Int64(TrustedClock.now * 1000)))
         }
         save()
     }
@@ -206,7 +206,7 @@ final class GroupStore: ObservableObject {
 
     // A neutral line of the group (no sender), never unread.
     func addNotice(_ text: String, group id: String) {
-        add(Message(id: "sys-" + UUID().uuidString, senderId: "", text: text, ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
+        add(Message(id: "sys-" + UUID().uuidString, senderId: "", text: text, ts: Int64(TrustedClock.now * 1000), sent: false, status: "read"),
             group: id, countsUnread: false)
     }
 

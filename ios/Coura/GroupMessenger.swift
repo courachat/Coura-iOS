@@ -90,14 +90,14 @@ enum GroupMessenger {
     // A view-once message opened (Android group isViewOnceOpenedReceipt): its sender's bubble says so.
     static func sendViewOnceOpened(_ messageId: String, groupId gid: String, members: [String], me: Identity) async -> Bool {
         await sendInner(["isViewOnceOpenedReceipt": true, "messageId": messageId, "senderId": me.id], groupId: gid, members: members,
-                        messageId: UUID().uuidString.lowercased(), ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: RelayPool())
+                        messageId: UUID().uuidString.lowercased(), ts: Int64(TrustedClock.now * 1000), me: me, relays: RelayPool())
     }
 
     // Read receipt for group messages, to every member (Android sendGroupReadReceipt): each one
     // records it, the author shows "seen".
     static func sendReadReceipt(_ messageIds: [String], groupId gid: String, members: [String], me: Identity) async {
         _ = await sendInner(["isReadReceipt": true, "messageIds": messageIds, "senderId": me.id], groupId: gid, members: members,
-                            messageId: UUID().uuidString.lowercased(), ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: RelayPool())
+                            messageId: UUID().uuidString.lowercased(), ts: Int64(TrustedClock.now * 1000), me: me, relays: RelayPool())
     }
 
     // Delivery receipt for a group message, to every member as soon as it arrives
@@ -106,7 +106,7 @@ enum GroupMessenger {
                                     me: Identity, relays: RelayPool) async {
         _ = await sendInner(["isDeliveryReceipt": true, "messageId": messageId, "senderId": me.id], groupId: gid,
                             members: members, messageId: UUID().uuidString.lowercased(),
-                            ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: relays)
+                            ts: Int64(TrustedClock.now * 1000), me: me, relays: relays)
     }
 
     private static func sendInner(_ innerObject: [String: Any], groupId gid: String, members: [String], messageId: String,
@@ -172,5 +172,5 @@ enum GroupMessenger {
         }
     }
 
-    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    private static func nowMs() -> Int64 { Int64(TrustedClock.now * 1000) }
 }

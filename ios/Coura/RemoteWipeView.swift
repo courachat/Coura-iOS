@@ -102,7 +102,7 @@ struct RemoteWipeView: View {
         let relays = RelayPool()
         let seen = await relays.query(["authors": [identity.pubkeyHex], "limit": 1], timeout: 5)
         activity(!seen.isEmpty)
-        var command: [String: Any] = ["type": "remote_wipe_command", "ts": Int64(Date().timeIntervalSince1970 * 1000)]
+        var command: [String: Any] = ["type": "remote_wipe_command", "ts": Int64(TrustedClock.now * 1000)]
         if let excludeDevice { command["excludeDeviceId"] = excludeDevice }
         let content = jsonString(command)
         guard let kem = try? couraEnvelopeKemPublic(accountSk: identity.privkey),

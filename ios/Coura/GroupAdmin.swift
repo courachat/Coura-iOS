@@ -25,7 +25,7 @@ extension GroupStore {
     }
 
     // Disappearing messages past their end leave every group.
-    func sweepExpired(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+    func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) {
         var changed = false
         for i in groups.indices where groups[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
             groups[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
@@ -37,7 +37,7 @@ extension GroupStore {
 
 @MainActor
 enum GroupAdmin {
-    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    private static func nowMs() -> Int64 { Int64(TrustedClock.now * 1000) }
 
     private static func identity(_ account: Account) -> GroupMessenger.Identity? {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return nil }
@@ -51,7 +51,7 @@ enum GroupAdmin {
                 group.addTask {
                     var p = fields
                     p["from"] = me.id; p["to"] = m
-                    p["ts"] = Int64(Date().timeIntervalSince1970 * 1000); p["id"] = UUID().uuidString.lowercased()
+                    p["ts"] = Int64(TrustedClock.now * 1000); p["id"] = UUID().uuidString.lowercased()
                     _ = try? await Messenger.sendPayload(p, to: m, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: RelayPool())
                 }
             }

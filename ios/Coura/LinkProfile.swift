@@ -40,7 +40,7 @@ enum LinkProfile {
 
     private static func send(_ conv: String, _ body: [String: Any]) async -> Bool {
         await LinkEngine.shared.sendText(conv, text: jsonString(body), id: UUID().uuidString.lowercased(),
-                                         ts: Int64(Date().timeIntervalSince1970 * 1000))
+                                         ts: Int64(TrustedClock.now * 1000))
     }
 
     // Kept here even when the send fails: like every link message, it goes when the link is back.

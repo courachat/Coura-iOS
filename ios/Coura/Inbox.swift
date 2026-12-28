@@ -99,7 +99,7 @@ final class Inbox: ObservableObject {
     // Reads the gift wraps addressed to this account and opens the new ones. Gift wraps carry a
     // time shifted up to 48 h into the past, so the window starts further back.
     func refresh(myId: String, myPubkeyHex: String, privkey: Data, store: FileKeyValueStore, relays: RelayPool) async {
-        let since = Int(Date().timeIntervalSince1970) - 3 * 24 * 3600
+        let since = Int(TrustedClock.now) - 3 * 24 * 3600
         let events = await relays.query(["kinds": [Publisher.kindMessage], "#p": [myPubkeyHex], "since": since], timeout: 6)
         // Oldest first: a sender key comes before the messages it opens.
         let sorted = events.sorted { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }

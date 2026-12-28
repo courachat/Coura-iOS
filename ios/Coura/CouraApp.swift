@@ -38,6 +38,8 @@ struct CouraApp: App {
                         .environmentObject(s.account).environmentObject(s.chats).environmentObject(s.groups).environmentObject(s.settings)
                 }
                 ShownAccount(session: accounts.shown).id(accounts.shown.id)
+                // Screenshots, recordings and the app switcher never show COURA (Android FLAG_SECURE).
+                SecureWindowAnchor().frame(width: 0, height: 0)
             }
         }
     }
@@ -55,6 +57,7 @@ private struct ShownAccount: View {
         ContentView().environmentObject(session.account).environmentObject(session.chats).environmentObject(settings).environmentObject(session.groups)
             .defaultAppStorage(session.space.defaults)
             .overlay { ToastHost() }
+            .modifier(ScreenCovers())
             .preferredColorScheme(settings.colorScheme)
             .environment(\.locale, AppLanguage.locale(settings.language))
             .environment(\.layoutDirection, AppLanguage.isRightToLeft(settings.language) ? .rightToLeft : .leftToRight)

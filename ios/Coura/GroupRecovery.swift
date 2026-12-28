@@ -33,16 +33,16 @@ final class GroupRecovery: ObservableObject {
     }
 
     // A recovered account (or an imported backup): for 30 days a group's info can be an old group.
-    nonisolated static func markRestored() { AccountSpace.current.defaults.set(Date().timeIntervalSince1970, forKey: restoredAtKey) }
+    nonisolated static func markRestored() { AccountSpace.current.defaults.set(TrustedClock.now, forKey: restoredAtKey) }
     nonisolated static var recentlyRestored: Bool {
         let at = AccountSpace.current.defaults.double(forKey: restoredAtKey)
-        return at > 0 && Date().timeIntervalSince1970 - at < 30 * 24 * 3600
+        return at > 0 && TrustedClock.now - at < 30 * 24 * 3600
     }
 
     private static func send(_ fields: [String: Any], to: String, me: GroupMessenger.Identity) async -> Bool {
         var p = fields
         p["from"] = me.id; p["to"] = to
-        p["ts"] = Int64(Date().timeIntervalSince1970 * 1000); p["id"] = UUID().uuidString.lowercased()
+        p["ts"] = Int64(TrustedClock.now * 1000); p["id"] = UUID().uuidString.lowercased()
         return (try? await Messenger.sendPayload(p, to: to, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: RelayPool())) != nil
     }
 
@@ -206,7 +206,7 @@ extension GroupMessenger {
         let created: [String: Any] = [
             "type": "group_created", "from": me.id, "to": member, "groupId": g.id, "groupName": g.name,
             "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": [String](),
-            "description": g.description, "ts": Int64(Date().timeIntervalSince1970 * 1000), "id": UUID().uuidString.lowercased(),
+            "description": g.description, "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased(),
         ]
         _ = try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: RelayPool())
     }

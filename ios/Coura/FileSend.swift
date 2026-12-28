@@ -283,9 +283,9 @@ struct CameraPicker: UIViewControllerRepresentable {
         init(_ p: CameraPicker) { parent = p }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
             if let url = info[.mediaURL] as? URL, let data = try? Data(contentsOf: url) {
-                parent.onDone(data, "VID_\(Int(Date().timeIntervalSince1970)).mp4", "video/mp4")
+                parent.onDone(data, "VID_\(Int(TrustedClock.now)).mp4", "video/mp4")
             } else if let img = info[.originalImage] as? UIImage, let data = img.jpegData(compressionQuality: 0.9) {
-                parent.onDone(data, "IMG_\(Int(Date().timeIntervalSince1970)).jpg", "image/jpeg")
+                parent.onDone(data, "IMG_\(Int(TrustedClock.now)).jpg", "image/jpeg")
             } else { parent.onCancel() }
         }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onCancel() }
@@ -299,5 +299,5 @@ func loadPicked(_ item: PhotosPickerItem) async -> (Data, String, String)? {
     let isVideo = type?.conforms(to: .movie) == true
     let mime = type?.preferredMIMEType ?? (isVideo ? "video/mp4" : "image/jpeg")
     let ext = type?.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg")
-    return (data, (isVideo ? "VID_" : "IMG_") + "\(Int(Date().timeIntervalSince1970)).\(ext)", mime)
+    return (data, (isVideo ? "VID_" : "IMG_") + "\(Int(TrustedClock.now)).\(ext)", mime)
 }

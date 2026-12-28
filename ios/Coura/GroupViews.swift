@@ -244,7 +244,7 @@ struct GroupChatView: View {
                                     confirmLabel: "Close the poll", onCancel: { pollCloseAsk = nil }) {
                     pollCloseAsk = nil
                     guard m.sent, var spec = PollSpec.parse(json: m.poll) else { return }
-                    let at = Int64(Date().timeIntervalSince1970 * 1000)
+                    let at = Int64(TrustedClock.now * 1000)
                     spec.closedAt = at / 1000
                     groups.setPoll(spec.json, message: m.id, group: groupId)
                     sendToMembers(["type": "group_poll_close", "groupId": groupId, "id": m.id, "at": at])
@@ -377,7 +377,7 @@ struct GroupChatView: View {
 
     // Pinned for every member by an administrator (Android sendGroupPin).
     private func setPin(_ mid: String, pinned: Bool, dur: Int64) {
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         if groups.applyPin(mid, group: groupId, pinned: pinned, at: at, durSec: dur) && pinned {
             groups.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), group: groupId)
         }
@@ -437,7 +437,7 @@ struct GroupChatView: View {
         }
         // A poll: take back my vote, or close it (its author).
         if msgs.count == 1, let m = msgs.first, let spec = PollSpec.parse(json: m.poll), let me = account.couraId {
-            let open = spec.endTime.map { $0 > Int64(Date().timeIntervalSince1970) } ?? true
+            let open = spec.endTime.map { $0 > Int64(TrustedClock.now) } ?? true
             if open && spec.revote && polls.votes("g:" + groupId, m.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
                 list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
                     selected = []
@@ -446,7 +446,7 @@ struct GroupChatView: View {
             }
             // Its author edits it as long as nobody voted, within the edit window of any message (Android).
             if open && m.sent && !polls.votes("g:" + groupId, m.id).contains(where: { !$0.choices.isEmpty || $0.other })
-                && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < Reactions.editWindowMs
+                && Int64(TrustedClock.now * 1000) - m.ts < Reactions.editWindowMs
                 && ["sent", "delivered", "seen", "read"].contains(m.status) {
                 list.append(.init(id: "editPoll", label: "Edit", icon: "coura_edit", rank: 4) {
                     selected = []
@@ -485,7 +485,7 @@ struct GroupChatView: View {
     private func vote(_ m: GroupStore.Message, choices: [Int], other: Bool, otherText: String) {
         guard let me = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey(),
               let spec = PollSpec.parse(json: m.poll), let g = groups.group(groupId) else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         guard PollStore.shared.apply("g:" + groupId, msg: m.id, poll: spec, voter: me, choices: choices, other: other, otherText: otherText, at: at) else { return }
         let author = m.sent ? me : m.senderId
         let store = account.store, gid = groupId
@@ -499,7 +499,7 @@ struct GroupChatView: View {
 
     private func react(_ mid: String, emoji: String) {
         guard let me = account.couraId else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         guard groups.applyReaction(mid, group: groupId, reactor: me, emoji: emoji, at: at) else { return }
         sendToMembers(["type": "group_react", "groupId": groupId, "id": mid, "e": emoji, "at": at])
     }
@@ -517,7 +517,7 @@ struct GroupChatView: View {
 
     // A poll of mine changed before any vote (Android sendGroupMessageEdit with its poll).
     private func submitPollEdit(_ t: GroupStore.Message, _ spec: PollSpec) {
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         let text = spec.fallbackText
         guard groups.applyEdit(t.id, group: groupId, text: text, at: at, poll: spec.json) else {
             Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); return
@@ -533,7 +533,7 @@ struct GroupChatView: View {
         editTarget = nil
         draft = ""
         guard !text.isEmpty, text != t.text else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         groups.applyEdit(t.id, group: groupId, text: text, at: at)
         sendToMembers(["type": "group_msg_edited", "groupId": groupId, "id": t.id, "text": text, "at": at]) { ok in
             if !ok { groups.revertEdit(t, group: groupId) }
@@ -677,7 +677,7 @@ struct GroupChatView: View {
         let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if !caption.isEmpty { draft = "" }
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
         let members = group.members, gid = groupId
         let ttl = group.ttl
@@ -700,7 +700,7 @@ struct GroupChatView: View {
     private func sendPoll(_ spec: PollSpec) {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let text = spec.fallbackText
         let ttl = group.ttl
         groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", poll: spec.json,
@@ -723,7 +723,7 @@ struct GroupChatView: View {
         let preview = pendingPreview.flatMap { text.contains($0.url) ? $0 : nil }
         pendingPreview = nil; pendingImage = nil; dismissedPreviewUrl = nil
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let ttl = group.ttl
         groups.add(.init(id: msgId, senderId: id, text: text, ts: ts, sent: true, status: "sending", replyTo: replyTo, preview: preview,
                          expiresAt: ttl.map { ts + $0 * 1000 }), group: groupId)

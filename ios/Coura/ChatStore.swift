@@ -60,7 +60,7 @@ final class ChatStore: ObservableObject {
         var ttl: Int64? = nil
         var pins: [String: Pin]? = nil
         // Pinned messages still pinned, newest pin first.
-        func pinnedIds(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String] {
+        func pinnedIds(now: Int64 = Int64(TrustedClock.now * 1000)) -> [String] {
             (pins ?? [:]).filter { entry in entry.value.pinned && (entry.value.until ?? .max) > now && messages.contains { m in m.id == entry.key } }
                 .sorted { $0.value.at > $1.value.at }.map { $0.key }
         }
@@ -247,7 +247,7 @@ final class ChatStore: ObservableObject {
     // A neutral line at the end of the conversation (never unread, never the list preview).
     func addNotice(_ text: String, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
-        let ts = max(Int64(Date().timeIntervalSince1970 * 1000), (conversations[i].messages.last?.ts ?? 0) + 1)
+        let ts = max(Int64(TrustedClock.now * 1000), (conversations[i].messages.last?.ts ?? 0) + 1)
         conversations[i].messages.append(Message(id: "sys-" + UUID().uuidString, text: text, ts: ts, sent: false, status: "delivered", isSystem: true))
         save()
     }
@@ -268,7 +268,7 @@ final class ChatStore: ObservableObject {
 
     // Disappearing messages whose time came (Android sweep). True when something went.
     @discardableResult
-    func sweepExpired(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
+    func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) -> Bool {
         var changed = false
         for i in conversations.indices where conversations[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
             conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }

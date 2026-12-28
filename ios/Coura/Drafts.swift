@@ -33,13 +33,13 @@ final class Drafts: ObservableObject {
         if t.isEmpty { guard all[id] != nil else { return }; all[id] = nil }
         else {
             if all[id]?.text == t { return }
-            all[id] = Entry(text: t, at: Int64(Date().timeIntervalSince1970 * 1000))
+            all[id] = Entry(text: t, at: Int64(TrustedClock.now * 1000))
         }
         save()
     }
 
     func purge() {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         let before = all.count
         all = all.filter { now - $0.value.at < Self.maxAge }
         if all.count != before { save() }

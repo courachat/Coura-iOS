@@ -271,7 +271,7 @@ struct SessionRunner: ViewModifier {
                         // A disappearing message: its time is the sender clock plus the delay; one
                         // already past is dropped on arrival (Android ttlAndDeadline).
                         let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
-                        if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
+                        if let deadline, deadline <= Int64(TrustedClock.now * 1000) { continue }
                         if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview, keyed: m.keyed, keyedFileUrl: m.keyedFileUrl, allowReceipts: inbox.allowsReceipts(m.id) ? true : nil), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             if let c = chats.conversation(m.from) {
@@ -293,7 +293,7 @@ struct SessionRunner: ViewModifier {
                     // (it stays on the relays for 30 days), and each one only once.
                     let floorKey = "coura.wipeFloor." + id
                     if AccountSpace.current.defaults.object(forKey: floorKey) == nil {
-                        AccountSpace.current.defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: floorKey)
+                        AccountSpace.current.defaults.set(Int64(TrustedClock.now * 1000), forKey: floorKey)
                     }
                     let floor = (AccountSpace.current.defaults.object(forKey: floorKey) as? NSNumber)?.int64Value ?? .max
                     if let ts = commands.wipes.first(where: { $0 > floor && !AccountSpace.current.defaults.bool(forKey: "coura.wipeDone.\($0)") }) {
@@ -357,7 +357,7 @@ struct SessionRunner: ViewModifier {
                         if isNew && !isRejoin {
                             let who = chats.conversation(g.from).map { $0.name } ?? g.from
                             groups.add(.init(id: "sys-" + g.id, senderId: "", text: String(localized: "\(who) added you to the group", bundle: AppLanguage.bundle),
-                                             ts: Int64(Date().timeIntervalSince1970 * 1000), sent: false, status: "read"),
+                                             ts: Int64(TrustedClock.now * 1000), sent: false, status: "read"),
                                        group: g.id, countsUnread: false)
                         }
                     }
@@ -378,7 +378,7 @@ struct SessionRunner: ViewModifier {
                             continue
                         }
                         // A disappearing message already past its end is dropped on arrival.
-                        if let end = m.expiresAt, end <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
+                        if let end = m.expiresAt, end <= Int64(TrustedClock.now * 1000) { continue }
                         groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt, mentions: m.mentions),
                                    group: m.groupId)
                         // Mentioned (me, or everyone): the "@" by the group until it is opened.
@@ -459,10 +459,12 @@ struct SessionRunner: ViewModifier {
                     groups.sweepExpired()
                     // Channels: read again every minute or so (Android keeps a live subscription).
                     // A photo change that could not reach everyone: tried again every few minutes.
-                    if Int(Date().timeIntervalSince1970) % 300 < 6 {
+                    if Int(TrustedClock.now) % 300 < 6 {
                         await ProfilePhotos.shared.retryPending(account: account, chats: chats, groups: groups)
                     }
-                    if Int(Date().timeIntervalSince1970) % 60 < 6 {
+                    if Int(TrustedClock.now) % 60 < 6 {
+                        // The servers' time (TrustedClock): one request only while fewer than three answered lately.
+                        if account.space.isDisplayed && TrustedClock.needsSync() { await TrustedClock.sync(relays: RelaySettings.active) }
                         ChannelStore.shared.sweepRooms()
                         for c in ChannelStore.shared.channels {
                             // My own channels: the readers who joined get their welcome; a room's

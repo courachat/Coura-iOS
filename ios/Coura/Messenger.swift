@@ -116,7 +116,7 @@ enum Messenger {
     static func signalEncrypt(_ text: String, to alias: String, myId: String, store: FileKeyValueStore,
                               relays: RelayPool) async throws -> String {
         let p = try await peer(alias, relays: relays)
-        let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+        let nowMs = UInt64(TrustedClock.now * 1000)
         let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: p.bundle,
                                    plaintext: Data(text.utf8), nowMs: nowMs)
         if c.prekey { SafetyPin.check(alias, store: store) }
@@ -131,7 +131,7 @@ enum Messenger {
         // A link conversation: the payload (a call signal, an instruction) as the message's text.
         if LinkEngine.isLink(alias) {
             guard await LinkEngine.shared.sendText(alias, text: jsonString(payload), id: UUID().uuidString.lowercased(),
-                                                   ts: Int64(Date().timeIntervalSince1970 * 1000)) else { throw Failure.notPublished }
+                                                   ts: Int64(TrustedClock.now * 1000)) else { throw Failure.notPublished }
             return 1
         }
         let p = try await peer(alias, relays: relays)
@@ -154,14 +154,14 @@ enum Messenger {
         guard let text = isKeyed ? text : await LongText.prepare(text, accountSk: privkey) else { throw Failure.notPublished }
         // A link conversation: on its own channel (LinkMessenger.send).
         if LinkEngine.isLink(alias) {
-            guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(Date().timeIntervalSince1970 * 1000),
+            guard await LinkEngine.shared.sendText(alias, text: text, id: messageId, ts: ts ?? Int64(TrustedClock.now * 1000),
                                                    replyTo: replyTo, ttl: ttl, poll: poll, preview: preview) else { throw Failure.notPublished }
             return 1
         }
         let encrypted = try await signalEncrypt(text, to: alias, myId: myId, store: store, relays: relays)
         var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,
-            "ts": ts ?? Int64(Date().timeIntervalSince1970 * 1000), "type": "message", "nokey": true, "sent": false,
+            "ts": ts ?? Int64(TrustedClock.now * 1000), "type": "message", "nokey": true, "sent": false,
             "hasFile": false, "allowReceipts": AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"),
         ]
         if let replyTo { payload["replyTo"] = replyTo }
@@ -176,7 +176,7 @@ enum Messenger {
     // NIP-59 gift wrap, as NostrCrypto.wrapEvent on Android.
     static func giftWrap(_ content: String, senderPrivkey: Data, senderPubkeyHex: String,
                          recipientPubkeyHex: String, recipientKem: Data?) throws -> Event {
-        let now = UInt64(Date().timeIntervalSince1970)
+        let now = UInt64(TrustedClock.now)
         let rumorTags = [["p", recipientPubkeyHex]]
         let rumorId = hex(couraComputeEventId(pubkeyHex: senderPubkeyHex, createdAt: now, kind: 14,
                                               tags: rumorTags, content: content))

@@ -109,7 +109,7 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     // Posts pinned at the top by the channel or an administrator: post id → [pinned 0/1, at ms, until ms (0: always)].
     var pins: [String: [Int64]]? = nil
     var pinnedIds: [String] {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         return (pins ?? [:]).filter { $0.value.count == 3 && $0.value[0] == 1 && ($0.value[2] == 0 || $0.value[2] > now) }
             .sorted { $0.value[1] > $1.value[1] }.map(\.key)
     }
@@ -171,7 +171,7 @@ final class ChannelStore: ObservableObject {
     }
     // Rooms past their end go from this phone, without waiting for anyone (§15).
     func sweepRooms() {
-        let now = Int64(Date().timeIntervalSince1970)
+        let now = Int64(TrustedClock.now)
         for c in channels where (c.endsAt ?? .max) <= now { remove(c.id) }
     }
     func markRead(_ id: String) { if var c = channel(id), c.unread > 0 { c.unread = 0; upsert(c) } }
@@ -185,7 +185,7 @@ enum ChannelEngine {
     enum Refusal { case invalid, expired, used, closed, blocked, notFound, full }
     struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool; var endsAt: Int64 = 0 }
 
-    static func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
+    static func now() -> Int64 { Int64(TrustedClock.now) }
 
     private static func pool(_ relays: [String]) -> RelayPool {
         RelayPool(relays: relays.isEmpty ? RelayPool.defaultRelays : Array(relays.prefix(5)))

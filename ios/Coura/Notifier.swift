@@ -186,7 +186,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = s.account, groups = s.groups, chats = s.chats
         guard !t.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-        let mid = UUID().uuidString.lowercased(), ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let mid = UUID().uuidString.lowercased(), ts = Int64(TrustedClock.now * 1000)
         markRead(conv, s)
         if conv.hasPrefix("GRP-"), let g = groups.group(conv) {
             groups.add(.init(id: mid, senderId: id, text: t, ts: ts, sent: true, status: "sending", expiresAt: g.ttl.map { ts + $0 * 1000 }), group: conv)

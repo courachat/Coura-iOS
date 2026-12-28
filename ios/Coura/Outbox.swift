@@ -20,7 +20,7 @@ enum Outbox {
         let sid = account.space.id
         guard !running.contains(sid), !Net.blocked, Date().timeIntervalSince(lastPass[sid] ?? .distantPast) > 30,
               let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         let failed = chats.conversations.flatMap { c in
             c.messages.filter { $0.sent && stuck($0.status, $0.ts, now) && $0.file == nil && $0.keyedFileUrl == nil
                 && ($0.expiresAt ?? .max) > now }.map { (c.id, $0) }
@@ -123,13 +123,13 @@ extension Outbox {
     }
 
     static func queue(_ text: String, to: String) {
-        pending.append(Pending(to: to, text: text, at: Int64(Date().timeIntervalSince1970 * 1000)))
+        pending.append(Pending(to: to, text: text, at: Int64(TrustedClock.now * 1000)))
     }
 
     static func flush(account: Account) async {
         let list = pending
         guard !list.isEmpty, !Net.blocked, let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-        let weekAgo = Int64(Date().timeIntervalSince1970 * 1000) - 7 * 24 * 3600 * 1000
+        let weekAgo = Int64(TrustedClock.now * 1000) - 7 * 24 * 3600 * 1000
         var sent = Set<Int>()
         for (i, p) in list.enumerated() {
             if p.at < weekAgo { sent.insert(i); continue }

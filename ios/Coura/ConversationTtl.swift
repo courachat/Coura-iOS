@@ -25,7 +25,7 @@ enum ConversationTtl {
         chats.addNotice(notice(ttl), peer: peer)
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let payload: [String: Any] = ["type": "conversation-ttl-update", "from": id, "to": peer, "messageTtl": ttl,
-                                      "ts": Int64(Date().timeIntervalSince1970 * 1000), "id": UUID().uuidString.lowercased()]
+                                      "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased()]
         Task { _ = try? await Messenger.sendPayload(payload, to: peer, myPubkeyHex: pub, privkey: sk, relays: RelayPool()) }
     }
 }

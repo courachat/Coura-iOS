@@ -438,7 +438,7 @@ struct ChatView: View {
         }
         // A poll: take back my vote, or close it (its author), in the ⋮ menu (Android).
         if msgs.count == 1, let m = msgs.first, let spec = PollSpec.parse(json: m.poll), let me = account.couraId {
-            let open = spec.endTime.map { $0 > Int64(Date().timeIntervalSince1970) } ?? true
+            let open = spec.endTime.map { $0 > Int64(TrustedClock.now) } ?? true
             if open && spec.revote && polls.votes("c:" + peerId, m.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
                 list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
                     selected = []
@@ -447,7 +447,7 @@ struct ChatView: View {
             }
             // Its author edits it as long as nobody voted, within the edit window of any message (Android).
             if open && m.sent && !polls.votes("c:" + peerId, m.id).contains(where: { !$0.choices.isEmpty || $0.other })
-                && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < Reactions.editWindowMs
+                && Int64(TrustedClock.now * 1000) - m.ts < Reactions.editWindowMs
                 && ["sent", "delivered", "seen", "read"].contains(m.status) {
                 list.append(.init(id: "editPoll", label: "Edit", icon: "coura_edit", rank: 4) {
                     selected = []
@@ -486,7 +486,7 @@ struct ChatView: View {
 
     // Pinned or unpinned here and on the other phone (Android sendPin); a pin leaves the notice.
     private func setPin(_ id: String, pinned: Bool, dur: Int64) {
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         if chats.applyPin(id, peer: peerId, pinned: pinned, at: at, durSec: dur) && pinned {
             chats.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), peer: peerId)
         }
@@ -519,7 +519,7 @@ struct ChatView: View {
 
     private func react(_ id: String, emoji: String) {
         guard let me = account.couraId else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         guard chats.applyReaction(id, peer: peerId, reactor: me, emoji: emoji, at: at) else { return }
         sendControl(["type": "react", "id": id, "e": emoji, "at": at])
     }
@@ -530,7 +530,7 @@ struct ChatView: View {
         editTarget = nil
         draft = ""
         guard !text.isEmpty, text != t.text else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         chats.applyEdit(t.id, peer: peerId, text: text, at: at)
         sendControl(["type": "edited", "id": t.id, "text": text, "at": at]) { ok in
             // Not delivered: the old text comes back, so both phones keep showing the same.
@@ -540,7 +540,7 @@ struct ChatView: View {
 
     // A poll of mine changed before any vote: the same edit as a text, with the new poll (Android).
     private func submitPollEdit(_ t: ChatStore.Message, _ spec: PollSpec) {
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         let text = spec.fallbackText
         guard chats.applyEdit(t.id, peer: peerId, text: text, at: at, poll: spec.json) else {
             Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); return
@@ -556,7 +556,7 @@ struct ChatView: View {
         chats.clear(peerId)
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let payload: [String: Any] = ["type": "clear_conv", "from": id, "to": peerId,
-                                      "ts": Int64(Date().timeIntervalSince1970 * 1000), "id": UUID().uuidString.lowercased()]
+                                      "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased()]
         let peer = peerId
         Task { _ = try? await Messenger.sendPayload(payload, to: peer, myPubkeyHex: pub, privkey: sk, relays: RelayPool()) }
     }
@@ -602,7 +602,7 @@ struct ChatView: View {
         let replyTo = replyTarget?.id
         replyTarget = nil
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
         let peer = peerId
         let store = account.store
@@ -635,7 +635,7 @@ struct ChatView: View {
     private func sendPoll(_ spec: PollSpec) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
         let text = spec.fallbackText
         chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }, poll: spec.json), peer: peerId)
@@ -650,7 +650,7 @@ struct ChatView: View {
     // My vote: kept here, then sent; the "Other" text only to the poll's author (Android sendPollVote).
     private func vote(_ m: ChatStore.Message, choices: [Int], other: Bool, otherText: String) {
         guard let me = account.couraId, let spec = PollSpec.parse(json: m.poll) else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         guard polls.apply("c:" + peerId, msg: m.id, poll: spec, voter: me, choices: choices, other: other, otherText: otherText, at: at) else { return }
         var body: [String: Any] = ["type": "poll_vote", "id": m.id, "c": choices, "o": other, "at": at]
         if !m.sent && other && !otherText.isEmpty { body["x"] = otherText }
@@ -660,7 +660,7 @@ struct ChatView: View {
     // My own poll closed for both sides (Android sendPollClose).
     private func closePoll(_ m: ChatStore.Message) {
         guard m.sent, var spec = PollSpec.parse(json: m.poll) else { return }
-        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        let at = Int64(TrustedClock.now * 1000)
         spec.closedAt = at / 1000
         chats.setPoll(spec.json, message: m.id, peer: peerId)
         sendControl(["type": "poll_close", "id": m.id, "at": at])
@@ -672,7 +672,7 @@ struct ChatView: View {
         let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if !caption.isEmpty { draft = "" }
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
         let key = keyMode.key, peer = peerId, store = account.store
         Task {
@@ -708,7 +708,7 @@ struct ChatView: View {
         let preview = pendingPreview.flatMap { text.contains($0.url) ? $0 : nil }
         pendingPreview = nil; pendingImage = nil; dismissedPreviewUrl = nil
         let msgId = UUID().uuidString.lowercased()
-        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let ts = Int64(TrustedClock.now * 1000)
         // Settings → Chats → Disappearing messages: the delay travels with the message.
         let ttl = chats.effectiveTtl(peerId)
         chats.add(.init(id: msgId, text: keyed == nil ? text : "", ts: ts, sent: true, status: "sending", replyTo: replyTo,

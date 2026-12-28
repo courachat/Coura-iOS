@@ -33,7 +33,7 @@ struct DecodedCallLink {
     let callType: String
     let anchorId: String?
     let createdAt: Int64
-    var isExpired: Bool { createdAt > 0 && Int64(Date().timeIntervalSince1970 * 1000) - createdAt > 86_400_000 }
+    var isExpired: Bool { createdAt > 0 && Int64(TrustedClock.now * 1000) - createdAt > 86_400_000 }
 
     init?(_ raw: String) {
         let code = (CouraLink.strip(raw, type: "call") ?? raw).trimmingCharacters(in: .whitespaces)
@@ -172,7 +172,7 @@ final class CallLinkSignals: ObservableObject {
     func handle(from: String, payload p: [String: Any]) {
         let type = p["type"] as? String ?? ""
         guard let roomId = p["groupId"] as? String, !roomId.isEmpty else { return }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         let ts = (p["ts"] as? NSNumber)?.int64Value ?? now
         guard now - ts <= 30_000 else { return }
         switch type {
@@ -200,7 +200,7 @@ final class CallLinkSignals: ObservableObject {
     private func send(_ to: String, _ body: [String: Any]) async {
         guard let me = GroupCallEngine.shared.identity else { return }
         var payload = body
-        payload["from"] = me.id; payload["to"] = to; payload["ts"] = Int64(Date().timeIntervalSince1970 * 1000)
+        payload["from"] = me.id; payload["to"] = to; payload["ts"] = Int64(TrustedClock.now * 1000)
         _ = try? await Messenger.sendPayload(payload, to: to, myPubkeyHex: me.pub, privkey: me.sk, relays: RelayPool())
     }
 }

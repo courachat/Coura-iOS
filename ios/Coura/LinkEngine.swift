@@ -108,7 +108,7 @@ final class LinkEngine: ObservableObject {
         return prefix + b.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    private static func nowMs() -> Int64 { Int64(TrustedClock.now * 1000) }
 
     // HKDF-SHA256 of the reply secret and the inviter's channel seed (LinkSession.channelSecret).
     static func channelSecret(_ replySecret: Data, _ seed: Data) -> Data {
@@ -125,7 +125,7 @@ final class LinkEngine: ObservableObject {
     // An event under an opaque tag, signed by a throwaway key (publishAnonymousToTag).
     static func publish(tag: String, content: String, ttl: Int64) async -> Bool {
         guard let throwaway = try? couraGenerateRandomIdentity() else { return false }
-        let now = UInt64(Date().timeIntervalSince1970)
+        let now = UInt64(TrustedClock.now)
         guard let e = try? couraSignEvent(pubkeyHex: throwaway.pubkeyHex, createdAt: now, kind: UInt32(Publisher.kindMessage),
                                           tags: [["h", tag], ["expiration", String(now + UInt64(ttl))]], content: content,
                                           privkey: throwaway.privkey) else { return false }
@@ -290,7 +290,7 @@ final class LinkEngine: ObservableObject {
         var outer: [String: Any] = ["to": Self.shortId(c.peerIdentityKey), "m": enc.body.base64EncodedString()]
         if enc.prekey { outer["p"] = 1 }
         guard let sealed = try? couraInviteReplySeal(replySecret: secret, payload: Data(jsonString(outer).utf8)),
-              let tag = try? couraInviteConvTag(channelSecret: secret, nowSecs: UInt64(Date().timeIntervalSince1970)) else { return false }
+              let tag = try? couraInviteConvTag(channelSecret: secret, nowSecs: UInt64(TrustedClock.now)) else { return false }
         return await Self.publish(tag: tag, content: sealed, ttl: Self.messageTtl)
     }
 

@@ -63,6 +63,7 @@ final class RelayPool {
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 let reply = try await task.receive()
+                TrustedClock.observe(task.response)
                 guard case .string(let s) = reply,
                       let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       arr.count >= 3, arr[0] as? String == "OK", arr[1] as? String == eventId else { continue }
@@ -130,6 +131,7 @@ extension RelayPool {
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 let reply = try await task.receive()
+                TrustedClock.observe(task.response)
                 guard case .string(let s) = reply,
                       let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       arr.count >= 2, arr[1] as? String == subId else { continue }

@@ -157,7 +157,7 @@ final class ProfilePhotos: ObservableObject {
         guard let encrypted = try? await Messenger.signalEncrypt(content, to: toId, myId: s.id, store: s.store, relays: RelayPool()) else { return false }
         let payload: [String: Any] = [
             "type": "message", "from": s.id, "to": toId, "encrypted": encrypted, "nokey": true, "ttl": 604800,
-            "id": UUID().uuidString.lowercased(), "ts": Int64(Date().timeIntervalSince1970 * 1000),
+            "id": UUID().uuidString.lowercased(), "ts": Int64(TrustedClock.now * 1000),
         ]
         return (try? await Messenger.sendPayload(payload, to: toId, myPubkeyHex: s.pub, privkey: s.sk, relays: RelayPool())) != nil
     }
@@ -302,7 +302,7 @@ final class ProfilePhotos: ObservableObject {
             let payload: [String: Any] = [
                 "type": "group_message", "from": s.id, "to": member, "groupId": gid, "encrypted": content,
                 "grpSystem": true, "grpEvent": "group_photo", "nokey": true,
-                "id": UUID().uuidString.lowercased(), "ts": Int64(Date().timeIntervalSince1970 * 1000),
+                "id": UUID().uuidString.lowercased(), "ts": Int64(TrustedClock.now * 1000),
             ]
             if (try? await Messenger.sendPayload(payload, to: member, myPubkeyHex: s.pub, privkey: s.sk, relays: RelayPool())) == nil { failed = true }
         }

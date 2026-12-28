@@ -533,7 +533,7 @@ struct PollCard: View {
         let ink: Color = onBubble ? .white : Palette.textWhite
         let inkMuted: Color = onBubble ? Color.white.opacity(0.75) : Palette.textMuted
         let accent: Color = onBubble ? .white : Palette.accentBlue
-        let now = Int64(Date().timeIntervalSince1970)
+        let now = Int64(TrustedClock.now)
         let over = spec.endTime.map { $0 <= now } ?? false
         let mine = votes.first { $0.voter == myId && (!$0.choices.isEmpty || $0.other) }
         let showResults = mine != nil || isAuthor || over || laterMember
@@ -707,7 +707,7 @@ struct PollResultsView: View {
         var rows: [(String, [PollVote])] = spec.options.indices.map { i in (spec.options[i], counted.filter { $0.choices.contains(i) }) }
         if spec.other { rows.append((String(localized: "Other", bundle: AppLanguage.bundle), counted.filter(\.other))) }
         if byVotes { rows.sort { $0.1.count > $1.1.count } }
-        let now = Int64(Date().timeIntervalSince1970)
+        let now = Int64(TrustedClock.now)
         let over = spec.endTime.map { $0 <= now } ?? false
         return NavigationStack {
             ScrollView {

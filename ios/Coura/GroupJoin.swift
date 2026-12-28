@@ -11,7 +11,7 @@ struct DecodedGroupJoin {
     let requiresApproval: Bool
     let anchorId: String?
     let createdAt: Int64
-    var isExpired: Bool { createdAt > 0 && Int64(Date().timeIntervalSince1970 * 1000) - createdAt > 86_400_000 }
+    var isExpired: Bool { createdAt > 0 && Int64(TrustedClock.now * 1000) - createdAt > 86_400_000 }
 
     init?(_ raw: String) {
         let code = (CouraLink.strip(raw, type: "join") ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -102,8 +102,8 @@ final class GroupJoin: ObservableObject {
     // Requests, answers and cancellations (handleIncomingJoinSignal).
     func handle(_ type: String, from: String, payload: [String: Any]) {
         guard let gid = payload["groupId"] as? String, !gid.isEmpty else { return }
-        let ts = (payload["ts"] as? NSNumber)?.int64Value ?? Int64(Date().timeIntervalSince1970 * 1000)
-        let tooOld = Int64(Date().timeIntervalSince1970 * 1000) - ts > 30_000
+        let ts = (payload["ts"] as? NSNumber)?.int64Value ?? Int64(TrustedClock.now * 1000)
+        let tooOld = Int64(TrustedClock.now * 1000) - ts > 30_000
         let me = account?.couraId ?? ""
         switch type {
         case "group-join-request":
@@ -147,7 +147,7 @@ final class GroupJoin: ObservableObject {
         guard let account, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         var p = body
         p["from"] = id; p["to"] = to
-        p["ts"] = Int64(Date().timeIntervalSince1970 * 1000); p["id"] = UUID().uuidString.lowercased()
+        p["ts"] = Int64(TrustedClock.now * 1000); p["id"] = UUID().uuidString.lowercased()
         _ = try? await Messenger.sendPayload(p, to: to, myPubkeyHex: pub, privkey: sk, relays: RelayPool())
     }
 }
@@ -266,7 +266,7 @@ struct GroupInviteSheet: View {
     // only once its anchor is published: shared only after that.
     static func inviteLink(_ g: GroupStore.Group, approval: Bool, account: Account) async -> String? {
         guard let me = account.couraId else { return nil }
-        let createdAt = Int64(Date().timeIntervalSince1970 * 1000)
+        let createdAt = Int64(TrustedClock.now * 1000)
         let content = jsonString(["name": g.name, "memberCount": g.members.count, "createdAt": g.createdAt ?? 0, "adminId": g.adminId])
         var anchor = await CallLinks.publishAnchor(account: account, content: content)
         if anchor == nil {
@@ -328,7 +328,7 @@ struct GroupAddRefusedView: View {
             }
             let local = g.id + "::" + g.name + "::" + link
             let mid = UUID().uuidString.lowercased()
-            let ts = Int64(Date().timeIntervalSince1970 * 1000)
+            let ts = Int64(TrustedClock.now * 1000)
             chats.add(.init(id: mid, text: local, ts: ts, sent: true, status: "sending"), peer: member)
             let ok = (try? await Messenger.sendText("GROUP_INVITE::" + local, to: member, myId: myId, myPubkeyHex: pub, privkey: sk, store: store,
                                                     relays: RelayPool(), messageId: mid, ts: ts)) != nil

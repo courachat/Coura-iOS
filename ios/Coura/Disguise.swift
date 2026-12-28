@@ -166,7 +166,7 @@ struct NotepadCoverView: View {
         .background(Palette.bgDark.ignoresSafeArea())
         .overlay(alignment: .bottomTrailing) {
             if !showArchive {
-                Button { editing = CoverNote(id: UUID().uuidString, title: "", body: "", pinned: false, at: Int64(Date().timeIntervalSince1970)) } label: {
+                Button { editing = CoverNote(id: UUID().uuidString, title: "", body: "", pinned: false, at: Int64(TrustedClock.now)) } label: {
                     Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 58, height: 58).background(Circle().fill(Color(hex: 0xFEC802)))
                 }
@@ -215,7 +215,7 @@ struct NotepadCoverView: View {
     }
 
     private func noteDate(_ at: Int64) -> String {
-        let diff = Int64(Date().timeIntervalSince1970) - at
+        let diff = Int64(TrustedClock.now) - at
         if diff < 60 { return String(localized: "Just now", bundle: AppLanguage.bundle) }
         if diff < 3600 { return String(format: String(localized: "%lld min", bundle: AppLanguage.bundle), diff / 60) }
         let d = Date(timeIntervalSince1970: TimeInterval(at))
@@ -273,7 +273,7 @@ private struct NoteEditor: View {
         .background(coverNoteColor(note.color).ignoresSafeArea())
         .onDisappear { save() }
     }
-    private func save() { note.at = Int64(Date().timeIntervalSince1970); onSave(note); dismiss() }
+    private func save() { note.at = Int64(TrustedClock.now); onSave(note); dismiss() }
 }
 
 // MARK: Tasks
@@ -450,7 +450,7 @@ struct TodoCoverView: View {
         let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         draft = ""
-        save(tasks + [CoverTask(id: UUID().uuidString, title: title, done: false, at: Int64(Date().timeIntervalSince1970), priority: "medium")])
+        save(tasks + [CoverTask(id: UUID().uuidString, title: title, done: false, at: Int64(TrustedClock.now), priority: "medium")])
     }
 }
 

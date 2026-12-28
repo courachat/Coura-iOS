@@ -38,7 +38,7 @@ enum ConversationBackupIOS {
     @MainActor
     static func export(account: Account, chats: ChatStore, groups: GroupStore, withFiles: Bool) throws -> URL {
         guard let code = account.recoveryCode, let id = account.couraId else { throw Failure.failed }
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         // Disappearing messages stay out; one-time link conversations too.
         let convs = chats.conversations.filter { !LinkEngine.isLink($0.id) }.map { c -> ChatStore.Conversation in
             var c = c; c.messages = c.messages.filter { $0.expiresAt == nil }; return c
@@ -211,7 +211,7 @@ struct BackupView: View {
 
     private var lastLine: String {
         guard last > 0 else { return String(localized: "No backup yet", bundle: AppLanguage.bundle) }
-        let days = Int((Date().timeIntervalSince1970 * 1000 - last) / 86_400_000)
+        let days = Int((TrustedClock.now * 1000 - last) / 86_400_000)
         if days <= 0 { return String(localized: "Last backup: today", bundle: AppLanguage.bundle) }
         return days == 1 ? String(format: String(localized: "Last backup: %lld day ago", bundle: AppLanguage.bundle), days)
                          : String(format: String(localized: "Last backup: %lld days ago", bundle: AppLanguage.bundle), days)

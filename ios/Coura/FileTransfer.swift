@@ -64,7 +64,7 @@ enum FileTransfer {
 
     private static func authorization(hashHex: String, server: String, accountSk: Data) -> String? {
         guard let (sk, pub) = blobKey(accountSk, hashHex), let host = URL(string: server)?.host else { return nil }
-        let now = UInt64(Date().timeIntervalSince1970)
+        let now = UInt64(TrustedClock.now)
         let params = FileAuthorizationParams(content: "Upload COURA", blobHashesHex: [hashHex], serverDomains: [host])
         guard let value = try? couraBlossomBuildAuthorization(action: .upload, params: params, authorPubkeyHex: pub, authorPrivkey: sk,
                                                              createdAtSecs: now, expirationSecs: now + 3600) else { return nil }
@@ -86,6 +86,8 @@ enum FileTransfer {
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             let delegate = progressId.map { UploadProgress.Delegate(id: $0) }
             let result = try? await Net.session.upload(for: req, from: body, delegate: delegate)
+            // A file server of mine also tells its time (TrustedClock).
+            TrustedClock.observe(result?.1)
             // Cancelled by its sender: no other server is tried.
             if let progressId, await UploadProgress.shared.cancelled.contains(progressId) { return nil }
             guard let (data, resp) = result,
@@ -116,6 +118,7 @@ enum FileTransfer {
         guard let (data, resp) = try? await Net.session.upload(for: req, from: bytes), let http = resp as? HTTPURLResponse else {
             return "server unreachable"
         }
+        TrustedClock.observe(http)
         switch http.statusCode {
         case 200..<300: break
         case 401, 402, 403: return "upload not allowed (subscription or allowlist required)"
@@ -160,7 +163,7 @@ enum FileTransfer {
     private static func deleteOn(_ server: String, hash: String, accountSk: Data) async {
         guard let url = URL(string: server + "/" + hash), let domain = url.host,
               let (sk, pub) = blobKey(accountSk, hash) else { return }
-        let now = UInt64(Date().timeIntervalSince1970)
+        let now = UInt64(TrustedClock.now)
         let params = FileAuthorizationParams(content: "Delete COURA", blobHashesHex: [hash], serverDomains: [domain])
         guard let value = try? couraBlossomBuildAuthorization(action: .delete, params: params, authorPubkeyHex: pub, authorPrivkey: sk,
                                                              createdAtSecs: now, expirationSecs: now + 3600) else { return }

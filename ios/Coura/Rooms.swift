@@ -460,7 +460,7 @@ struct RoomView: View {
         let chosen = visible.filter { selected.contains($0.id) }
         var list: [MessageSelectionBar.Action] = [.init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true }]
         guard chosen.count == 1, let p = chosen.first else { return list }
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Int64(TrustedClock.now * 1000)
         if isCreator {
             let pinnedNow = c?.pinnedIds.contains(p.id) == true
             list.append(.init(id: "pin", label: pinnedNow ? "Unpin" : "Pin", icon: pinnedNow ? "coura_pin_filled" : "coura_pin", rank: 3) {
@@ -690,7 +690,7 @@ struct NewRoomView: View {
             RoomEndPicker(initial: customEnd.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date().addingTimeInterval(2 * 86_400)) { d in
                 pickingEnd = false
                 guard let d else { return }
-                let end = Int64(d.timeIntervalSince1970), now = Int64(Date().timeIntervalSince1970)
+                let end = Int64(d.timeIntervalSince1970), now = Int64(TrustedClock.now)
                 if end - now < 3600 || end - now > 30 * 86_400 { Toast.shared.show(String(localized: "Choose an end between 1 hour and 30 days from now.", bundle: AppLanguage.bundle)) }
                 else { customEnd = end }
             }
@@ -759,7 +759,7 @@ struct NewRoomView: View {
         Task {
             if let _ = await ChannelCreator.create(name: name.trimmingCharacters(in: .whitespaces), about: about.trimmingCharacters(in: .whitespacesAndNewlines),
                                                   retention: 5, comments: false, accountSk: sk,
-                                                  roomSecs: customEnd.map { max(3600, $0 - Int64(Date().timeIntervalSince1970)) } ?? duration, maxMembers: maxMembers,
+                                                  roomSecs: customEnd.map { max(3600, $0 - Int64(TrustedClock.now)) } ?? duration, maxMembers: maxMembers,
                                                   share: share, voice: voice, approve: approve),
                let id = ChannelStore.shared.channels.last?.id {
                 onCreated(id)

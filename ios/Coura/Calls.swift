@@ -89,7 +89,7 @@ final class CallLinks: ObservableObject {
 
     // Confirmed links of the last 24 h (getAllActiveCallLinks).
     var active: [CallLinkRecord] {
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Int64(TrustedClock.now * 1000)
         return links.filter { $0.validated && $0.hostId == nil && ($0.createdAt == 0 || now - $0.createdAt <= 86_400_000) }
     }
 
@@ -104,7 +104,7 @@ final class CallLinks: ObservableObject {
             anchor = await Self.publishAnchor(account: account, content: "")
         }
         let r = CallLinkRecord(roomId: roomId, name: Self.unnamed, callType: type, requiresApproval: approval,
-                               anchorId: anchor, createdAt: Int64(Date().timeIntervalSince1970 * 1000))
+                               anchorId: anchor, createdAt: Int64(TrustedClock.now * 1000))
         links.append(r)
         save()
         return r
@@ -140,7 +140,7 @@ final class CallLinks: ObservableObject {
     // The expiry anchor: signed by my account key, with an expiration tag (publishLinkAnchor).
     static func publishAnchor(account: Account, content: String) async -> String? {
         guard let pub = account.pubkeyHex, let sk = account.privateKey() else { return nil }
-        let now = UInt64(Date().timeIntervalSince1970)
+        let now = UInt64(TrustedClock.now)
         guard let e = try? couraSignEvent(pubkeyHex: pub, createdAt: now, kind: UInt32(kindAnchor),
                                           tags: [["expiration", String(now + 24 * 3600)]], content: content, privkey: sk) else { return nil }
         let sent = await RelayPool().publish(Publisher.eventJson(e))

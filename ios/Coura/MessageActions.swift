@@ -44,7 +44,7 @@ enum Reactions {
 
     static func isEditable(_ m: ChatStore.Message) -> Bool {
         m.sent && !m.text.isEmpty && ["sent", "delivered", "seen", "read"].contains(m.status)
-            && Int64(Date().timeIntervalSince1970 * 1000) - m.ts < editWindowMs
+            && Int64(TrustedClock.now * 1000) - m.ts < editWindowMs
             && !m.text.contains("coura://") && (m.poll ?? "").isEmpty
     }
 }
@@ -483,7 +483,7 @@ struct ForwardView: View {
         let targets = picked
         let store = account.store
         Task {
-            var now = Int64(Date().timeIntervalSince1970 * 1000)
+            var now = Int64(TrustedClock.now * 1000)
             for target in targets {
                 for item in forwardable {
                     now += 1
