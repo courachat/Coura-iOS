@@ -20,6 +20,11 @@ enum ChatLooks {
     static let sets: [(String, String)] = [("blue", "coura"), ("cyan", "ocean"), ("emerald", "forest"), ("violet", "midnight"),
                                            ("teal", "aurora"), ("amber", "sand"), ("purple", "lavender"), ("rose", "sunset")]
 
+    // "Seen" ticks: mint, light blue on the bubbles mint barely stands out from (Android seenTickColorFor).
+    static func seenTick(_ id: String) -> Color {
+        ["teal", "emerald", "green", "lime", "cyan", "amber", "orange"].contains(id) ? Color(hex: 0x9BE7FF) : Color(hex: 0x06d6a0)
+    }
+
     static func color(_ id: String) -> Color {
         Color(hex: palette.first { $0.0 == id }?.1 ?? 0x1a73c8)
     }
@@ -68,7 +73,12 @@ enum ChatLooks {
 
 // The color of my bubbles in the conversation on screen.
 private struct BubbleColorKey: EnvironmentKey { static let defaultValue: Color? = nil }
+private struct SeenTickKey: EnvironmentKey { static let defaultValue = Color(hex: 0x06d6a0) }
 extension EnvironmentValues {
+    var chatSeenTick: Color {
+        get { self[SeenTickKey.self] }
+        set { self[SeenTickKey.self] = newValue }
+    }
     var chatBubbleColor: Color? {
         get { self[BubbleColorKey.self] }
         set { self[BubbleColorKey.self] = newValue }

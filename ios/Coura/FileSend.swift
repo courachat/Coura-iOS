@@ -22,7 +22,7 @@ extension Messenger {
         let encrypted = try await signalEncrypt(jsonString(fields), to: alias, myId: myId, store: store, relays: relays)
         var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId, "ts": ts, "type": "message",
-            "nokey": true, "sent": false, "hasFile": true, "allowReceipts": false,
+            "nokey": true, "sent": false, "hasFile": true, "allowReceipts": AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"),
         ]
         if let replyTo { payload["replyTo"] = replyTo }
         if let ttl { payload["ttl"] = ttl }
@@ -61,6 +61,7 @@ enum FileSender {
         case "image":
             if let img = UIImage(data: data) {
                 a.width = Int(img.size.width * img.scale); a.height = Int(img.size.height * img.scale)
+                a.thumb = Thumb.tiny(img)
             }
         case "video", "audiofile":
             let asset = AVURLAsset(url: FileTransfer.url(local))
@@ -69,6 +70,11 @@ enum FileSender {
                let size = try? await track.load(.naturalSize), let t = try? await track.load(.preferredTransform) {
                 let r = size.applying(t)
                 a.width = Int(abs(r.width)); a.height = Int(abs(r.height))
+                // Its first frame as the tiny preview (Android extractOrientedVideoFrame).
+                let gen = AVAssetImageGenerator(asset: asset)
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: 192, height: 192)
+                if let frame = try? await gen.image(at: .zero).image { a.thumb = Thumb.tiny(UIImage(cgImage: frame)) }
             }
         default: break
         }

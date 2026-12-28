@@ -38,6 +38,8 @@ final class ChatStore: ObservableObject {
         var opened: Bool? = nil
         // Where a message its author deleted for everyone was (Chats → Keep a trace): no content.
         var trace: Bool? = nil
+        // Received: its sender allows read receipts.
+        var allowReceipts: Bool? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
@@ -133,6 +135,14 @@ final class ChatStore: ObservableObject {
     func message(_ id: String, peer: String) -> Message? { conversation(peer)?.messages.first { $0.id == id } }
 
     // Messages deleted here (for me, or by their author): the history, nothing else.
+    // Its link preview, sent after the text by its sender.
+    func setPreview(_ p: LinkPreview, message mid: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == mid }), conversations[i].messages[j].preview != p else { return }
+        conversations[i].messages[j].preview = p
+        save()
+    }
+
     // Deleted by its author, a trace stays in its place (Android replaceWithDeleteTrace).
     func replaceWithTrace(_ id: String, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),

@@ -151,6 +151,10 @@ struct ChatView: View {
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: peerId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
+        .environment(\.chatSeenTick, ChatLooks.seenTick(ChatLooks.bubble(for: peerId)))
+        // Read receipts while the conversation is on screen (Android ChatScreen unreadIds).
+        .onAppear { sendReadReceipts() }
+        .onChange(of: chats.conversation(peerId)?.messages.count ?? 0) { _, _ in sendReadReceipts() }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
         // Keyed texts are read again only with the key, once the conversation is left.
@@ -359,6 +363,20 @@ struct ChatView: View {
 
     // A file: fetched first; then a photo or a video opens here, anything else in another app
     // (Android opens documents with the phone's viewer).
+    // Both ways (Android): only when I allow read receipts, and only for messages whose sender
+    // allows them; each message is acknowledged once ("read" here).
+    private func sendReadReceipts() {
+        guard AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"), UIApplication.shared.applicationState == .active,
+              let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let ids = (chats.conversation(peerId)?.messages ?? [])
+            .filter { !$0.sent && $0.status == "delivered" && $0.allowReceipts == true && $0.isSystem != true && $0.trace != true }.map(\.id)
+        guard !ids.isEmpty else { return }
+        for mid in ids { chats.setStatus("read", message: mid, peer: peerId) }
+        let receipt = jsonString(["isReadReceipt": true, "messageIds": ids])
+        let store = account.store, peer = peerId
+        Task { _ = try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+    }
+
     private func openFile(_ m: ChatStore.Message) {
         guard let f = m.file else { return }
         // My file that could not go out: a tap sends it again.
@@ -1012,8 +1030,12 @@ struct BubbleLayout: Layout {
 
 struct Tick: View {
     let status: String
+    @Environment(\.chatSeenTick) private var seenColor
     var body: some View {
         switch status {
+        case "seen":
+            Image("ic_ticks_double").renderingMode(.template).resizable().frame(width: 16, height: 11)
+                .foregroundStyle(seenColor)
         case "sending", "error":
             Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.5))
         case "delivered":

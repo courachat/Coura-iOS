@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 // A file of a message (Android MessageEntity's file fields): its kind, name, type and size, where
 // it is on the file server with its key, and the local copy once downloaded.
@@ -21,6 +22,9 @@ struct Attachment: Codable, Equatable {
     var gridId: String? = nil
     var gridIndex: Int? = nil
     var gridTotal: Int? = nil
+    // A tiny preview (48 px JPEG, base64) shown blurred until the photo or video is downloaded
+    // (Android imageThumbEnc / videoThumbEnc); never for a view-once one.
+    var thumb: String? = nil
 
     var isVoice: Bool { kind == "audio" }
 
@@ -49,7 +53,9 @@ struct Attachment: Codable, Equatable {
                           inline: o["fileData"] as? String, local: nil,
                           duration: voice ? num("voiceDur") : (num("audioDurationSec") ?? num("videoDurationSec")),
                           width: num("imageWidth") ?? num("videoWidth"), height: num("imageHeight") ?? num("videoHeight"),
-                          viewOnce: o["isViewOnce"] as? Bool == true ? true : nil)
+                          viewOnce: o["isViewOnce"] as? Bool == true ? true : nil,
+                          thumb: (kind == "image" || kind == "video") && o["isViewOnce"] as? Bool != true
+                            ? Thumb.open((o[kind == "image" ? "imageThumbEnc" : "videoThumbEnc"] as? String) ?? "") : nil)
     }
 
     static func kindOf(mime: String) -> String {
@@ -101,11 +107,48 @@ struct Attachment: Codable, Equatable {
         else if kind == "audiofile", let d = duration { o["audioDurationSec"] = d }
         if !caption.isEmpty { o["caption"] = caption }
         if viewOnce == true { o["isViewOnce"] = true }
+        else if let thumb, let jpeg = Data(base64Encoded: thumb), let enc = Thumb.embed(jpeg) {
+            if kind == "image" { o["imageThumbEnc"] = enc } else if kind == "video" { o["videoThumbEnc"] = enc }
+        }
         if let gridId { o["groupId"] = gridId; o["groupTotal"] = gridTotal ?? 1; o["groupIndex"] = gridIndex ?? 0 }
         return o
     }
 
     var localURL: URL? { local.map(FileTransfer.url) }
+}
+
+// The tiny previews of photos and videos, in Android's format: a small CFV1 envelope with its key
+// inside ({"e2e","sig","encryptedKey":{"k","v":"CFV1","plain"},"data"}), carried inside the
+// encrypted message (FileTransferManager.encryptFileE2E / decryptFileE2E).
+enum Thumb {
+    static func embed(_ jpeg: Data) -> String? {
+        guard let sealed = try? FileTransfer.seal(jpeg),
+              let o = try? JSONSerialization.jsonObject(with: sealed.body) as? [String: Any], let data = o["data"] as? String else { return nil }
+        let key = jsonString(["k": sealed.key.base64EncodedString(), "v": "CFV1", "plain": true])
+        return jsonString(["e2e": true, "sig": true, "encryptedKey": key, "data": data])
+    }
+
+    static func open(_ envelope: String) -> String? {
+        guard !envelope.isEmpty, envelope.count < 64_000,
+              let o = try? JSONSerialization.jsonObject(with: Data(envelope.utf8)) as? [String: Any],
+              let ek = o["encryptedKey"] as? String,
+              let k = (try? JSONSerialization.jsonObject(with: Data(ek.utf8)) as? [String: Any])?["k"] as? String,
+              let key = Data(base64Encoded: k), let data = o["data"] as? String,
+              let jpeg = try? FileTransfer.open(Data(jsonString(["data": data]).utf8), key: key), jpeg.count < 32_000 else { return nil }
+        return jpeg.base64EncodedString()
+    }
+
+    // 48 px wide, JPEG quality 40 (Android tinyPreviewJpeg).
+    static func tiny(_ image: UIImage) -> String? {
+        let w: CGFloat = 48
+        let h = max(1, (w * image.size.height / max(1, image.size.width)).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return small.jpegData(compressionQuality: 0.4)?.base64EncodedString()
+    }
 }
 
 // Human file sizes (Android formatShortFileSize).

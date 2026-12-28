@@ -105,6 +105,14 @@ final class GroupStore: ObservableObject {
 
     func message(_ mid: String, group id: String) -> Message? { group(id)?.messages.first { $0.id == mid } }
 
+    // Its link preview, sent after the text by its author.
+    func setPreview(_ p: LinkPreview, message mid: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == mid }), groups[i].messages[j].preview != p else { return }
+        groups[i].messages[j].preview = p
+        save()
+    }
+
     // Deleted by its author, a trace stays in its place (Android replaceGroupMessageWithDeleteTrace).
     func replaceWithTrace(_ mid: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }),

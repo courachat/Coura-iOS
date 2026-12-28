@@ -216,6 +216,10 @@ struct GroupChatView: View {
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
+        .environment(\.chatSeenTick, ChatLooks.seenTick(ChatLooks.bubble(for: groupId)))
+        // Read receipts while the group is on screen (Android GroupChatScreen unreadIds).
+        .onAppear { sendGroupReadReceipts() }
+        .onChange(of: groups.group(groupId)?.messages.count ?? 0) { _, _ in sendGroupReadReceipts() }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)
@@ -390,6 +394,17 @@ struct GroupChatView: View {
 
     private func author(_ m: GroupStore.Message) -> String {
         m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : displayName(m.senderId)
+    }
+
+    private func sendGroupReadReceipts() {
+        guard UIApplication.shared.applicationState == .active, let g = groups.group(groupId), let id = account.couraId,
+              let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let ids = g.messages.filter { !$0.sent && $0.status == "delivered" && !$0.senderId.isEmpty && $0.trace != true }.map(\.id)
+        guard !ids.isEmpty else { return }
+        for mid in ids { groups.setStatus("read", message: mid, group: groupId) }
+        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+        let gid = groupId, members = g.members
+        Task { await GroupMessenger.sendReadReceipt(ids, groupId: gid, members: members, me: me) }
     }
 
     private func barActions(_ msgs: [GroupStore.Message]) -> [MessageSelectionBar.Action] {

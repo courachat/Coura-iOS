@@ -93,6 +93,13 @@ enum GroupMessenger {
                         messageId: UUID().uuidString.lowercased(), ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: RelayPool())
     }
 
+    // Read receipt for group messages, to every member (Android sendGroupReadReceipt): each one
+    // records it, the author shows "seen".
+    static func sendReadReceipt(_ messageIds: [String], groupId gid: String, members: [String], me: Identity) async {
+        _ = await sendInner(["isReadReceipt": true, "messageIds": messageIds, "senderId": me.id], groupId: gid, members: members,
+                            messageId: UUID().uuidString.lowercased(), ts: Int64(Date().timeIntervalSince1970 * 1000), me: me, relays: RelayPool())
+    }
+
     // Delivery receipt for a group message, to every member as soon as it arrives
     // (CouraInitializer.sendGroupDeliveryReceipt): each one records it, the author shows the ticks.
     static func sendDeliveryReceipt(for messageId: String, groupId gid: String, members: [String],

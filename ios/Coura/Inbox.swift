@@ -39,6 +39,18 @@ final class Inbox: ObservableObject {
     @Published private(set) var messages: [Message] = []
     // Messages of mine the peer confirmed receiving (their automatic delivery receipts).
     @Published private(set) var delivered = Set<String>()
+    // Messages of mine the peer read (their read receipts, Android isReadReceipt).
+    private(set) var seen = Set<String>()
+    func takeSeen() -> Set<String> { defer { seen = [] }; return seen }
+    // A link preview sent after its text (Android link_preview_update): (sender, message, preview).
+    private(set) var previewUpdates: [(from: String, target: String, preview: LinkPreview)] = []
+    func takePreviewUpdates() -> [(from: String, target: String, preview: LinkPreview)] { defer { previewUpdates = [] }; return previewUpdates }
+    // Received messages whose sender allows read receipts (their "allowReceipts").
+    private var allowIds = Set<String>()
+    func allowsReceipts(_ id: String) -> Bool { allowIds.contains(id) }
+    // Group messages of mine members read: (groupId, messageIds).
+    private(set) var groupSeen: [(String, [String])] = []
+    func takeGroupSeen() -> [(String, [String])] { defer { groupSeen = [] }; return groupSeen }
     // New since the last take: groups I was added to, and group messages.
     private(set) var groupInvites: [GroupInvite] = []
     private(set) var groupMessages: [GroupMessage] = []
@@ -103,6 +115,7 @@ final class Inbox: ObservableObject {
             case "message":
                 // The id the sender gave the message (receipts answer with it).
                 let msgId = env.payload["id"] as? String ?? id
+                if env.payload["allowReceipts"] as? Bool == true { allowIds.insert(msgId) }
                 guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
                 // A group invitation sent privately ("GROUP_INVITE::id::name::link", Android when a
                 // member refused to be added): kept as "id::name::link", shown as its card.
@@ -119,7 +132,10 @@ final class Inbox: ObservableObject {
                     if obj["isViewOnceOpenedReceipt"] as? Bool == true {
                         controls.append(Control(from: env.from, type: "viewOnceOpened", body: obj, ts: ts)); continue
                     }
-                    if obj["isReadReceipt"] != nil { continue }
+                    if obj["isReadReceipt"] != nil {
+                        if let ids = obj["messageIds"] as? [String] { seen.formUnion(ids) }
+                        continue
+                    }
                     if let type = obj["type"] as? String, ["deleted", "edited", "react", "pin", "poll_vote", "poll_close", "group_react", "group_msg_edited", "group_msg_deleted", "group_clear_discussion", "group_pin", "group_poll_vote", "group_poll_close"].contains(type) {
                         controls.append(Control(from: env.from, type: type, body: obj, ts: ts))
                         continue
@@ -181,6 +197,10 @@ final class Inbox: ObservableObject {
                     parked.append((gid, env.from, body, mid, ts))
                 }
             // Cleared for everyone by the peer: only our conversation with them.
+            case "link_preview_update", "group_link_preview_update":
+                if let t = env.payload["targetMsgId"] as? String, !t.isEmpty, let p = LinkPreview.from(env.payload) {
+                    previewUpdates.append((env.from, t, p))
+                }
             case "clear_conv":
                 clearedBy.append(env.from)
             // A group name or description changed (administrators only, checked on apply).
@@ -238,6 +258,9 @@ final class Inbox: ObservableObject {
         }
         if inner["isViewOnceOpenedReceipt"] as? Bool == true, let mid = inner["messageId"] as? String {
             groupOpened.append((gid, mid)); return true
+        }
+        if inner["isReadReceipt"] as? Bool == true, let ids = inner["messageIds"] as? [String] {
+            groupSeen.append((gid, ids)); return true
         }
         if inner["isDeliveryReceipt"] != nil || inner["isReadReceipt"] != nil || inner["isViewOnceOpenedReceipt"] != nil
             || inner["isMemberJoined"] != nil { return true }

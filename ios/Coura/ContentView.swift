@@ -272,7 +272,7 @@ struct SessionRunner: ViewModifier {
                         // already past is dropped on arrival (Android ttlAndDeadline).
                         let deadline = m.ttl.flatMap { $0 > 0 && $0 < ChatPrefs.ttlNever ? m.ts + $0 * 1000 : nil }
                         if let deadline, deadline <= Int64(Date().timeIntervalSince1970 * 1000) { continue }
-                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview, keyed: m.keyed, keyedFileUrl: m.keyedFileUrl), peer: m.from) {
+                        if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview, keyed: m.keyed, keyedFileUrl: m.keyedFileUrl, allowReceipts: inbox.allowsReceipts(m.id) ? true : nil), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             if let c = chats.conversation(m.from) {
                                 let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
@@ -396,7 +396,7 @@ struct SessionRunner: ViewModifier {
                         let members = g.members
                         Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }
                     }
-                    for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent }) == true {
+                    for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent && $0.status != "seen" }) == true {
                         groups.setStatus("delivered", message: mid, group: gid)
                     }
                     for (gid, member) in inbox.takeMembersLeft() { GroupRecovery.memberLeft(member, group: gid, groups: groups, chats: chats, account: account) }
@@ -424,8 +424,26 @@ struct SessionRunner: ViewModifier {
                         }
                     }
                     for mid in inbox.delivered {
-                        for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" }) {
+                        for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.status != "delivered" && $0.status != "seen" }) {
                             chats.setStatus("delivered", message: mid, peer: c.id)
+                        }
+                    }
+                    // A link preview completed after its text: only on that sender's own message.
+                    for u in inbox.takePreviewUpdates() {
+                        if chats.message(u.target, peer: u.from)?.sent == false { chats.setPreview(u.preview, message: u.target, peer: u.from) }
+                        else if let g = groups.groups.first(where: { $0.messages.contains { $0.id == u.target && $0.senderId == u.from && !$0.sent } }) {
+                            groups.setPreview(u.preview, message: u.target, group: g.id)
+                        }
+                    }
+                    // Read by the peer: the "seen" ticks (Android isReadReceipt).
+                    for mid in inbox.takeSeen() {
+                        for c in chats.conversations where c.messages.contains(where: { $0.id == mid && $0.sent }) {
+                            chats.setStatus("seen", message: mid, peer: c.id)
+                        }
+                    }
+                    for (gid, ids) in inbox.takeGroupSeen() {
+                        for mid in ids where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent }) == true {
+                            groups.setStatus("seen", message: mid, group: gid)
                         }
                     }
                     // Call signals; during a call the relays are read more often.

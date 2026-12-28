@@ -482,6 +482,13 @@ struct MediaBubble: View {
                     Image(uiImage: thumb).resizable().scaledToFill()
                 } else {
                     Rectangle().fill(Palette.surfaceBg2)
+                        // Its tiny preview, blurred, until it is here (Android thumbnailBase64).
+                        .overlay {
+                            if let t = file.thumb.flatMap({ Data(base64Encoded: $0) }).flatMap(UIImage.init(data:)) {
+                                Image(uiImage: t).resizable().scaledToFill().blur(radius: 6).clipped()
+                                    .overlay(Color.black.opacity(0.2))
+                            }
+                        }
                         .overlay {
                             VStack(spacing: 6) {
                                 if downloads.running.contains(message.id) {

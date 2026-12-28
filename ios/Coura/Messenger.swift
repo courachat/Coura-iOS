@@ -162,7 +162,7 @@ enum Messenger {
         var payload: [String: Any] = [
             "from": myId, "to": alias, "encrypted": encrypted, "id": messageId,
             "ts": ts ?? Int64(Date().timeIntervalSince1970 * 1000), "type": "message", "nokey": true, "sent": false,
-            "hasFile": false, "allowReceipts": false,
+            "hasFile": false, "allowReceipts": AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"),
         ]
         if let replyTo { payload["replyTo"] = replyTo }
         if let ttl { payload["ttl"] = ttl }
