@@ -4,6 +4,7 @@ import SwiftUI
 // participants' avatars, "N participants" and the time on top, the action pill at the bottom.
 struct GroupCallScreen: View {
     @ObservedObject var engine = GroupCallEngine.shared
+    @EnvironmentObject var account: Account
     @State private var connected = false
     @State private var moreMenu = false
     @State private var sharing: String?
@@ -107,6 +108,16 @@ struct GroupCallScreen: View {
 
     // A call link's own link; a group's is shared from its info page.
     private func shareLink() {
+        // A group's call: the group's invitation link, so someone new can join (Android).
+        if let gid = engine.roomId, let g = GroupJoin.shared.groups?.group(gid) {
+            Task {
+                guard let link = await GroupInviteSheet.inviteLink(g, approval: false, account: account) else {
+                    Toast.shared.show(String(localized: "✗ Failed to create the link", bundle: AppLanguage.bundle)); return
+                }
+                sharing = String(format: String(localized: "Join the group \"%@\" on Coura: %@", bundle: AppLanguage.bundle), g.name, link)
+            }
+            return
+        }
         guard let gid = engine.roomId, let r = CallLinks.shared.link(gid), let me = engine.identity?.id else {
             Toast.shared.show(String(localized: "✗ Failed to create the link", bundle: AppLanguage.bundle)); return
         }

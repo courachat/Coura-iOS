@@ -252,10 +252,18 @@ struct GroupInviteSheet: View {
         }
     }
 
-    // The link carries the preview only once its anchor is published: shared only after that.
     private func makeLink() async {
         link = nil
-        guard let g = groups.group(groupId), let me = account.couraId else { return }
+        guard let g = groups.group(groupId) else { return }
+        let l = await Self.inviteLink(g, approval: approval, account: account)
+        guard !Task.isCancelled else { return }
+        link = l
+    }
+
+    // A group's invitation link (Android generatePrivateGroupInviteLink). It carries the preview
+    // only once its anchor is published: shared only after that.
+    static func inviteLink(_ g: GroupStore.Group, approval: Bool, account: Account) async -> String? {
+        guard let me = account.couraId else { return nil }
         let createdAt = Int64(Date().timeIntervalSince1970 * 1000)
         let content = jsonString(["name": g.name, "memberCount": g.members.count, "createdAt": g.createdAt ?? 0, "adminId": g.adminId])
         var anchor = await CallLinks.publishAnchor(account: account, content: content)
@@ -263,8 +271,7 @@ struct GroupInviteSheet: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             anchor = await CallLinks.publishAnchor(account: account, content: content)
         }
-        guard !Task.isCancelled else { return }
-        let code = DecodedGroupJoin.code(inviter: me, groupId: groupId, approval: approval, anchor: anchor, createdAt: createdAt)
-        link = "https://link.courachat.org/join/" + code
+        let code = DecodedGroupJoin.code(inviter: me, groupId: g.id, approval: approval, anchor: anchor, createdAt: createdAt)
+        return "https://link.courachat.org/join/" + code
     }
 }
