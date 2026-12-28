@@ -328,6 +328,58 @@ struct CallLinkCard: View {
     }
 }
 
+// A message that is only a group invitation (Android GroupInviteCard / StandaloneGroupLinkCard): the
+// group's avatar and name, "COURA group invitation", "Join the group" holding the link (never shown
+// as is). invited: the "groupId::name::link" form, which says "I invite you to join …".
+struct GroupLinkCard: View {
+    let link: String
+    let sent: Bool
+    var groupId: String? = nil
+    var knownName: String? = nil
+    var invited = false
+    @State private var fetched: String?
+    var body: some View {
+        let d = DecodedGroupJoin(link)
+        let gid = groupId ?? d?.groupId ?? link
+        let cached = GroupJoin.shared.groups?.group(gid)?.name
+        let name = knownName ?? fetched ?? cached ?? String(localized: "Group invitation", bundle: AppLanguage.bundle)
+        VStack(spacing: 0) {
+            ProfileAvatar(id: gid, name: name, size: 56, fontSize: 18, isGroup: true)
+            Text(invited ? String(format: String(localized: "I invite you to join \"%@\" on COURA", bundle: AppLanguage.bundle), name) : name)
+                .font(roboto(14, invited ? .regular : .semibold)).multilineTextAlignment(.center)
+                .foregroundStyle(sent ? .white : Palette.textWhite).padding(.top, 10)
+            Text("COURA group invitation").font(roboto(11, .semibold))
+                .foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted).padding(.top, 6)
+            Button { CallLinkSignals.shared.open(link) } label: {
+                Text("Join the group").font(roboto(13, .semibold)).foregroundStyle(sent ? Palette.appAccent : .white)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(sent ? Color.white : Palette.appAccent))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 12)
+        }
+        .frame(minWidth: 220, maxWidth: 260)
+        .task {
+            // The name, once, from the link's anchor when this phone does not know the group.
+            guard knownName == nil, cached == nil, fetched == nil, let anchor = d?.anchorId else { return }
+            let events = await RelayPool().query(["ids": [anchor], "kinds": [CallLinks.kindAnchor]])
+            if let content = events.first?["content"] as? String,
+               let o = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
+               let n = o["name"] as? String, !n.isEmpty { fetched = n }
+        }
+    }
+
+    // "groupId::name::link" (Android's group_invite message, also when pasted as text).
+    static func parts(_ text: String) -> (String, String, String)? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = t.components(separatedBy: "::")
+        guard p.count >= 3 else { return nil }
+        let link = p[2...].joined(separator: "::")
+        guard CouraLink.isType(link, "join"), !link.contains(" "), !link.contains("\n") else { return nil }
+        return (p[0], p[1].isEmpty ? String(localized: "Group", bundle: AppLanguage.bundle) : p[1], link)
+    }
+}
+
 // A message that is only an "add" or "invite" link (Android StandaloneInviteLinkCard).
 struct InviteLinkCard: View {
     let link: String

@@ -866,6 +866,10 @@ struct MessageBubble: View {
                 // A message that is only a COURA link: its card (Android standalone link cards).
                 if let l = CouraLink.standalone(message.text), l.type == "call" {
                     CallLinkCard(link: l.link, sent: message.sent).padding(.vertical, 4)
+                } else if let (gid, gname, glink) = GroupLinkCard.parts(message.text) {
+                    GroupLinkCard(link: glink, sent: message.sent, groupId: gid, knownName: gname, invited: true).padding(.vertical, 4)
+                } else if let l = CouraLink.standalone(message.text), l.type == "join" {
+                    GroupLinkCard(link: l.link, sent: message.sent).padding(.vertical, 4)
                 } else if let l = CouraLink.standalone(message.text), l.type == "invite" || l.type == "add" {
                     InviteLinkCard(link: l.link, sent: message.sent, senderName: senderName ?? peerFallback,
                                    showValidity: l.type == "invite").padding(.vertical, 4)

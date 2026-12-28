@@ -70,7 +70,7 @@ final class ChatStore: ObservableObject {
             if let f = m.file { return m.text.isEmpty || f.viewOnce == true ? f.preview : m.text }
             if m.keyed != nil { return m.sent ? String(localized: "Message sent", bundle: AppLanguage.bundle) : String(localized: "Message received", bundle: AppLanguage.bundle) }
             let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if CouraLink.isType(t, "join") { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
+            if CouraLink.isType(t, "join") || GroupLinkCard.parts(t) != nil { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
             if CouraLink.isType(t, "call") { return String(localized: "COURA call invitation", bundle: AppLanguage.bundle) }
             if CouraLink.isType(t, "invite") { return String(localized: "Invitation link", bundle: AppLanguage.bundle) }
             return m.text
