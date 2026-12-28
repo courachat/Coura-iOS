@@ -535,7 +535,8 @@ struct GroupChatView: View {
     // An album (Android media grid): every message of it, in order, or [] when alone.
     private func album(_ m: GroupStore.Message, _ msgs: [GroupStore.Message]) -> [GroupStore.Message] {
         guard let g = m.file?.gridId else { return [] }
-        let list = msgs.filter { $0.file?.gridId == g }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
+        // Same sender only: an album id comes from its sender, who must not slip a file into another's.
+        let list = msgs.filter { $0.file?.gridId == g && $0.senderId == m.senderId }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
         return list.count > 1 ? list : []
     }
 

@@ -611,7 +611,8 @@ struct MediaGridBubble: View {
 // The album a message belongs to, in its order (photos and videos only), or [] when alone.
 func albumOf(_ m: ChatStore.Message, in all: [ChatStore.Message]) -> [ChatStore.Message] {
     guard let g = m.file?.gridId else { return [] }
-    let list = all.filter { $0.file?.gridId == g }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
+    // Same side only: an album id comes from its sender, who must not slip a file into one of mine.
+    let list = all.filter { $0.file?.gridId == g && $0.sent == m.sent }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
     return list.count > 1 ? list : []
 }
 
