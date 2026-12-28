@@ -116,7 +116,7 @@ struct RecoveryCodeView: View {
                         HStack(spacing: 8) {
                             if copied { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)) }
                             else { Image("coura_copy").renderingMode(.template).resizable().frame(width: 18, height: 18) }
-                            Text(copied ? "Code copied!" : "Copy the code").font(roboto(15, .semibold))
+                            (copied ? Text("Code copied!") : Text("Copy the code")).font(roboto(15, .semibold))
                         }
                         .foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 14)
                         .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent))
@@ -193,7 +193,7 @@ struct DestroyAccountDialog: View {
             } else {
                 VStack(spacing: 8) {
                     Button { destroy(all: false) } label: {
-                        Text(multiple ? "Destroy this account" : "Destroy everything").font(roboto(14, .bold)).foregroundStyle(.white)
+                        (multiple ? Text("Destroy this account") : Text("Destroy everything")).font(roboto(14, .bold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.danger))
                     }
                     .accessibilityIdentifier("destroyConfirm")

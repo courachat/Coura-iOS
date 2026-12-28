@@ -146,7 +146,7 @@ struct KeyedContent: View {
                 HStack(spacing: 5) {
                     Image("coura_lock").renderingMode(.template).resizable().frame(width: 11, height: 11)
                         .foregroundStyle(Palette.textWhite.opacity(0.45))
-                    Text(fileUrl != nil ? "Encrypted file — enter the key" : "Encrypted — enter the key").font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.75))
+                    (fileUrl != nil ? Text("Encrypted file — enter the key") : Text("Encrypted — enter the key")).font(roboto(13)).foregroundStyle(Palette.textWhite.opacity(0.75))
                 }
                 HStack(spacing: 8) {
                     ZStack(alignment: .trailing) {

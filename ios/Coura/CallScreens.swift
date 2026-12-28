@@ -211,7 +211,7 @@ struct IncomingCallScreen: View {
                 .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulse)
                 Text(name).font(mono(28, .medium)).kerning(4).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 28).padding(.horizontal, 16)
-                Text(video ? "Incoming video call" : "Incoming voice call").font(roboto(14)).foregroundStyle(.white.opacity(0.5))
+                (video ? Text("Incoming video call") : Text("Incoming voice call")).font(roboto(14)).foregroundStyle(.white.opacity(0.5))
                     .padding(.top, 10)
                 Spacer()
                 HStack(spacing: 80) {

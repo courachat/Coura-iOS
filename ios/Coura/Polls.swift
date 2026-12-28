@@ -714,7 +714,7 @@ struct PollResultsView: View {
                     HStack {
                         Text(String(format: String(localized: "%lld voters", bundle: AppLanguage.bundle), total))
                         Text("·")
-                        Text(over ? "Poll closed" : "Open")
+                        (over ? Text("Poll closed") : Text("Open"))
                     }
                     .font(roboto(13)).foregroundStyle(Palette.textMuted)
                     Picker("", selection: $byVotes) {

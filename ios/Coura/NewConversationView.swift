@@ -48,7 +48,7 @@ struct NewConversationView: View {
                         Group {
                             if linking { ProgressView().tint(Palette.textWhite).scaleEffect(0.7) }
                             else {
-                                Text(linked ? "✓" : "LINK").font(roboto(14, .semibold)).kerning(0.5)
+                                (linked ? Text("✓") : Text("LINK")).font(roboto(14, .semibold)).kerning(0.5)
                                     .foregroundStyle(linked ? Palette.teal : Palette.textWhite)
                             }
                         }
@@ -89,7 +89,7 @@ struct NewConversationView: View {
                         .onTapGesture(perform: onNewRoom).accessibilityIdentifier("feed-newroom")
                     let contacts = chats.sorted.filter { !ChatLock.shared.isLocked($0.id) }.filter { input.isEmpty || $0.name.localizedCaseInsensitiveContains(input) || $0.id.contains(input) }
                     if contacts.isEmpty {
-                        Text(chats.conversations.isEmpty ? "No saved contacts yet" : "No contact found")
+                        (chats.conversations.isEmpty ? Text("No saved contacts yet") : Text("No contact found"))
                             .font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 24)
                     } else {
                         ForEach(contacts) { c in

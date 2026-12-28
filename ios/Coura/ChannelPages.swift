@@ -110,7 +110,7 @@ struct ChannelInfoView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text(room ? "Room info" : "Channel info").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
+                (room ? Text("Room info") : Text("Channel info")).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                 Spacer()
                 if mine && !room {
                     Button { page = "settings" } label: {

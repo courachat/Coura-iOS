@@ -191,7 +191,7 @@ struct PinSetupView: View {
     var body: some View {
         VStack(spacing: 0) {
             Image("coura_lock").renderingMode(.template).resizable().frame(width: 48, height: 48).foregroundStyle(Palette.accentBlue)
-            Text(first == nil ? "Choose a code" : "Confirm your code").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 16)
+            (first == nil ? Text("Choose a code") : Text("Confirm your code")).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 16)
             if first == nil, let subtitle {
                 Text(subtitle).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.horizontal, 32).padding(.top, 6)
             }
@@ -359,7 +359,7 @@ struct AppLockSettingsView: View {
                     .padding(.horizontal, 24).padding(.vertical, 32)
                     VStack(spacing: 0) {
                         HStack {
-                            Text(lock.enabled ? "Screen lock on" : "Turn on screen lock").font(roboto(20)).foregroundStyle(Palette.textWhite)
+                            (lock.enabled ? Text("Screen lock on") : Text("Turn on screen lock")).font(roboto(20)).foregroundStyle(Palette.textWhite)
                             Spacer()
                             CouraSwitch(isOn: Binding(get: { lock.enabled }, set: toggle))
                                 .accessibilityIdentifier("lockSwitch")

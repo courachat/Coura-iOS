@@ -345,7 +345,7 @@ struct AddRelayView: View {
                     Text("In conversations, a custom relay only works if your contact accepts it too. For the groups and channels you create, members connect to it automatically.")
                         .font(roboto(15)).foregroundStyle(Palette.settingsSubText).lineSpacing(3).padding(.horizontal, 12).padding(.top, 10)
                     Button(action: add) {
-                        Text(adding ? "Adding…" : "Add").font(roboto(14, .semibold)).foregroundStyle(.white)
+                        (adding ? Text("Adding…") : Text("Add")).font(roboto(14, .semibold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 40)
                             .background(Capsule().fill(Palette.appAccent))
                     }
@@ -666,7 +666,7 @@ struct AddOtherServerView: View {
                         callForm
                     }
                     HStack {
-                        Text(kind == .files ? "Use for uploads" : "Use this server").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        (kind == .files ? Text("Use for uploads") : Text("Use this server")).font(roboto(16)).foregroundStyle(Palette.textWhite)
                         Spacer()
                         CouraSwitch(isOn: $active)
                     }
@@ -724,8 +724,8 @@ struct AddOtherServerView: View {
 
     private var addressField: some View {
         VStack(alignment: .leading, spacing: 0) {
-        Text(kind == .files ? "Address" : "ADDRESS (host:port)").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
-        TextField("", text: $address, prompt: Text(kind == .files ? "https://my-server.example.com/upload" : "my-server.example.com:3478").foregroundColor(Palette.textWhite.opacity(0.35)))
+        (kind == .files ? Text("Address") : Text("ADDRESS (host:port)")).font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted).padding(.leading, 12).padding(.bottom, 6)
+        TextField("", text: $address, prompt: (kind == .files ? Text("https://my-server.example.com/upload") : Text("my-server.example.com:3478")).foregroundColor(Palette.textWhite.opacity(0.35)))
             .font(roboto(16)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
             .keyboardType(.URL).padding(.horizontal, 16).frame(height: 56)
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Palette.border, lineWidth: 1))

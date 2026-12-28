@@ -472,7 +472,7 @@ private struct TaskEditor: View {
                     .pickerStyle(.segmented)
                 }
                 Section("DUE DATE") {
-                    Toggle(isOn: $hasDue) { Text(hasDue ? "Today" : "None") }
+                    Toggle(isOn: $hasDue) { (hasDue ? Text("Today") : Text("None")) }
                     if hasDue { DatePicker("", selection: $dueDate, displayedComponents: .date) }
                 }
                 Section("CATEGORY") {

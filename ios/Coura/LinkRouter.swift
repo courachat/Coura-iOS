@@ -294,7 +294,7 @@ struct CallLinkCard: View {
                 .background(Circle().fill(sent ? Color.white.opacity(0.9) : Palette.accentBlue.opacity(0.2)))
             Text(name ?? String(localized: video ? "Video call" : "Voice call", bundle: AppLanguage.bundle))
                 .font(roboto(14, .semibold)).foregroundStyle(sent ? .white : Palette.textWhite).padding(.top, 10)
-            Text(video ? "COURA video call invitation" : "COURA voice call invitation").font(roboto(11, .semibold))
+            (video ? Text("COURA video call invitation") : Text("COURA voice call invitation")).font(roboto(11, .semibold))
                 .foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted).padding(.top, 6)
             Text("Valid for 24h").font(roboto(11)).foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted)
             Button { CallLinkSignals.shared.open(link) } label: {

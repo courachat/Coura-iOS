@@ -405,7 +405,7 @@ struct ForwardView: View {
                         ForEach(contacts) { c in row(id: c.id, name: c.name, sub: LinkEngine.isLink(c.id) ? String(localized: "Link contact", bundle: AppLanguage.bundle) : c.id, isGroup: false) }
                     }
                     if recents.isEmpty && gs.isEmpty && contacts.isEmpty {
-                        Text(q.isEmpty ? "No contacts or groups" : "No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                        (q.isEmpty ? Text("No contacts or groups") : Text("No results")).font(roboto(14)).foregroundStyle(Palette.textMuted)
                             .frame(maxWidth: .infinity).padding(40)
                     }
                 }
@@ -545,7 +545,7 @@ struct ChatSearchBar: View {
                 .font(roboto(16)).foregroundStyle(Palette.textWhite).focused($focused)
                 .accessibilityIdentifier("chatSearchField")
             if !query.isEmpty {
-                Text(count == 0 ? "No results" : "\(pos + 1)/\(count)").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                (count == 0 ? Text("No results") : Text("\(pos + 1)/\(count)")).font(roboto(13)).foregroundStyle(Palette.textMuted)
                     .padding(.horizontal, 4)
                 Button(action: onOlder) {
                     Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))

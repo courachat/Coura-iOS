@@ -44,9 +44,9 @@ struct BlockDialog: View {
         ZStack {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
             VStack(spacing: 0) {
-                Text(blocked ? "Unblock \(name)?" : "Block \(name)?").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                (blocked ? Text("Unblock \(name)?") : Text("Block \(name)?")).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
                     .multilineTextAlignment(.center).padding(.bottom, 6)
-                Text(blocked ? "You'll receive their messages again." : "You'll no longer receive their messages, calls or profile updates.")
+                (blocked ? Text("You'll receive their messages again.") : Text("You'll no longer receive their messages, calls or profile updates."))
                     .font(roboto(12)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.bottom, 20)
                 HStack(spacing: 8) {
                     Button(action: onClose) {
@@ -58,7 +58,7 @@ struct BlockDialog: View {
                         if blocked { list.unblock(peerId) } else { list.block(peerId, name: name) }
                         onClose()
                     } label: {
-                        Text(blocked ? "Unblock" : "Block").font(roboto(13, .semibold)).foregroundStyle(Color(hex: 0xff5555))
+                        (blocked ? Text("Unblock") : Text("Block")).font(roboto(13, .semibold)).foregroundStyle(Color(hex: 0xff5555))
                             .frame(maxWidth: .infinity).frame(height: 40)
                             .background(RoundedRectangle(cornerRadius: 12).fill(secondary))
                     }

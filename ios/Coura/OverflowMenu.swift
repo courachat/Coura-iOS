@@ -41,7 +41,7 @@ struct OverflowMenu: View {
         let base = Text(LocalizedStringKey(label(id)))
         guard id == "airplane" else { return base }
         // Like the key mode in a chat's menu: ON in blue, OFF in grey.
-        return base + Text(settings.airplane ? "ON" : "OFF")
+        return base + (settings.airplane ? Text("ON") : Text("OFF"))
             .foregroundColor(settings.airplane ? Palette.accentBlue : Palette.textMuted)
             .font(roboto(16, .semibold))
     }

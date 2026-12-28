@@ -73,7 +73,7 @@ struct IdentityView: View {
             GeometryReader { geo in
                 ScrollView {
                     VStack(spacing: 0) {
-                        Text(isRegeneration ? "✅ New ID" : "Your identity").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
+                        (isRegeneration ? Text("✅ New ID") : Text("Your identity")).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
                         caption("YOUR ID").padding(.top, 20)
                         ZStack {
                             if let id {

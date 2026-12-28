@@ -18,7 +18,7 @@ struct ContactDialog: View {
         ZStack {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
             VStack(alignment: .leading, spacing: 0) {
-                Text(existingName != nil ? "Rename contact" : "New contact").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
+                (existingName != nil ? Text("Rename contact") : Text("New contact")).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
                 Text("Save an ID with a nickname").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                 field {
                     TextField("", text: $name, prompt: Text("Nickname (e.g. Pappy)").foregroundColor(Palette.textMuted))

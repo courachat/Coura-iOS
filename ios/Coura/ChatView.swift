@@ -1210,7 +1210,7 @@ struct ChatMenu: View {
                 item("clear", "Clear content")
                 item("mute", muted ? "Unmute" : "Mute")
                 Button { onSelect("keymode") } label: {
-                    (Text("Key mode:") + Text(" ") + Text(keyMode ? "ON" : "OFF").foregroundColor(keyMode ? Palette.accentBlue : Palette.textMuted).font(roboto(15, .semibold)))
+                    (Text("Key mode:") + Text(" ") + (keyMode ? Text("ON") : Text("OFF")).foregroundColor(keyMode ? Palette.accentBlue : Palette.textMuted).font(roboto(15, .semibold)))
                         .font(roboto(15)).foregroundStyle(Palette.textWhite)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 12)
                         .contentShape(Rectangle())

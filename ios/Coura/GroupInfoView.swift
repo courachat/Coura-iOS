@@ -106,7 +106,7 @@ struct GroupInfoView: View {
                     // Members: the list (the first five, then "See all"), then the group's cards;
                     // Settings: the same cards on their own (Android GroupInfoTabs).
                     if tab == 0 {
-                        Text(members.count == 1 ? "1 member" : "\(members.count) members")
+                        (members.count == 1 ? Text("1 member") : Text("\(members.count) members"))
                             .font(roboto(12, .bold)).kerning(1).foregroundStyle(accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 20).padding(.vertical, 12)

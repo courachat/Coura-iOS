@@ -103,7 +103,7 @@ struct GroupChatView: View {
                         let n = group?.members.count ?? 0
                         // Members, then the group's disappearing delay when it has one ("· ⏱ 1 hour").
                         HStack(spacing: 0) {
-                            Text(n == 1 ? "1 member" : "\(n) members").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                            (n == 1 ? Text("1 member") : Text("\(n) members")).font(roboto(12)).foregroundStyle(Palette.textMuted)
                             if let ttl = group?.ttl, ttl > 0, ttl < ChatPrefs.ttlNever {
                                 Text("  ·  ⏱ " + String(localized: String.LocalizationValue(ChatPrefs.ttlLabel(ttl)), bundle: AppLanguage.bundle))
                                     .font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
@@ -748,7 +748,7 @@ struct NewGroupView: View {
                 Text("New group").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 12)
                 Spacer()
                 Button(action: create) {
-                    Text(creating ? "..." : "Create →").font(roboto(14, .semibold))
+                    (creating ? Text("...") : Text("Create →")).font(roboto(14, .semibold))
                         .foregroundStyle(canCreate ? .white : Palette.textMuted)
                         .padding(.horizontal, 18).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 20).fill(canCreate ? Palette.appAccent : Palette.border))

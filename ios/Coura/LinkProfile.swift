@@ -123,7 +123,7 @@ struct MyProfileForContactView: View {
                     .frame(width: 96, height: 96)
                     .onTapGesture { if photo != nil { fullscreen = true } else { picking = true } }
                     .padding(.top, 32)
-                    Text(photo != nil ? "Change photo" : "Choose a photo").font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue)
+                    (photo != nil ? Text("Change photo") : Text("Choose a photo")).font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue)
                         .padding(.top, 10).onTapGesture { picking = true }
                     Rectangle().fill(Palette.border).frame(height: 1).padding(.top, 28)
                     VStack(alignment: .leading, spacing: 0) {
