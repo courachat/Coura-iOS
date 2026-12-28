@@ -360,7 +360,8 @@ struct AddMembersView: View {
     @EnvironmentObject var chats: ChatStore
     @State private var picked: [String] = []
     var body: some View {
-        let contacts = chats.conversations.filter { $0.name != $0.id && !exclude.contains($0.id) }
+        let saved = chats.conversations.filter { $0.name != $0.id }
+        let contacts = saved.filter { !exclude.contains($0.id) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         VStack(spacing: 0) {
             HStack {
@@ -368,13 +369,20 @@ struct AddMembersView: View {
                 Spacer()
                 Text("Add a member").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                 Spacer()
-                Button { onDone(picked) } label: { Text("Add").font(roboto(15, .semibold)).foregroundStyle(picked.isEmpty ? Palette.textMuted : Palette.accentBlue) }
-                    .disabled(picked.isEmpty)
+                // "Add (2)" once someone is ticked (Android add_with_count).
+                if !picked.isEmpty {
+                    Button { onDone(picked) } label: {
+                        Text(String(format: String(localized: "Add (%lld)", bundle: AppLanguage.bundle), picked.count)).font(roboto(14, .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 8).background(Capsule().fill(Palette.appAccent))
+                    }
+                } else {
+                    Text("Add").font(roboto(15, .semibold)).foregroundStyle(Palette.textMuted)
+                }
             }
             .padding(16)
             Rectangle().fill(Palette.border).frame(height: 1)
             if contacts.isEmpty {
-                Text("No contacts").font(roboto(14)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(LocalizedStringKey(saved.isEmpty ? "No saved contacts" : "All your contacts are already members")).font(roboto(14)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
