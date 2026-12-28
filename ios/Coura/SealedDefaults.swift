@@ -47,9 +47,20 @@ final class SealedDefaults: UserDefaults {
         }
     }
 
+    // Written off the main thread, once for several changes close together.
+    private static let writer = DispatchQueue(label: "coura.sealedPrefs", qos: .utility)
+    private var saveScheduled = false
     private func save() {
-        guard !unreadable, let d = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0) else { return }
-        try? Sealed.write(d, to: fileURL)
+        guard !unreadable, !saveScheduled else { return }
+        saveScheduled = true
+        Self.writer.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.saveScheduled = false
+            let snapshot = self.values
+            self.lock.unlock()
+            if let d = try? PropertyListSerialization.data(fromPropertyList: snapshot, format: .binary, options: 0) { try? Sealed.write(d, to: self.fileURL) }
+        }
     }
 
     private func value(_ key: String) -> Any? { lock.lock(); defer { lock.unlock() }; load(); return values[key] }
@@ -57,6 +68,10 @@ final class SealedDefaults: UserDefaults {
     private func store(_ value: Any?, _ key: String) {
         lock.lock()
         load()
+        // The same value again: nothing to write, nobody to tell.
+        if (value == nil && values[key] == nil) || ((value as? NSObject).map { v in (values[key] as? NSObject)?.isEqual(v) == true } ?? false) {
+            lock.unlock(); return
+        }
         willChangeValue(forKey: key)
         if let value { values[key] = value } else { values[key] = nil }
         save()
