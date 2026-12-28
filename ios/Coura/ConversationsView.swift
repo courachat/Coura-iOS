@@ -407,7 +407,11 @@ struct ConversationList: View {
 
     @ViewBuilder
     private func content(all: [Item], shown: [Item], groupCount: Int, channelCount: Int = 0) -> some View {
-        if all.isEmpty {
+        if all.isEmpty && lockedView {
+            // Android locked_chats_empty.
+            Text("No locked chats.").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if all.isEmpty {
             VStack(spacing: 0) {
                 Image("ic_chats").renderingMode(.template)
                     .resizable().frame(width: 52, height: 52)
