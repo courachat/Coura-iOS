@@ -107,6 +107,8 @@ struct NotepadCoverView: View {
     @State private var showArchive = false
     @State private var deleteAll = false
     @State private var exportText: String?
+    // Android's grid / list switch beside the menu.
+    @State private var gridView = true
 
     private var notes: [CoverNote] { (try? JSONDecoder().decode([CoverNote].self, from: raw)) ?? [] }
     private func save(_ list: [CoverNote]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
@@ -119,6 +121,9 @@ struct NotepadCoverView: View {
             HStack {
                 SecretTitle(title: showArchive ? "Archive" : "Notes", onSecret: onSecret)
                 Spacer()
+                Button { gridView.toggle() } label: {
+                    Image(systemName: gridView ? "rectangle.grid.1x2" : "square.grid.2x2").font(.system(size: 17)).foregroundStyle(Palette.textWhite).frame(width: 40, height: 40)
+                }
                 Menu {
                     Button(showArchive ? String(localized: "Show notes", bundle: AppLanguage.bundle) : String(localized: "Show archive", bundle: AppLanguage.bundle)) { showArchive.toggle() }
                     // Android's menu: everything shown, exported as text or deleted.
@@ -148,9 +153,9 @@ struct NotepadCoverView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if !pinned.isEmpty {
                             Text("PINNED").font(roboto(11, .semibold)).foregroundStyle(Palette.textMuted)
-                            grid(pinned)
+                            if gridView { grid(pinned) } else { rows(pinned) }
                         }
-                        grid(others)
+                        if gridView { grid(others) } else { rows(others) }
                     }
                     .padding(.horizontal, 16)
                 }
@@ -183,6 +188,40 @@ struct NotepadCoverView: View {
                 save(list)
             } onDelete: { id in save(notes.filter { $0.id != id }) }
         }
+    }
+
+    // The list: title, then "Just now / 5 min / 14:02 / 3 Jan · beginning", a pin when pinned (Android NoteRow).
+    private func rows(_ list: [CoverNote]) -> some View {
+        VStack(spacing: 6) {
+            ForEach(list) { n in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(n.title.isEmpty ? String(localized: "Untitled", bundle: AppLanguage.bundle) : n.title)
+                            .font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        let preview = String(n.body.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces).prefix(60))
+                        Text(noteDate(n.at) + (preview.isEmpty ? "" : "  ·  " + preview)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    }
+                    Spacer()
+                    if n.pinned { Image("coura_pin_filled").renderingMode(.template).resizable().frame(width: 16, height: 16).foregroundStyle(Palette.textMuted) }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(coverNoteColor(n.color)))
+                .contentShape(Rectangle())
+                .onTapGesture { editing = n }
+            }
+        }
+    }
+
+    private func noteDate(_ at: Int64) -> String {
+        let diff = Int64(Date().timeIntervalSince1970) - at
+        if diff < 60 { return String(localized: "Just now", bundle: AppLanguage.bundle) }
+        if diff < 3600 { return String(format: String(localized: "%lld min", bundle: AppLanguage.bundle), diff / 60) }
+        let d = Date(timeIntervalSince1970: TimeInterval(at))
+        if diff < 86_400 { return d.formatted(date: .omitted, time: .shortened) }
+        let f = DateFormatter()
+        f.locale = AppLanguage.locale
+        f.setLocalizedDateFormatFromTemplate("dMMM")
+        return f.string(from: d)
     }
 
     private func grid(_ list: [CoverNote]) -> some View {
