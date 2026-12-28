@@ -64,41 +64,44 @@ final class AccountsTests: XCTestCase {
         if app.buttons["skipName"].waitForExistence(timeout: 5) { app.buttons["skipName"].tap() }
         XCTAssertTrue(homeId(is: secondId), "home is the second account")
 
-        // The second account writes to the first one, which is not on screen: the first one's own
-        // session receives and decrypts it meanwhile (both connected, as Android).
-        app.buttons["newConversation"].tap()
-        let idField = app.textFields["newConvId"]
-        XCTAssertTrue(idField.waitForExistence(timeout: 10))
-        idField.tap()
-        idField.typeText(firstId)
-        app.buttons["newConvOpen"].tap()
-        let message = app.textFields["messageField"]
-        XCTAssertTrue(message.waitForExistence(timeout: 60), "the conversation with the first account opens")
-        for _ in 0..<4 { message.tap(); if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break } }
-        message.typeText("Hello from Work")
-        tap("sendMessage")
-        sleep(3)
-        shot("145-sent-to-first-account.png")
-        if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap(); sleep(1) }
-        // Received in the background before the switch: the first account's list shows it at once.
-        sleep(20)
-
         // Back to the first one, at once.
         openAccounts()
         shot("143-switch-account.png")
         tap("account-primary")
         XCTAssertTrue(homeId(is: firstId, timeout: 10), "home is the first account again, without a restart")
-        let received = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Hello from Work")).firstMatch
-        XCTAssertTrue(received.waitForExistence(timeout: 15), "the first account received the message while the other one was on screen")
         shot("144-first-account-again.png")
 
-        // And to the second again: still there.
+        // The first account writes to the second one, which is not on screen: the second one's own
+        // session receives and decrypts it meanwhile (both connected, as Android). The second account
+        // is brand new, so its published keys are the only ones under its ID.
+        app.buttons["newConversation"].tap()
+        let idField = app.textFields["newConvId"]
+        XCTAssertTrue(idField.waitForExistence(timeout: 10))
+        idField.tap()
+        idField.typeText(secondId)
+        app.buttons["newConvOpen"].tap()
+        let message = app.textFields["messageField"]
+        XCTAssertTrue(message.waitForExistence(timeout: 60), "the conversation with the second account opens")
+        for _ in 0..<4 { message.tap(); if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break } }
+        message.typeText("Hello Work")
+        tap("sendMessage")
+        // Its delivery receipt comes from the second account, not on screen: the second tick.
+        let delivered = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Delivered")).firstMatch
+        _ = delivered.waitForExistence(timeout: 30)
+        shot("145-sent-to-second-account.png")
+        if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap(); sleep(1) }
+        sleep(10)
+
+        // To the second one: the message is already there.
         openAccounts()
         let other = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'account-' AND identifier != 'account-primary'")).firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10))
         other.tap()
         XCTAssertTrue(homeId(is: secondId, timeout: 10), "the second account kept its ID")
+        let received = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Hello Work")).firstMatch
+        XCTAssertTrue(received.waitForExistence(timeout: 15), "the second account received the message while the first one was on screen")
+        shot("146-received-in-background.png")
 
         // Both survive a restart, the one on screen first.
         app.terminate()
