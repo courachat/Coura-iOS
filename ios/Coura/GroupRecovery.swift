@@ -12,6 +12,9 @@ final class GroupRecovery: ObservableObject {
     // A group I asked the info of, still counted in it after a recovery: join it again?
     struct Offer: Identifiable { let invite: Inbox.GroupInvite; var id: String { invite.id } }
     @Published var offer: Offer?
+    // Someone whose setting refused my group: offered a private invitation (Android groupAddRejectedInfo).
+    struct Refused: Identifiable { let member: String; let groupId: String; var id: String { member + groupId } }
+    @Published var refused: Refused?
     private var offers: [String: Inbox.GroupInvite] = [:]
 
     // Group messages whose group is not known here yet, replayed once its info arrives.
@@ -176,8 +179,7 @@ final class GroupRecovery: ObservableObject {
             guard g.isAdmin(me.id), g.members.contains(from) else { return true }
             groups.upsert(id: gid, name: g.name, adminId: g.adminId, members: g.members.filter { $0 != from }, description: g.description)
             groups.setPending([from], false, group: gid)
-            let name = chats.conversation(from).map { $0.name } ?? from
-            Toast.shared.show(String(format: String(localized: "%@ could not be added: their setting only accepts groups from their contacts. You can invite them privately.", bundle: AppLanguage.bundle), name))
+            shared.refused = Refused(member: from, groupId: gid)
         case "group-accepted":
             groups.setPending([from], false, group: gid)
         // "Clear for everyone" from the group info, administrators only.

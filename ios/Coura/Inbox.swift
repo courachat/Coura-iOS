@@ -103,11 +103,14 @@ final class Inbox: ObservableObject {
             case "message":
                 // The id the sender gave the message (receipts answer with it).
                 let msgId = env.payload["id"] as? String ?? id
-                guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
+                guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
+                // A group invitation sent privately ("GROUP_INVITE::id::name::link", Android when a
+                // member refused to be added): kept as "id::name::link", shown as its card.
+                if text.hasPrefix("GROUP_INVITE::") { text = String(text.dropFirst("GROUP_INVITE::".count)) }
                 // Control texts Android sends inside the session are not messages: receipts (JSON),
                 // profile and group photo notices, group invites (CouraInitializer.handleIncomingMessage).
                 if text.hasPrefix("PROFILE_PHOTO:") { photos.append((env.from, text, ts)); continue }
-                if text.hasPrefix("GRP_PHOTO:") || text.hasPrefix("GROUP_INVITE:") { continue }
+                if text.hasPrefix("GRP_PHOTO:") { continue }
                 if let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
                     if obj["isDeliveryReceipt"] as? Bool == true {
                         if let mid = obj["messageId"] as? String { delivered.insert(mid) }

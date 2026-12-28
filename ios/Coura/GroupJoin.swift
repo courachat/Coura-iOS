@@ -275,3 +275,65 @@ struct GroupInviteSheet: View {
         return "https://link.courachat.org/join/" + code
     }
 }
+
+// "Couldn't add X — You can invite them to join this group privately." (Android MainActivity
+// groupAddRejectedInfo): Invite sends the group's link to them in their conversation, as a card
+// ("GROUP_INVITE::id::name::link" on the wire), then opens it.
+struct GroupAddRefusedView: View {
+    let refused: GroupRecovery.Refused
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var groups: GroupStore
+    @State private var working = false
+    var body: some View {
+        let label = chats.conversation(refused.member).map { $0.name } ?? refused.member
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Text(String(format: String(localized: "Couldn't add %@", bundle: AppLanguage.bundle), label))
+                    .font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center).padding(.bottom, 6)
+                Text("You can invite them to join this group privately.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    .multilineTextAlignment(.center).padding(.bottom, 20)
+                HStack(spacing: 10) {
+                    Button { GroupRecovery.shared.refused = nil } label: {
+                        Text("Cancel").font(roboto(13, .medium)).foregroundStyle(Palette.textWhite)
+                            .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
+                    }
+                    Button(action: invite) {
+                        Group { if working { ProgressView().tint(.white) } else { Text("Invite") } }
+                            .font(roboto(13, .medium)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue))
+                    }
+                    .disabled(working)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(24)
+            .background(RoundedRectangle(cornerRadius: 20).fill(Palette.dialogBg))
+            .padding(.horizontal, 32)
+        }
+    }
+
+    private func invite() {
+        guard let g = groups.group(refused.groupId), let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        working = true
+        let member = refused.member, store = account.store
+        Task {
+            guard let link = await GroupInviteSheet.inviteLink(g, approval: false, account: account) else {
+                working = false
+                Toast.shared.show(String(localized: "⚠ Unstable connection — the link couldn't be generated, try again later", bundle: AppLanguage.bundle))
+                return
+            }
+            let local = g.id + "::" + g.name + "::" + link
+            let mid = UUID().uuidString.lowercased()
+            let ts = Int64(Date().timeIntervalSince1970 * 1000)
+            chats.add(.init(id: mid, text: local, ts: ts, sent: true, status: "sending"), peer: member)
+            let ok = (try? await Messenger.sendText("GROUP_INVITE::" + local, to: member, myId: myId, myPubkeyHex: pub, privkey: sk, store: store,
+                                                    relays: RelayPool(), messageId: mid, ts: ts)) != nil
+            chats.setStatus(ok ? "sent" : "error", message: mid, peer: member)
+            GroupRecovery.shared.refused = nil
+            // Open the conversation; the invitation shows there like any sent message.
+            CallLinkSignals.shared.openChat = member
+        }
+    }
+}

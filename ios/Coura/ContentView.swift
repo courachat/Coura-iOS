@@ -47,6 +47,7 @@ struct ContentView: View {
                         GroupRejoinOfferView(name: o.invite.name, onDecline: { groupRecovery.decline(o.id) }, onJoin: { groupRecovery.join(o.id) })
                     }
                 }
+                .overlay { if let r = groupRecovery.refused { GroupAddRefusedView(refused: r) } }
         } else if showNamePrompt {
             DisplayNamePromptView { showNamePrompt = false }
         } else if account.hasAccount {
