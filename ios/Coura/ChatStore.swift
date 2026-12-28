@@ -93,7 +93,7 @@ final class ChatStore: ObservableObject {
         let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("chats.json")
-        if let data = try? Data(contentsOf: url), let stored = try? JSONDecoder().decode([Conversation].self, from: data) {
+        if let data = Sealed.read(url), let stored = try? JSONDecoder().decode([Conversation].self, from: data) {
             conversations = stored
         }
     }
@@ -355,7 +355,7 @@ final class ChatStore: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(conversations) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Sealed.write(data, to: url)
     }
 }
 

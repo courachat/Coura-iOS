@@ -202,12 +202,49 @@ enum FileTransfer {
         return dir
     }
 
-    // Saved under an anonymous name (the message id), protected by iOS file encryption.
+    // Saved under an anonymous name (the message id), sealed with the account's key (Sealed, as
+    // Android's MediaVault) on top of iOS file protection.
     static func store(_ data: Data, id: String, ext: String) -> String? {
         let name = id.replacingOccurrences(of: "/", with: "_") + (ext.isEmpty ? "" : "." + ext)
         let url = mediaDir.appendingPathComponent(name)
-        do { try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]); return name } catch { return nil }
+        do { try Sealed.write(data, to: url); dropOpened(url); return name } catch { return nil }
     }
 
-    static func url(_ localName: String) -> URL { mediaDir.appendingPathComponent(localName) }
+    // Where a kept file is on disk (sealed).
+    static func storedURL(_ localName: String) -> URL { mediaDir.appendingPathComponent(localName) }
+
+    // A kept file, readable: its plain copy in a private temporary folder, made when first needed
+    // and gone when COURA leaves the screen (clearOpened); an older plain file as it is.
+    static func url(_ localName: String) -> URL {
+        let stored = storedURL(localName)
+        guard Sealed.isSealed(stored) else { return stored }
+        openedLock.lock(); defer { openedLock.unlock() }
+        if let u = opened[stored.path], FileManager.default.fileExists(atPath: u.path) { return u }
+        let dir = openedRoot.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let out = dir.appendingPathComponent(localName)
+        guard let plain = Sealed.read(stored), (try? plain.write(to: out, options: [.completeFileProtection])) != nil else { return stored }
+        opened[stored.path] = out
+        return out
+    }
+
+    // A kept file removed: its sealed copy and its open one.
+    static func remove(_ localName: String) {
+        let stored = storedURL(localName)
+        dropOpened(stored)
+        try? FileManager.default.removeItem(at: stored)
+    }
+
+    nonisolated(unsafe) private static var opened: [String: URL] = [:]
+    private static let openedLock = NSLock()
+    private static var openedRoot: URL { FileManager.default.temporaryDirectory.appendingPathComponent("opened") }
+    private static func dropOpened(_ stored: URL) {
+        openedLock.lock(); let u = opened.removeValue(forKey: stored.path); openedLock.unlock()
+        if let u { try? FileManager.default.removeItem(at: u.deletingLastPathComponent()) }
+    }
+    // Every plain copy goes (COURA in the background, or starting).
+    static func clearOpened() {
+        openedLock.lock(); opened = [:]; openedLock.unlock()
+        try? FileManager.default.removeItem(at: openedRoot)
+    }
 }

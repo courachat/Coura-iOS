@@ -107,7 +107,7 @@ enum ConversationBackupIOS {
     @MainActor
     static func restore(_ p: Payload, account: Account, chats: ChatStore, groups: GroupStore) throws {
         guard p.manifest.account == account.couraId else { throw Failure.wrongAccount }
-        for (name, d) in p.files { try? d.write(to: FileTransfer.url(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        for (name, d) in p.files { try? Sealed.write(d, to: FileTransfer.storedURL(name)) }
         chats.restore(p.chats)
         for g in p.groups where groups.group(g.id) == nil { groups.groups.append(g) }
         groups.save()

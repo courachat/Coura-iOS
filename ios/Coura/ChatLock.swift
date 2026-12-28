@@ -22,7 +22,7 @@ final class ChatLock: ObservableObject {
     private init() {
         let dir = AccountSpace.current.dir
         url = dir.appendingPathComponent("chatlock.json")
-        if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(Stored.self, from: data) {
+        if let data = Sealed.read(url), let s = try? JSONDecoder().decode(Stored.self, from: data) {
             ids = Set(s.ids); code = s.code
         }
     }
@@ -65,7 +65,7 @@ final class ChatLock: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(Stored(ids: Array(ids), code: code)) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Sealed.write(data, to: url)
     }
 }
 

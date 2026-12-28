@@ -18,7 +18,7 @@ final class Drafts: ObservableObject {
     }
 
     init() {
-        if let d = try? Data(contentsOf: url), let m = try? JSONDecoder().decode([String: Entry].self, from: d) { all = m }
+        if let d = Sealed.read(url), let m = try? JSONDecoder().decode([String: Entry].self, from: d) { all = m }
         purge()
     }
 
@@ -49,6 +49,6 @@ final class Drafts: ObservableObject {
 
     private func save() {
         guard let d = try? JSONEncoder().encode(all) else { return }
-        try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Sealed.write(d, to: url)
     }
 }

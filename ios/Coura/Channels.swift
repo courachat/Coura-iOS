@@ -150,10 +150,10 @@ final class ChannelStore: ObservableObject {
     private var url: URL { space.dir.appendingPathComponent("channels.json") }
 
     init() {
-        if let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode([ChannelRec].self, from: d) { channels = c }
+        if let d = Sealed.read(url), let c = try? JSONDecoder().decode([ChannelRec].self, from: d) { channels = c }
     }
     func save() {
-        if let d = try? JSONEncoder().encode(channels) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        if let d = try? JSONEncoder().encode(channels) { try? Sealed.write(d, to: url) }
     }
     func reset() {
         for c in channels { space.defaults.removeObject(forKey: "coura.channelOwn." + c.id); space.defaults.removeObject(forKey: "coura.channelPq." + c.id) }

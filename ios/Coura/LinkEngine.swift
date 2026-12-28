@@ -75,7 +75,7 @@ final class LinkEngine: ObservableObject {
     }
 
     init() {
-        if let d = try? Data(contentsOf: fileURL), let o = try? JSONDecoder().decode(Saved.self, from: d) {
+        if let d = Sealed.read(fileURL), let o = try? JSONDecoder().decode(Saved.self, from: d) {
             convs = o.convs; invites = o.invites
         }
     }
@@ -83,7 +83,7 @@ final class LinkEngine: ObservableObject {
     private func save() {
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let d = try? JSONEncoder().encode(Saved(convs: convs, invites: invites)) {
-            try? d.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? Sealed.write(d, to: fileURL)
         }
     }
     func reset() { convs = []; invites = []; save() }

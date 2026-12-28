@@ -29,10 +29,10 @@ final class ChannelSocialStore: ObservableObject {
     private var url: URL { space.dir.appendingPathComponent("channel_social.json") }
 
     init() {
-        if let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode([String: State].self, from: d) { byChannel = s }
+        if let d = Sealed.read(url), let s = try? JSONDecoder().decode([String: State].self, from: d) { byChannel = s }
     }
     private func save() {
-        if let d = try? JSONEncoder().encode(byChannel) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+        if let d = try? JSONEncoder().encode(byChannel) { try? Sealed.write(d, to: url) }
     }
     func reset() { byChannel = [:]; save() }
     func forget(_ channel: String) { byChannel[channel] = nil; save() }

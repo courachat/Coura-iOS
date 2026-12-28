@@ -124,6 +124,9 @@ func wipeAllAccounts() {
 @MainActor
 private func wipeAccount(account: Account, chats: ChatStore, groups: GroupStore) {
     account.store.eraseAll()
+    FileTransfer.clearOpened()
+    try? FileManager.default.removeItem(at: account.space.dir.appendingPathComponent("media"))
+    Sealed.forget(account.space)
     account.erase()
     chats.eraseAll()
     groups.eraseAll()

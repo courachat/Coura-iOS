@@ -36,7 +36,9 @@ targets:
         NSCameraUsageDescription: COURA uses the camera to scan QR codes, take photos and videos to send, and for video calls.
         NSFaceIDUsageDescription: COURA uses Face ID to unlock the app when you turn on the app lock.
         NSPhotoLibraryUsageDescription: COURA reads only the photos and videos you pick, to send them or to find a QR code in them.
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, fetch]
+        # Background App Refresh (BackgroundCheck): the periodic check of messages while closed.
+        BGTaskSchedulerPermittedIdentifiers: [org.courachat.coura.refresh]
         # Android's splash: the whale on white (black in the dark theme).
         UILaunchScreen:
           UIColorName: LaunchBackground

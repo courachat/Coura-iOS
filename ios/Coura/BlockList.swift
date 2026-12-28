@@ -15,7 +15,7 @@ final class BlockList: ObservableObject {
     private init() {
         let dir = AccountSpace.current.dir
         url = dir.appendingPathComponent("blocked.json")
-        if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode([String: String].self, from: data) { contacts = s }
+        if let data = Sealed.read(url), let s = try? JSONDecoder().decode([String: String].self, from: data) { contacts = s }
     }
 
     func isBlocked(_ id: String) -> Bool { contacts[id] != nil }
@@ -27,7 +27,7 @@ final class BlockList: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(contacts) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Sealed.write(data, to: url)
     }
 }
 

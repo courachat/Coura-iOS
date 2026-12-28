@@ -19,7 +19,7 @@ struct ContentView: View {
             .autocorrectionDisabled(incognito)
             .onAppear { TorService.shared.start(); NetworkStatus.shared.start() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { lock.didEnterBackground(); disguise.backToCover() }
+                if phase == .background { lock.didEnterBackground(); disguise.backToCover(); FileTransfer.clearOpened(); BackgroundCheck.schedule() }
                 if phase == .active { lock.willEnterForeground() }
                 Notifier.shared.appActive = phase == .active
             }

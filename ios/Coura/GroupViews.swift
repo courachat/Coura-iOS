@@ -653,7 +653,7 @@ struct GroupChatView: View {
 
     private func discardViewOnce() {
         guard let o = viewOnceOpen, var f = o.0.file else { viewOnceOpen = nil; return }
-        if let u = f.localURL { try? FileManager.default.removeItem(at: u) }
+        if let n = f.local { FileTransfer.remove(n) }
         f.local = nil; f.url = nil; f.key = nil; f.inline = nil
         groups.setFile(f, message: o.0.id, group: groupId)
         viewOnceOpen = nil

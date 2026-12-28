@@ -13,7 +13,7 @@ final class FileKeyValueStore: KeyValueStore {
         let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent(name)
-        if let data = try? Data(contentsOf: url),
+        if let data = Sealed.read(url),
            let stored = try? JSONDecoder().decode([String: Data].self, from: data) {
             values = stored
         } else {
@@ -23,7 +23,7 @@ final class FileKeyValueStore: KeyValueStore {
 
     private func save() throws {
         let data = try JSONEncoder().encode(values)
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try Sealed.write(data, to: url)
     }
 
     func get(key: String) throws -> Data? {

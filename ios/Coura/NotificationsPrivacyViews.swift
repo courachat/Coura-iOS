@@ -39,8 +39,8 @@ struct NotificationsView: View {
                 ChoiceRow(title: "Notification content", note: "What is shown in notifications.", value: contentLabel(content)) {
                     showContent = true
                 }
-                // iOS wakes the app through Apple's push service (Android's FCM mode).
-                NavRow(title: "Background reception", value: "Push notifications")
+                // iOS wakes the app now and then (Background App Refresh): Android's periodic mode.
+                NavRow(title: "Background reception", value: "Periodic check")
                 NavRow(title: "Notifications on the lock screen", note: "Choose whether COURA content shows when the phone is locked") {
                     openNotificationSettings()
                 }

@@ -42,14 +42,14 @@ final class ProfilePhotos: ObservableObject {
         if id != Self.myKey && id != Self.myLinkKey && photosHidden { return nil }
         if let img = cache[id] { return img }
         if missing.contains(id) { return nil }
-        guard let data = try? Data(contentsOf: file(id)), let img = UIImage(data: data) else { missing.insert(id); return nil }
+        guard let data = Sealed.read(file(id)), let img = UIImage(data: data) else { missing.insert(id); return nil }
         cache[id] = img
         return img
     }
 
     private func save(_ id: String, _ jpeg: Data?) {
         if let jpeg, let img = UIImage(data: jpeg) {
-            try? jpeg.write(to: file(id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? Sealed.write(jpeg, to: file(id))
             cache[id] = img
             missing.remove(id)
         } else {
@@ -137,7 +137,7 @@ final class ProfilePhotos: ObservableObject {
     // The stored descriptor, or one made now from the local photo.
     private func ensureDescriptor(_ s: Sender) async -> String? {
         if let stored = d.string(forKey: Self.myDescriptorKey), !stored.isEmpty { return stored }
-        guard let jpeg = try? Data(contentsOf: file(Self.myKey)), let descriptor = await upload(jpeg, sk: s.sk) else { return nil }
+        guard let jpeg = Sealed.read(file(Self.myKey)), let descriptor = await upload(jpeg, sk: s.sk) else { return nil }
         d.set(descriptor, forKey: Self.myDescriptorKey)
         return descriptor
     }
@@ -290,7 +290,7 @@ final class ProfilePhotos: ObservableObject {
         var content = Self.groupPrefix + "DELETE"
         if sending {
             var descriptor = d.string(forKey: Self.groupDescriptorKey(gid))
-            if descriptor?.isEmpty ?? true, let jpeg = try? Data(contentsOf: file(gid)) {
+            if descriptor?.isEmpty ?? true, let jpeg = Sealed.read(file(gid)) {
                 descriptor = await upload(jpeg, sk: s.sk)
                 if let descriptor { d.set(descriptor, forKey: Self.groupDescriptorKey(gid)) }
             }

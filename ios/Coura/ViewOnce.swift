@@ -132,7 +132,7 @@ enum ChannelViewOnce {
     static func closed(_ cid: String, _ s: Shown) {
         guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == s.post }), s.index < c.posts[pi].files.count else { return }
         var f = c.posts[pi].files[s.index]
-        if let u = f.localURL { try? FileManager.default.removeItem(at: u) }
+        if let n = f.local { FileTransfer.remove(n) }
         f.local = nil; f.url = nil; f.key = nil; f.opened = true
         c.posts[pi].files[s.index] = f
         ChannelStore.shared.upsert(c)
@@ -156,7 +156,7 @@ enum ViewOnce {
 
     static func discard(_ m: ChatStore.Message, peer: String, chats: ChatStore) {
         guard var f = m.file else { return }
-        if let u = f.localURL { try? FileManager.default.removeItem(at: u) }
+        if let n = f.local { FileTransfer.remove(n) }
         f.local = nil; f.url = nil; f.key = nil; f.inline = nil
         chats.setFile(f, message: m.id, peer: peer)
     }
