@@ -284,7 +284,7 @@ struct ChannelSettingsView: View {
         let c = store.channel(channelId)
         let o = ChannelCreator.own(channelId)
         VStack(spacing: 0) {
-            PageHeader(title: "Channel settings")
+            PageHeader(title: c?.isRoom == true ? "Room settings" : "Channel settings")
             ScrollView {
                 VStack(spacing: 0) {
                     ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)

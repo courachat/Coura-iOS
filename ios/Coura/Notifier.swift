@@ -98,6 +98,34 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + peer, content: content, trigger: nil))
     }
 
+    // A group call ringing (Android notif_group_call_incoming); its tap opens the group, where
+    // Join and Decline are. A locked group never gets here.
+    func groupCall(_ gid: String, name: String, video: Bool) {
+        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = video ? String(localized: "Incoming group video call", bundle: AppLanguage.bundle)
+            : String(localized: "Incoming group call", bundle: AppLanguage.bundle)
+        content.body = UserDefaults.standard.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = ["conversation": gid]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "gcall-" + gid, content: content, trigger: nil))
+    }
+
+    func cancelGroupCall(_ gid: String) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["gcall-" + gid])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["gcall-" + gid])
+    }
+
+    // A locked chat's call: the bare line only (Android showLockedNotification).
+    func lockedNotice(_ id: String) {
+        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "New notification", bundle: AppLanguage.bundle)
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "locked-" + id, content: content, trigger: nil))
+    }
+
     // Something new for the account put away (AccountVault.watchOthers): its name, nothing else.
     func otherAccount(id: String, name: String) {
         guard UserDefaults.standard.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }

@@ -259,6 +259,27 @@ struct GroupActiveCallBanner: View {
     }
 }
 
+// A group call ringing, over every screen but its group's own (which has the same banner).
+struct GroupRingBanner: View {
+    @ObservedObject var engine = GroupCallEngine.shared
+    @EnvironmentObject var account: Account
+    @EnvironmentObject var groups: GroupStore
+    var body: some View {
+        if let gid = engine.ringing, engine.viewingGroup != gid, let call = engine.activeCalls[gid],
+           engine.roomId != gid, !engine.dismissed.contains(gid), let me = account.couraId {
+            let name = groups.group(gid)?.name ?? ""
+            GroupActiveCallBanner(groupName: name, call: call, myId: me, nameOf: engine.nameOf,
+                                  onJoin: { engine.join(gid, type: call.callType, title: name) },
+                                  onDecline: { engine.dismissBanner(gid) })
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+                .padding(.horizontal, 10).padding(.top, 6)
+                .onTapGesture { CallLinkSignals.shared.openChat = gid }
+                .accessibilityIdentifier("groupRingBanner")
+        }
+    }
+}
+
 // The group call over everything, or its bubble once minimized.
 struct GroupCallOverlay: View {
     @ObservedObject var engine = GroupCallEngine.shared

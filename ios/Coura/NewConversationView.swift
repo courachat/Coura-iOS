@@ -149,6 +149,8 @@ struct NewConversationView: View {
         // A COURA link pasted in the field: opened like a scanned one.
         let pasted = input.trimmingCharacters(in: .whitespaces)
         if CouraLink.isType(pasted, "invite") || CouraLink.isType(pasted, "add") || Self.isOtherCouraLink(pasted) { handleScan(pasted); return }
+        // Any other link: refused as a link, not as a malformed ID (Android profile_paste_link_invalid).
+        if pasted.contains("://") { Toast.shared.show("⚠ Invalid link"); return }
         let id = input.trimmingCharacters(in: .whitespaces).uppercased()
         guard id.count >= 5, !linking else { return }
         if id == account.couraId { error = String(localized: "⚠ This is your own ID", bundle: AppLanguage.bundle); return }

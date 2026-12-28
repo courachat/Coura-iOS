@@ -28,6 +28,7 @@ struct ContentView: View {
             // The app lock covers everything while locked (Android LockScreen).
             MainView().modifier(SessionRunner())
                 .overlay { CallOverlay() }
+                .overlay(alignment: .top) { GroupRingBanner() }
                 .overlay { GroupCallOverlay() }
                 .overlay { LinkOverlays() }
                 .overlay { GroupJoinOverlays() }
@@ -208,6 +209,11 @@ struct SessionRunner: ViewModifier {
                 GroupCallEngine.shared.store = account.store
                 GroupCallEngine.shared.isContact = CallEngine.shared.isContact
                 GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
+                GroupCallEngine.shared.groupName = { [groups] gid in groups.group(gid)?.name }
+                GroupCallEngine.shared.onLockedCall = { [groups] gid in
+                    groups.addNotice(String(localized: "Missed group call", bundle: AppLanguage.bundle), group: gid)
+                    Notifier.shared.lockedNotice("gcall-" + gid)
+                }
                 GroupCallEngine.shared.members = { [groups] gid in
                     groups.group(gid)?.members ?? CallLinks.shared.link(gid).map { $0.members ?? [$0.hostId ?? id] } ?? []
                 }

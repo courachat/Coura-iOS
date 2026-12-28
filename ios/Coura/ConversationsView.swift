@@ -474,7 +474,7 @@ struct ConversationList: View {
                             case .channel(let ch):
                                 ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread),
                                                 preview: ch.lastPreview, ts: ch.lastActivity * 1000, muted: ch.muted,
-                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id))
+                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id), roomEndsAt: ch.endsAt)
                                     .onTapGesture { onOpenChannel(ch.id) }
                                     .accessibilityIdentifier("channel-\(ch.name)")
                             }
@@ -519,6 +519,9 @@ struct ConversationRow: View {
     var unofficial = false
     // A certified channel: the blue badge after its name.
     var certified = false
+    // An ephemeral room: when it ends (its time left shows next to the name).
+    var roomEndsAt: Int64? = nil
+    @ObservedObject private var calls = GroupCallEngine.shared
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
     @AppStorage("coura.pref.chatPreviews") private var showPreviews = true
 
@@ -545,12 +548,30 @@ struct ConversationRow: View {
                         Image("ic_bell_off").renderingMode(.template).resizable().frame(width: 14, height: 14)
                             .foregroundStyle(Palette.textMuted)
                     }
+                    if let end = roomEndsAt, end > 0 {
+                        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+                            HStack(spacing: 2) {
+                                Image(systemName: "timer").font(.system(size: 12)).foregroundStyle(Palette.textMuted)
+                                Text(roomTimeLeft(end, now: ctx.date)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                            }
+                        }
+                        .padding(.leading, 2).fixedSize()
+                    }
                     if pinned {
                         Image("coura_pin").renderingMode(.template).resizable().frame(width: 14, height: 14)
                             .foregroundStyle(Palette.textMuted)
                     }
                 }
-                if showPreviews {
+                // A group call going on that I am not in: the green badge, as in the group (Android).
+                if isGroup && calls.activeCalls[conv.id] != nil && calls.roomId != conv.id {
+                    HStack(spacing: 4) {
+                        Image("ic_calls").renderingMode(.template).resizable().frame(width: 12, height: 12)
+                        Text("Call in progress").font(roboto(12, .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x00a884)))
+                } else if showPreviews {
                     // Only the "Draft:" prefix in blue, not the draft itself.
                     let d = drafts.text(conv.id)
                     if !d.isEmpty {

@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import UIKit
+import AudioToolbox
 import LiveKitWebRTC
 
 // Group calls in a full mesh, as Android's GroupCallManager + GroupCallSignalManager: one
@@ -41,12 +42,21 @@ final class GroupCallEngine: NSObject, ObservableObject {
     @Published var cameraOn = true
     @Published private(set) var joinedAt: Date?
     var title = ""
+    // The group whose call rings here (Android currentlyRingingGroupId), and the group on screen
+    // (its own banner shows there, not the app-wide one).
+    @Published private(set) var ringing: String?
+    @Published var viewingGroup: String?
+    private var ringTask: Task<Void, Never>?
 
     // Set by SessionRunner.
     var identity: (id: String, pub: String, sk: Data)?
     var members: (String) -> [String] = { _ in [] }
     var nameOf: (String) -> String = { $0 }
     var isContact: (String) -> Bool = { _ in false }
+    // A group's name, nil for what is not a group (a call link does not ring).
+    var groupName: (String) -> String? = { _ in nil }
+    // A locked group's call: a line in the group, never a ring (Android chat_lock_group_call_missed).
+    var onLockedCall: (String) -> Void = { _ in }
 
     private var factory: LKRTCPeerConnectionFactory?
     private var audioSource: LKRTCAudioSource?
@@ -88,6 +98,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         guard let me = identity, roomId == nil, !CallSession.shared.active, !AppSettings.airplaneOn else { return }
         Task {
             guard await self.requestMedia(video: type == "video") else { return }
+            self.stopRinging(groupId)
             let all = self.members(groupId).filter { $0 != me.id }
             self.meshInvited = targets.map { Array(Set($0 + [me.id])) } ?? self.activeCalls[groupId]?.invited
             let list = self.meshInvited?.filter { all.contains($0) } ?? all
@@ -137,7 +148,36 @@ final class GroupCallEngine: NSObject, ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func dismissBanner(_ gid: String) { dismissed.insert(gid) }
+    func dismissBanner(_ gid: String) { dismissed.insert(gid); stopRinging(gid) }
+
+    // A new call in one of my groups that I am not in: vibration and a notification, as long as
+    // nobody declines, joins or ends it; declined by itself after 30 s, as Android.
+    private func ring(_ gid: String, type: String) {
+        guard roomId != gid, !dismissed.contains(gid), let name = groupName(gid) else { return }
+        if ChatLock.shared.isLocked(gid) { dismissed.insert(gid); onLockedCall(gid); return }
+        // Disguised and in the background: nothing gives COURA away (Android DisguiseManager check).
+        if Disguise.shared.kind != nil && !Notifier.shared.appActive { return }
+        guard ringing != gid else { return }
+        ringing = gid
+        Notifier.shared.groupCall(gid, name: name, video: type == "video")
+        ringTask?.cancel()
+        ringTask = Task { [weak self] in
+            for _ in 0..<15 {
+                guard let self, !Task.isCancelled, self.ringing == gid else { return }
+                if UserDefaults.standard.object(forKey: "coura.pref.callVibrate") as? Bool ?? true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            guard let self, !Task.isCancelled, self.ringing == gid else { return }
+            self.dismissBanner(gid)
+        }
+    }
+
+    private func stopRinging(_ gid: String) {
+        guard ringing == gid else { return }
+        ringing = nil
+        ringTask?.cancel(); ringTask = nil
+        Notifier.shared.cancelGroupCall(gid)
+    }
 
     // MARK: signals
 
@@ -186,7 +226,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
             earlyIce[key] = nil
             if var c = activeCalls[gid] {
                 c.participants.removeAll { $0 == from }
-                if c.participants.isEmpty { activeCalls[gid] = nil; dismissed.remove(gid) } else { activeCalls[gid] = c }
+                if c.participants.isEmpty { activeCalls[gid] = nil; dismissed.remove(gid); stopRinging(gid) } else { activeCalls[gid] = c }
             }
             if roomId == gid { removePeer(from) }
         default: break
@@ -203,6 +243,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
             activeCalls[groupId] = c
         } else {
             activeCalls[groupId] = ActiveGroupCall(groupId: groupId, callType: callType, startedBy: from, participants: [from], invited: invited)
+            ring(groupId, type: callType)
         }
         if roomId == groupId, !meshMembers.contains(from) { meshMembers.append(from) }
     }

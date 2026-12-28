@@ -232,8 +232,8 @@ struct GroupChatView: View {
             previewLoading = false
             pendingPreview = r?.0; pendingImage = r?.1
         }
-        .onAppear { setMentionTargets(); groups.markRead(groupId); Notifier.shared.openConversation = groupId; Notifier.shared.clear(groupId); if draft.isEmpty { draft = Drafts.shared.text(groupId) } }
-        .onDisappear { MentionHighlight.targets = [:]; MentionHighlight.selfId = nil; MentionFlags.shared.clear(groupId); if editTarget == nil { Drafts.shared.set(draft, for: groupId) }; if Notifier.shared.openConversation == groupId { Notifier.shared.openConversation = nil } }
+        .onAppear { GroupCallEngine.shared.viewingGroup = groupId; setMentionTargets(); groups.markRead(groupId); Notifier.shared.openConversation = groupId; Notifier.shared.clear(groupId); if draft.isEmpty { draft = Drafts.shared.text(groupId) } }
+        .onDisappear { if GroupCallEngine.shared.viewingGroup == groupId { GroupCallEngine.shared.viewingGroup = nil }; MentionHighlight.targets = [:]; MentionHighlight.selfId = nil; MentionFlags.shared.clear(groupId); if editTarget == nil { Drafts.shared.set(draft, for: groupId) }; if Notifier.shared.openConversation == groupId { Notifier.shared.openConversation = nil } }
         .overlay {
             if let m = pollCloseAsk {
                 DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
@@ -445,6 +445,8 @@ struct GroupChatView: View {
                 })
             }
         }
+        // View-once: never copied, shared or forwarded.
+        if msgs.contains(where: { $0.file?.viewOnce == true }) { list.removeAll { ["copy", "share", "forward"].contains($0.id) } }
         return list
     }
 
@@ -735,6 +737,7 @@ struct NewGroupView: View {
     @State private var search = ""
     @State private var selected: [String] = []
     @State private var creating = false
+    @State private var creationError = false
 
     private var canCreate: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !selected.isEmpty && !creating }
 
@@ -830,12 +833,49 @@ struct NewGroupView: View {
             }
         }
         .background(Palette.bgDark2.ignoresSafeArea())
+        .overlay { if creationError { creationErrorDialog } }
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    // No connection: nothing is created, the choice to try again (Android NewGroupScreen).
+    private var creationErrorDialog: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { creationError = false }
+            VStack(spacing: 0) {
+                Text("Couldn't create the group").font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
+                Text("Check your internet connection").font(roboto(14)).foregroundStyle(Palette.textWhite.opacity(0.7))
+                    .multilineTextAlignment(.center).padding(.bottom, 20)
+                HStack(spacing: 10) {
+                    Button { creationError = false } label: {
+                        Text("Cancel").font(roboto(14)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 44)
+                            .background(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                    }
+                    Button { creationError = false; create() } label: {
+                        Text("Retry").font(roboto(14, .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 44)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+                    }
+                    .accessibilityIdentifier("groupCreateRetry")
+                }
+            }
+            .padding(24)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Palette.bgDark2))
+            .padding(.horizontal, 32)
+        }
     }
 
     private func create() {
         guard canCreate, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         creating = true
+        Task {
+            // A short wait for the network, as Android (3 tries, 700 ms apart).
+            var online = NetworkStatus.shared.online
+            for _ in 0..<2 where !online { try? await Task.sleep(nanoseconds: 700_000_000); online = NetworkStatus.shared.online }
+            guard online else { creating = false; creationError = true; return }
+            createNow(id: id, pub: pub, sk: sk)
+        }
+    }
+
+    private func createNow(id: String, pub: String, sk: Data) {
         let gid = GroupMessenger.newGroupId()
         let groupName = name.trimmingCharacters(in: .whitespaces)
         let members = [id] + selected
