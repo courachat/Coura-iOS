@@ -49,7 +49,9 @@ struct LinkIncoming {
 
 @MainActor
 final class LinkEngine: ObservableObject {
-    static let shared = LinkEngine()
+    // This account's own (AccountSpace).
+    static var shared: LinkEngine { AccountSpace.current.object(LinkEngine.self) { LinkEngine() } }
+    let space = AccountSpace.current
     static let prefix = "LNK-"
     static let sharedValidityMs: Int64 = 24 * 3600 * 1000
     static let screenValidityMs: Int64 = 5 * 60 * 1000
@@ -69,7 +71,7 @@ final class LinkEngine: ObservableObject {
     nonisolated static func isLink(_ id: String) -> Bool { id.hasPrefix("LNK-") }
 
     private var fileURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("links.json")
+        space.dir.appendingPathComponent("links.json")
     }
 
     init() {
@@ -97,7 +99,7 @@ final class LinkEngine: ObservableObject {
     static func ns(_ conv: String) -> String { "link/" + conv }
 
     private static var myName: String {
-        UserDefaults.standard.string(forKey: "coura.linkDisplayName") ?? ""
+        AccountSpace.current.defaults.string(forKey: "coura.linkDisplayName") ?? ""
     }
 
     private static func newConvId() -> String {
@@ -348,7 +350,7 @@ final class LinkEngine: ObservableObject {
                 guard createdMs <= inv.expiresAt, (try? couraInviteOpen(ephPriv: inv.ephPriv, sealed: content)) != nil else { continue }
                 var r = inv; r.status = "received"; r.sealedPacket = content
                 if let i = invites.firstIndex(where: { $0.channelTag == tag }) { invites[i] = r; save() }
-                if UserDefaults.standard.bool(forKey: "coura.pref.linkApproval") {
+                if space.defaults.bool(forKey: "coura.pref.linkApproval") {
                     let name = (try? couraInviteOpen(ephPriv: r.ephPriv, sealed: content)).flatMap {
                         (try? JSONSerialization.jsonObject(with: $0.payload) as? [String: Any])?["name"] as? String
                     } ?? ""

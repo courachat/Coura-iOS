@@ -270,7 +270,7 @@ final class CallEngine: NSObject, ObservableObject {
         config.sdpSemantics = .unifiedPlan
         config.continualGatheringPolicy = .gatherContinually
         // Only through the TURN relay with anyone not in the contacts (Android relayRequired).
-        if !isContact(peer) || LinkEngine.isLink(peer) || UserDefaults.standard.bool(forKey: IceServers.hideIpKey) { config.iceTransportPolicy = .relay }
+        if !isContact(peer) || LinkEngine.isLink(peer) || AccountSpace.current.defaults.bool(forKey: IceServers.hideIpKey) { config.iceTransportPolicy = .relay }
         let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: ["DtlsSrtpKeyAgreement": "true"])
         guard let pc = factory.peerConnection(with: config, constraints: constraints, delegate: self) else { return }
         self.pc = pc

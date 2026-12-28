@@ -10,10 +10,10 @@ enum RelaySettings {
     static let maxOwn = 4
     static var allKeys: [String] { [useKey, disabledKey, customKey] }
 
-    static var useDefaults: Bool { UserDefaults.standard.object(forKey: useKey) as? Bool ?? true }
-    static var disabled: Set<String> { Set(UserDefaults.standard.stringArray(forKey: disabledKey) ?? []) }
+    static var useDefaults: Bool { AccountSpace.current.defaults.object(forKey: useKey) as? Bool ?? true }
+    static var disabled: Set<String> { Set(AccountSpace.current.defaults.stringArray(forKey: disabledKey) ?? []) }
     static var custom: [Custom] {
-        guard let d = UserDefaults.standard.data(forKey: customKey) else { return [] }
+        guard let d = AccountSpace.current.defaults.data(forKey: customKey) else { return [] }
         return (try? JSONDecoder().decode([Custom].self, from: d)) ?? []
     }
     static var enabledDefaults: [String] { RelayPool.defaultRelays.filter { !disabled.contains($0) } }
@@ -25,20 +25,20 @@ enum RelaySettings {
     }
 
     private static func saveCustom(_ list: [Custom]) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: customKey)
+        AccountSpace.current.defaults.set(try? JSONEncoder().encode(list), forKey: customKey)
     }
 
     // false when refused (it would leave no relay at all).
     static func setUseDefaults(_ on: Bool) -> Bool {
         if !on && !custom.contains(where: \.active) { return false }
-        UserDefaults.standard.set(on, forKey: useKey)
+        AccountSpace.current.defaults.set(on, forKey: useKey)
         return true
     }
     static func setDefault(_ url: String, enabled: Bool) -> Bool {
         if !enabled && !enabledDefaults.contains(where: { $0 != url }) && !custom.contains(where: \.active) { return false }
         var d = disabled
         if enabled { d.remove(url) } else { d.insert(url) }
-        UserDefaults.standard.set(Array(d), forKey: disabledKey)
+        AccountSpace.current.defaults.set(Array(d), forKey: disabledKey)
         return true
     }
     private static func leavesNoRelay(_ address: String) -> Bool {
@@ -405,25 +405,25 @@ struct ServerList {
     static let calls = ServerList(prefix: "coura.calls", defaults: ["turn.courachat.org:3478", "turn2.courachat.org:3478"], maxOwn: 3)
     var keys: [String] { [prefix + ".useDefaults", prefix + ".disabled", prefix + ".custom"] }
 
-    var useDefaults: Bool { UserDefaults.standard.object(forKey: keys[0]) as? Bool ?? true }
-    var disabled: Set<String> { Set(UserDefaults.standard.stringArray(forKey: keys[1]) ?? []) }
+    var useDefaults: Bool { AccountSpace.current.defaults.object(forKey: keys[0]) as? Bool ?? true }
+    var disabled: Set<String> { Set(AccountSpace.current.defaults.stringArray(forKey: keys[1]) ?? []) }
     var custom: [Custom] {
-        guard let d = UserDefaults.standard.data(forKey: keys[2]) else { return [] }
+        guard let d = AccountSpace.current.defaults.data(forKey: keys[2]) else { return [] }
         return (try? JSONDecoder().decode([Custom].self, from: d)) ?? []
     }
     var enabledDefaults: [String] { defaults.filter { !disabled.contains($0) } }
     var active: [String] { (useDefaults ? enabledDefaults : []) + custom.filter(\.active).map(\.address) }
-    private func save(_ list: [Custom]) { UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: keys[2]) }
+    private func save(_ list: [Custom]) { AccountSpace.current.defaults.set(try? JSONEncoder().encode(list), forKey: keys[2]) }
 
     func setUseDefaults(_ on: Bool) -> Bool {
         if !on && !custom.contains(where: \.active) { return false }
-        UserDefaults.standard.set(on, forKey: keys[0]); return true
+        AccountSpace.current.defaults.set(on, forKey: keys[0]); return true
     }
     func setDefault(_ s: String, enabled: Bool) -> Bool {
         if !enabled && !enabledDefaults.contains(where: { $0 != s }) && !custom.contains(where: \.active) { return false }
         var d = disabled
         if enabled { d.remove(s) } else { d.insert(s) }
-        UserDefaults.standard.set(Array(d), forKey: keys[1]); return true
+        AccountSpace.current.defaults.set(Array(d), forKey: keys[1]); return true
     }
     private func leavesNone(_ a: String) -> Bool {
         guard let t = custom.first(where: { $0.address == a }), t.active else { return false }

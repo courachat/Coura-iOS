@@ -164,7 +164,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         ringTask = Task { [weak self] in
             for _ in 0..<15 {
                 guard let self, !Task.isCancelled, self.ringing == gid else { return }
-                if UserDefaults.standard.object(forKey: "coura.pref.callVibrate") as? Bool ?? true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
+                if AccountSpace.current.defaults.object(forKey: "coura.pref.callVibrate") as? Bool ?? true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
             guard let self, !Task.isCancelled, self.ringing == gid else { return }
@@ -328,7 +328,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
             config.iceServers = await IceServers.forCall(account: self.identity?.id ?? "")
             config.sdpSemantics = .unifiedPlan
             config.continualGatheringPolicy = .gatherContinually
-            if !self.isContact(peer) || UserDefaults.standard.bool(forKey: IceServers.hideIpKey) { config.iceTransportPolicy = .relay }
+            if !self.isContact(peer) || AccountSpace.current.defaults.bool(forKey: IceServers.hideIpKey) { config.iceTransportPolicy = .relay }
             let delegate = MeshDelegate(engine: self, peer: peer, groupId: groupId)
             guard self.roomId == groupId,
                   let pc = factory.peerConnection(with: config, constraints: LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: delegate)

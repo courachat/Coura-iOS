@@ -141,9 +141,11 @@ struct ChannelRec: Codable, Identifiable, Equatable {
 
 @MainActor
 final class ChannelStore: ObservableObject {
-    static let shared = ChannelStore()
+    // This account's own (AccountSpace).
+    static var shared: ChannelStore { AccountSpace.current.object(ChannelStore.self) { ChannelStore() } }
+    let space = AccountSpace.current
     @Published private(set) var channels: [ChannelRec] = []
-    private var url: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("channels.json") }
+    private var url: URL { space.dir.appendingPathComponent("channels.json") }
 
     init() {
         if let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode([ChannelRec].self, from: d) { channels = c }
@@ -152,7 +154,7 @@ final class ChannelStore: ObservableObject {
         if let d = try? JSONEncoder().encode(channels) { try? d.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
     func reset() {
-        for c in channels { UserDefaults.standard.removeObject(forKey: "coura.channelOwn." + c.id); UserDefaults.standard.removeObject(forKey: "coura.channelPq." + c.id) }
+        for c in channels { space.defaults.removeObject(forKey: "coura.channelOwn." + c.id); space.defaults.removeObject(forKey: "coura.channelPq." + c.id) }
         channels = []; save()
     }
     func channel(_ id: String) -> ChannelRec? { channels.first { $0.id == id } }
@@ -161,8 +163,8 @@ final class ChannelStore: ObservableObject {
         save()
     }
     func remove(_ id: String) {
-        UserDefaults.standard.removeObject(forKey: "coura.channelOwn." + id)
-        UserDefaults.standard.removeObject(forKey: "coura.channelPq." + id)
+        space.defaults.removeObject(forKey: "coura.channelOwn." + id)
+        space.defaults.removeObject(forKey: "coura.channelPq." + id)
         channels.removeAll { $0.id == id }; save()
     }
     // Rooms past their end go from this phone, without waiting for anyone (§15).
@@ -338,14 +340,14 @@ enum ChannelEngine {
         for chunk in stride(from: 0, to: tags.count, by: 20) {
             events += await pool(c.relays).query(["kinds": [1059], "#h": Array(tags[chunk..<min(chunk + 20, tags.count)]), "limit": 200])
         }
-        var pq: Data? = UserDefaults.standard.data(forKey: "coura.channelPq." + id)
+        var pq: Data? = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id)
         for e in events.sorted(by: { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }) {
             guard let ev = try? couraEventFromJson(json: jsonString(e)) else { continue }
             // welcome / refused carry the Kyber ciphertext: the hybrid key comes from it (§2.4).
             if let ct = try? couraChannelOuterKemCt(outer: ev), !ct.isEmpty,
                let key = try? couraChannelMemberDecapsulate(memberSk: c.memberSk, channelPkHex: id, kemCt: ct) {
                 pq = key
-                UserDefaults.standard.set(key, forKey: "coura.channelPq." + id)
+                AccountSpace.current.defaults.set(key, forKey: "coura.channelPq." + id)
             }
             guard let key = pq, let inner = try? couraChannelUnwrap(outer: ev, convKey: key), inner.pubkey == id,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }

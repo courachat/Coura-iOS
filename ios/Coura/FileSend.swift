@@ -43,7 +43,7 @@ enum FileSender {
         }
         // Privacy → Remove metadata: location, date, phone model go before anything leaves.
         var data = data, name = name, mime = mime
-        if voiceSeconds == nil, UserDefaults.standard.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true {
+        if voiceSeconds == nil, AccountSpace.current.defaults.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true {
             if mime.hasPrefix("image/"), mime != "image/gif", let clean = stripImage(data) {
                 data = clean; mime = "image/jpeg"
                 name = ((name as NSString).deletingPathExtension) + ".jpg"

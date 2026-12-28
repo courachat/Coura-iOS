@@ -24,15 +24,15 @@ enum ChatLooks {
         Color(hex: palette.first { $0.0 == id }?.1 ?? 0x1a73c8)
     }
 
-    static var globalBubble: String { UserDefaults.standard.string(forKey: bubbleKey) ?? defaultBubble }
-    static var globalWallpaper: String { UserDefaults.standard.string(forKey: wallpaperKey) ?? coura }
-    static func bubbleOverride(_ conv: String) -> String? { UserDefaults.standard.string(forKey: bubbleKey + "." + conv) }
-    static func wallpaperOverride(_ conv: String) -> String? { UserDefaults.standard.string(forKey: wallpaperKey + "." + conv) }
+    static var globalBubble: String { AccountSpace.current.defaults.string(forKey: bubbleKey) ?? defaultBubble }
+    static var globalWallpaper: String { AccountSpace.current.defaults.string(forKey: wallpaperKey) ?? coura }
+    static func bubbleOverride(_ conv: String) -> String? { AccountSpace.current.defaults.string(forKey: bubbleKey + "." + conv) }
+    static func wallpaperOverride(_ conv: String) -> String? { AccountSpace.current.defaults.string(forKey: wallpaperKey + "." + conv) }
     static func bubble(for conv: String?) -> String { conv.flatMap(bubbleOverride) ?? globalBubble }
     static func wallpaper(for conv: String?) -> String { conv.flatMap(wallpaperOverride) ?? globalWallpaper }
 
     static func set(bubble: String?, wallpaper: String?, conv: String?) {
-        let d = UserDefaults.standard
+        let d = AccountSpace.current.defaults
         let suffix = conv.map { "." + $0 } ?? ""
         if let bubble { d.set(bubble, forKey: bubbleKey + suffix) } else if conv != nil { d.removeObject(forKey: bubbleKey + suffix) }
         if let wallpaper { d.set(wallpaper, forKey: wallpaperKey + suffix) } else if conv != nil { d.removeObject(forKey: wallpaperKey + suffix) }

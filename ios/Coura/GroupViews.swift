@@ -610,7 +610,7 @@ struct GroupChatView: View {
             if m.opened == true { return }
             if let url = f.localURL, FileManager.default.fileExists(atPath: url.path) {
                 groups.setOpened(m.id, group: groupId)
-                if UserDefaults.standard.bool(forKey: "coura.pref.readReceipts"), let g = groups.group(groupId), let id = account.couraId,
+                if AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"), let g = groups.group(groupId), let id = account.couraId,
                    let pub = account.pubkeyHex, let sk = account.privateKey() {
                     let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
                     let members = g.members, gid = groupId, mid = m.id

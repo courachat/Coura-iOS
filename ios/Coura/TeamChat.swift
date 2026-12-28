@@ -23,11 +23,11 @@ enum OfficialChannel {
 enum ChannelDms {
     private static func key(_ id: String) -> String { "coura.channelDms." + id }
     static func list(_ id: String) -> [ChannelDm] {
-        guard let d = UserDefaults.standard.data(forKey: key(id)) else { return [] }
+        guard let d = AccountSpace.current.defaults.data(forKey: key(id)) else { return [] }
         return (try? JSONDecoder().decode([ChannelDm].self, from: d)) ?? []
     }
     static func save(_ id: String, _ l: [ChannelDm]) {
-        if let d = try? JSONEncoder().encode(l) { UserDefaults.standard.set(d, forKey: key(id)) }
+        if let d = try? JSONEncoder().encode(l) { AccountSpace.current.defaults.set(d, forKey: key(id)) }
         NotificationCenter.default.post(name: .channelDmsChanged, object: id)
     }
     static func add(_ id: String, _ dm: ChannelDm) {
@@ -48,7 +48,7 @@ enum ChannelDms {
     // files: file references (type, url, key, name, mime, size) sent with the message (§5.8).
     static func send(_ id: String, text: String, files: [[String: Any]] = []) async -> Bool {
         guard let c = ChannelStore.shared.channel(id), c.joinState == "member",
-              let pq = UserDefaults.standard.data(forKey: "coura.channelPq." + id),
+              let pq = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id),
               let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key) else { return false }
         let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         let t = UInt64(ChannelEngine.now())

@@ -65,7 +65,7 @@ final class MediaDownloads: ObservableObject {
     }
 
     static func autoDownload(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
-        let d = UserDefaults.standard
+        let d = AccountSpace.current.defaults
         let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
         let wanted: Bool
         switch f.kind {

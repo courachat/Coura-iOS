@@ -5,9 +5,11 @@ import SwiftUI
 // is typed. The decrypted text is kept in memory only: the key is asked again each time.
 @MainActor
 final class KeyMode: ObservableObject {
-    static let shared = KeyMode()
-    @Published var enabled = UserDefaults.standard.bool(forKey: "coura.keymode") {
-        didSet { UserDefaults.standard.set(enabled, forKey: "coura.keymode") }
+    // This account's own (AccountSpace).
+    static var shared: KeyMode { AccountSpace.current.object(KeyMode.self) { KeyMode() } }
+    let space = AccountSpace.current
+    @Published var enabled = AccountSpace.current.defaults.bool(forKey: "coura.keymode") {
+        didSet { space.defaults.set(enabled, forKey: "coura.keymode") }
     }
     @Published var key = ""
     @Published var decrypted: [String: String] = [:]

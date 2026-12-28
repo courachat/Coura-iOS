@@ -63,12 +63,14 @@ func mentionInProgress(_ text: String) -> (at: String.Index, typed: String)? {
 // Groups where someone mentioned me since I last opened them (the "@" in the list).
 @MainActor
 final class MentionFlags: ObservableObject {
-    static let shared = MentionFlags()
+    // This account's own (AccountSpace).
+    static var shared: MentionFlags { AccountSpace.current.object(MentionFlags.self) { MentionFlags() } }
+    let space = AccountSpace.current
     private static let key = "coura.mentions"
-    @Published private(set) var groups: Set<String> = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    @Published private(set) var groups: Set<String> = Set(AccountSpace.current.defaults.stringArray(forKey: key) ?? [])
     func set(_ gid: String) { guard !groups.contains(gid) else { return }; groups.insert(gid); save() }
     func clear(_ gid: String) { guard groups.contains(gid) else { return }; groups.remove(gid); save() }
-    private func save() { UserDefaults.standard.set(Array(groups), forKey: Self.key) }
+    private func save() { space.defaults.set(Array(groups), forKey: Self.key) }
 }
 
 // The members matching what is typed after "@", above the writing field. Tapping one writes "@Name ".

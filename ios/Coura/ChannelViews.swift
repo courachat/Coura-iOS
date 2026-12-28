@@ -33,8 +33,8 @@ enum ChannelViews {
 
     // What this reader already acknowledged, per channel.
     private static func ackKey(_ id: String, _ kind: String) -> String { "coura.channelAck." + kind + "." + id }
-    private static func acked(_ id: String, _ kind: String) -> Set<String> { Set(UserDefaults.standard.stringArray(forKey: ackKey(id, kind)) ?? []) }
-    private static func setAcked(_ id: String, _ kind: String, _ s: Set<String>) { UserDefaults.standard.set(Array(s.suffix(2000)), forKey: ackKey(id, kind)) }
+    private static func acked(_ id: String, _ kind: String) -> Set<String> { Set(AccountSpace.current.defaults.stringArray(forKey: ackKey(id, kind)) ?? []) }
+    private static func setAcked(_ id: String, _ kind: String, _ s: Set<String>) { AccountSpace.current.defaults.set(Array(s.suffix(2000)), forKey: ackKey(id, kind)) }
     private static var seenHere: [String: Set<String>] = [:]
 
     // A post shown on screen.

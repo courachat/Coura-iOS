@@ -7,10 +7,10 @@ enum PrivacyPrefs {
     static let groupKey = "coura.privacy.group", idKey = "coura.privacy.id", callKey = "coura.privacy.call"
     // Defaults as on Android: photo, groups and calls "My contacts"; messages "Everyone" (the
     // cold-start behavior, unchanged unless the user opts into a stricter setting).
-    static var photoPrivacy: String { UserDefaults.standard.string(forKey: photoKey) ?? "contacts" }
-    static var groupPrivacy: String { UserDefaults.standard.string(forKey: groupKey) ?? "contacts" }
-    static var idPrivacy: String { UserDefaults.standard.string(forKey: idKey) ?? "everyone" }
-    static var callPrivacy: String { UserDefaults.standard.string(forKey: callKey) ?? "contacts" }
+    static var photoPrivacy: String { AccountSpace.current.defaults.string(forKey: photoKey) ?? "contacts" }
+    static var groupPrivacy: String { AccountSpace.current.defaults.string(forKey: groupKey) ?? "contacts" }
+    static var idPrivacy: String { AccountSpace.current.defaults.string(forKey: idKey) ?? "everyone" }
+    static var callPrivacy: String { AccountSpace.current.defaults.string(forKey: callKey) ?? "contacts" }
     static var allKeys: [String] { [photoKey, photosHiddenKey, groupKey, idKey, callKey] }
 
     static func label(_ value: String) -> String {
@@ -86,7 +86,7 @@ struct PrivacyChoiceView: View {
                         }
                         .padding(.vertical, 14).contentShape(Rectangle())
                         .onTapGesture {
-                            UserDefaults.standard.set(option, forKey: key)
+                            AccountSpace.current.defaults.set(option, forKey: key)
                             onChanged(option)
                             dismiss()
                         }

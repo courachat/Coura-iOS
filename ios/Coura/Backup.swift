@@ -47,11 +47,11 @@ enum ConversationBackupIOS {
         let chs = ChannelStore.shared.channels.filter { !$0.isRoom }
         var own: [String: Data] = [:], pq: [String: Data] = [:]
         for c in chs {
-            if let d = UserDefaults.standard.data(forKey: "coura.channelOwn." + c.id) { own[c.id] = d }
-            if let d = UserDefaults.standard.data(forKey: "coura.channelPq." + c.id) { pq[c.id] = d }
+            if let d = AccountSpace.current.defaults.data(forKey: "coura.channelOwn." + c.id) { own[c.id] = d }
+            if let d = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + c.id) { pq[c.id] = d }
         }
         var prefs: [String: String] = [:]
-        for (k, v) in UserDefaults.standard.dictionaryRepresentation() where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
+        for (k, v) in AccountSpace.current.defaults.dictionaryRepresentation() where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
             if let d = try? JSONSerialization.data(withJSONObject: ["v": v]), let s = String(data: d, encoding: .utf8) { prefs[k] = s }
         }
         var files: [String: Data] = [:]
@@ -76,7 +76,7 @@ enum ConversationBackupIOS {
         f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("coura-backup-" + f.string(from: Date()) + ".coura")
         try out.write(to: url, options: [.atomic, .completeFileProtection])
-        UserDefaults.standard.set(now, forKey: lastKey)
+        AccountSpace.current.defaults.set(now, forKey: lastKey)
         return url
     }
 
@@ -113,18 +113,18 @@ enum ConversationBackupIOS {
         groups.save()
         for c in p.channels where ChannelStore.shared.channel(c.id) == nil {
             ChannelStore.shared.upsert(c)
-            if let d = p.channelOwn[c.id] { UserDefaults.standard.set(d, forKey: "coura.channelOwn." + c.id) }
-            if let d = p.channelPq[c.id] { UserDefaults.standard.set(d, forKey: "coura.channelPq." + c.id) }
+            if let d = p.channelOwn[c.id] { AccountSpace.current.defaults.set(d, forKey: "coura.channelOwn." + c.id) }
+            if let d = p.channelPq[c.id] { AccountSpace.current.defaults.set(d, forKey: "coura.channelPq." + c.id) }
         }
         for (k, s) in p.social where ChannelSocialStore.shared.byChannel[k] == nil { ChannelSocialStore.shared.restore(k, s) }
         CallLog.shared.restore(p.callLog)
         BlockList.shared.merge(p.blocked)
         for (k, s) in p.prefs where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
             if let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let v = o["v"] {
-                UserDefaults.standard.set(v, forKey: k)
+                AccountSpace.current.defaults.set(v, forKey: k)
             }
         }
-        if let name = UserDefaults.standard.string(forKey: "coura.displayName") { account.displayName = name }
+        if let name = AccountSpace.current.defaults.string(forKey: "coura.displayName") { account.displayName = name }
     }
 
     static func message(_ e: Error) -> String {

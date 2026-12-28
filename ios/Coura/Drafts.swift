@@ -6,13 +6,15 @@ import Foundation
 // account has its own).
 @MainActor
 final class Drafts: ObservableObject {
-    static let shared = Drafts()
+    // This account's own (AccountSpace).
+    static var shared: Drafts { AccountSpace.current.object(Drafts.self) { Drafts() } }
+    let space = AccountSpace.current
     struct Entry: Codable { var text: String; var at: Int64 }
     @Published private(set) var all: [String: Entry] = [:]
     private static let maxAge: Int64 = 12 * 3600 * 1000
 
     private var url: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("drafts.json")
+        space.dir.appendingPathComponent("drafts.json")
     }
 
     init() {

@@ -9,7 +9,7 @@ import CryptoKit
 // photo's fingerprint is kept and a reuse is warned about.
 @MainActor
 enum LinkProfile {
-    private static let d = UserDefaults.standard
+    private static let d = AccountSpace.current.defaults
     private static func nameKey(_ conv: String) -> String { "coura.link.sentName." + conv }
     private static let hashesKey = "coura.link.sentPhotoHashes"
     static func sentPhotoKey(_ conv: String) -> String { "sent-" + conv }

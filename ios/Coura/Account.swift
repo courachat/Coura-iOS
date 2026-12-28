@@ -5,15 +5,17 @@ import Foundation
 // same ID on the other.
 @MainActor
 final class Account: ObservableObject {
+    // Where this account keeps its keys, files and settings.
+    let space: AccountSpace
     @Published private(set) var couraId: String? = nil
     @Published private(set) var pubkeyHex: String? = nil
     // The name shown on my profile (Android MyDisplayName: 32 characters at most), kept on the phone.
-    @Published var displayName: String = UserDefaults.standard.string(forKey: "coura.displayName") ?? "" {
-        didSet { UserDefaults.standard.set(displayName, forKey: "coura.displayName") }
+    @Published var displayName: String {
+        didSet { space.defaults.set(displayName, forKey: "coura.displayName") }
     }
     static let displayNameMax = 32
     // Signal keys and sessions kept by coura-core (KeyStore.swift).
-    let store = FileKeyValueStore()
+    let store: FileKeyValueStore
 
     private enum Key {
         static let privkey = "coura.privkey"
@@ -26,17 +28,20 @@ final class Account: ObservableObject {
     // so taking a byte modulo 32 is unbiased.
     private static let recoveryChars = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
 
-    init() {
-        couraId = Keychain.string(Key.couraId)
-        pubkeyHex = Keychain.string(Key.pubkey)
+    init(space: AccountSpace = .current) {
+        self.space = space
+        store = space.run { FileKeyValueStore() }
+        displayName = space.defaults.string(forKey: "coura.displayName") ?? ""
+        couraId = Keychain.string(space.key(Key.couraId))
+        pubkeyHex = Keychain.string(space.key(Key.pubkey))
     }
 
     var hasAccount: Bool { couraId != nil }
     // A new ID was just generated: its code is shown before home (Android consumeShowRegeneratedId).
     @Published var showRegeneratedCode = false
-    var recoveryCode: String? { Keychain.string(Key.recoveryCode) }
+    var recoveryCode: String? { Keychain.string(space.key(Key.recoveryCode)) }
     // Read from the Keychain only when needed (signing, encrypting), never kept in a property.
-    func privateKey() -> Data? { Keychain.get(Key.privkey) }
+    func privateKey() -> Data? { Keychain.get(space.key(Key.privkey)) }
 
     static func newRecoveryCode() -> String {
         var bytes = [UInt8](repeating: 0, count: 48)
@@ -69,17 +74,17 @@ final class Account: ObservableObject {
         let identity = try await Task.detached(priority: .userInitiated) {
             try couraDeriveIdentityFromRecoveryCode(code: formatted)
         }.value
-        Keychain.set(identity.privkey, for: Key.privkey)
-        Keychain.setString(identity.pubkeyHex, for: Key.pubkey)
-        Keychain.setString(identity.couraId, for: Key.couraId)
-        Keychain.setString(formatted, for: Key.recoveryCode)
+        Keychain.set(identity.privkey, for: space.key(Key.privkey))
+        Keychain.setString(identity.pubkeyHex, for: space.key(Key.pubkey))
+        Keychain.setString(identity.couraId, for: space.key(Key.couraId))
+        Keychain.setString(formatted, for: space.key(Key.recoveryCode))
         pubkeyHex = identity.pubkeyHex
         couraId = identity.couraId
     }
 
     // Everything of this account leaves the phone.
     func erase() {
-        for key in [Key.privkey, Key.pubkey, Key.couraId, Key.recoveryCode] { Keychain.delete(key) }
+        for key in [Key.privkey, Key.pubkey, Key.couraId, Key.recoveryCode] { Keychain.delete(space.key(key)) }
         store.eraseAll()
         displayName = ""
         couraId = nil

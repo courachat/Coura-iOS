@@ -6,7 +6,7 @@ import SwiftUI
 enum BubbleShape {
     static let key = "coura.pref.bubbleShape"
     static let ids = ["classic", "tail", "rounded", "sober"]
-    static var current: String { UserDefaults.standard.string(forKey: key).flatMap { ids.contains($0) ? $0 : nil } ?? "classic" }
+    static var current: String { AccountSpace.current.defaults.string(forKey: key).flatMap { ids.contains($0) ? $0 : nil } ?? "classic" }
 
     static func label(_ id: String) -> String {
         switch id { case "tail": return "Pointed"; case "rounded": return "Rounded"; case "sober": return "Minimal"; default: return "Classic" }
@@ -97,7 +97,7 @@ struct BubbleShapePicker: View {
                         Spacer()
                         Button(action: onDone) { Text("Cancel").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue).padding(8) }
                         Button {
-                            UserDefaults.standard.set(selected, forKey: BubbleShape.key)
+                            AccountSpace.current.defaults.set(selected, forKey: BubbleShape.key)
                             onDone()
                         } label: { Text("OK").font(roboto(15, .bold)).foregroundStyle(Palette.accentBlue).padding(8) }
                         .accessibilityIdentifier("dialogOk")
@@ -136,7 +136,7 @@ struct BubbleShapePicker: View {
 struct DisplayModePicker: View {
     let onDone: () -> Void
     @AppStorage(DisplayMode.key) private var stored = false
-    @State private var compact = UserDefaults.standard.bool(forKey: DisplayMode.key)
+    @State private var compact = AccountSpace.current.defaults.bool(forKey: DisplayMode.key)
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
 

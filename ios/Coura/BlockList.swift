@@ -5,13 +5,15 @@ import SwiftUI
 // inbox before any routing (CouraInitializer).
 @MainActor
 final class BlockList: ObservableObject {
-    static let shared = BlockList()
+    // This account's own (AccountSpace).
+    static var shared: BlockList { AccountSpace.current.object(BlockList.self) { BlockList() } }
+    let space = AccountSpace.current
     // id → the name it had when blocked.
     @Published private(set) var contacts: [String: String] = [:]
     private let url: URL
 
     private init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = AccountSpace.current.dir
         url = dir.appendingPathComponent("blocked.json")
         if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode([String: String].self, from: data) { contacts = s }
     }

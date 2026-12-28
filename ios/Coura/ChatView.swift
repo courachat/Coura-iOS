@@ -656,7 +656,7 @@ struct ChatView: View {
         Task {
             // Same metadata removal as any photo sent.
             var data = data
-            if mime.hasPrefix("image/"), mime != "image/gif", UserDefaults.standard.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true,
+            if mime.hasPrefix("image/"), mime != "image/gif", AccountSpace.current.defaults.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true,
                let clean = FileSender.stripImage(data) { data = clean }
             guard let sealed = try? FileTransfer.seal(data) else { return }
             var descriptor: [String: Any] = ["k": sealed.key.base64EncodedString(), "iv": "", "fileName": name,

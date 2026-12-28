@@ -10,7 +10,7 @@ final class FileKeyValueStore: KeyValueStore {
     private var values: [String: Data]
 
     init(name: String = "core-store.json") {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent(name)
         if let data = try? Data(contentsOf: url),

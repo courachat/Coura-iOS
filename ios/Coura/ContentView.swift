@@ -273,13 +273,13 @@ struct SessionRunner: ViewModifier {
                     // Remote destruction: never a command older than this account on this phone
                     // (it stays on the relays for 30 days), and each one only once.
                     let floorKey = "coura.wipeFloor." + id
-                    if UserDefaults.standard.object(forKey: floorKey) == nil {
-                        UserDefaults.standard.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: floorKey)
+                    if AccountSpace.current.defaults.object(forKey: floorKey) == nil {
+                        AccountSpace.current.defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: floorKey)
                     }
-                    let floor = (UserDefaults.standard.object(forKey: floorKey) as? NSNumber)?.int64Value ?? .max
-                    if let ts = commands.wipes.first(where: { $0 > floor && !UserDefaults.standard.bool(forKey: "coura.wipeDone.\($0)") }) {
-                        UserDefaults.standard.set(true, forKey: "coura.wipeDone.\(ts)")
-                        UserDefaults.standard.removeObject(forKey: floorKey)
+                    let floor = (AccountSpace.current.defaults.object(forKey: floorKey) as? NSNumber)?.int64Value ?? .max
+                    if let ts = commands.wipes.first(where: { $0 > floor && !AccountSpace.current.defaults.bool(forKey: "coura.wipeDone.\($0)") }) {
+                        AccountSpace.current.defaults.set(true, forKey: "coura.wipeDone.\(ts)")
+                        AccountSpace.current.defaults.removeObject(forKey: floorKey)
                         wipeEverything(account: account, chats: chats, groups: groups)
                         return
                     }

@@ -17,7 +17,7 @@ enum ChannelLong {
     }
 
     // The key that signs the upload: the account's (the channel's own files use the same servers).
-    static func uploadKey(_ c: ChannelRec) -> Data? { Keychain.get("coura.privkey") }
+    static func uploadKey(_ c: ChannelRec) -> Data? { AccountSpace.current.privateKey() }
 
     // Sender: false when the upload failed (nothing is published then).
     static func move(_ item: inout [String: Any], accountSk: Data?) async -> Bool {

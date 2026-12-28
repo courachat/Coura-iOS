@@ -36,7 +36,9 @@ struct DecodedGroupJoin {
 
 @MainActor
 final class GroupJoin: ObservableObject {
-    static let shared = GroupJoin()
+    // This account's own (AccountSpace).
+    static var shared: GroupJoin { AccountSpace.current.object(GroupJoin.self) { GroupJoin() } }
+    let space = AccountSpace.current
     struct Preview { let decoded: DecodedGroupJoin; let name: String; let memberCount: Int; let adminId: String }
     @Published var preview: Preview?
     @Published var waiting: (host: String, groupId: String)?
@@ -47,9 +49,9 @@ final class GroupJoin: ObservableObject {
     private let pendingKey = "coura.groupJoin.pending"
 
     // Groups I asked to join: their info is taken whatever Privacy → Groups says.
-    var pending: Set<String> { Set(UserDefaults.standard.stringArray(forKey: pendingKey) ?? []) }
-    func donePending(_ gid: String) { UserDefaults.standard.set(Array(pending.subtracting([gid])), forKey: pendingKey) }
-    private func addPending(_ gid: String) { UserDefaults.standard.set(Array(pending.union([gid])), forKey: pendingKey) }
+    var pending: Set<String> { Set(space.defaults.stringArray(forKey: pendingKey) ?? []) }
+    func donePending(_ gid: String) { space.defaults.set(Array(pending.subtracting([gid])), forKey: pendingKey) }
+    private func addPending(_ gid: String) { space.defaults.set(Array(pending.union([gid])), forKey: pendingKey) }
 
     func open(_ raw: String) {
         guard let d = DecodedGroupJoin(raw) else { Toast.shared.show("Invalid invitation link"); return }

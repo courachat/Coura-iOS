@@ -20,12 +20,14 @@ struct CallLogEntry: Codable, Identifiable, Equatable {
 
 @MainActor
 final class CallLog: ObservableObject {
-    static let shared = CallLog()
+    // This account's own (AccountSpace).
+    static var shared: CallLog { AccountSpace.current.object(CallLog.self) { CallLog() } }
+    let space = AccountSpace.current
     @Published private(set) var entries: [CallLogEntry] = []
     private let key = "coura.callLog"
 
     init() {
-        if let d = UserDefaults.standard.data(forKey: key), let e = try? JSONDecoder().decode([CallLogEntry].self, from: d) {
+        if let d = AccountSpace.current.defaults.data(forKey: key), let e = try? JSONDecoder().decode([CallLogEntry].self, from: d) {
             entries = e
         }
     }
@@ -46,7 +48,7 @@ final class CallLog: ObservableObject {
     func restore(_ list: [CallLogEntry]) { entries = list; save() }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(d, forKey: key) }
+        if let d = try? JSONEncoder().encode(entries) { space.defaults.set(d, forKey: key) }
     }
 }
 
@@ -70,7 +72,9 @@ struct CallLinkRecord: Codable, Identifiable, Equatable {
 // expiry also published as a kind 6077 anchor event.
 @MainActor
 final class CallLinks: ObservableObject {
-    static let shared = CallLinks()
+    // This account's own (AccountSpace).
+    static var shared: CallLinks { AccountSpace.current.object(CallLinks.self) { CallLinks() } }
+    let space = AccountSpace.current
     // Stored and sent as the name of a call without one; never translated (other devices compare it).
     static let unnamed = "Appel via lien"
     static let kindAnchor = 6077
@@ -78,7 +82,7 @@ final class CallLinks: ObservableObject {
     private let key = "coura.callLinks"
 
     init() {
-        if let d = UserDefaults.standard.data(forKey: key), let l = try? JSONDecoder().decode([CallLinkRecord].self, from: d) {
+        if let d = AccountSpace.current.defaults.data(forKey: key), let l = try? JSONDecoder().decode([CallLinkRecord].self, from: d) {
             links = l
         }
     }
@@ -144,7 +148,7 @@ final class CallLinks: ObservableObject {
     }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(links) { UserDefaults.standard.set(d, forKey: key) }
+        if let d = try? JSONEncoder().encode(links) { space.defaults.set(d, forKey: key) }
     }
 }
 

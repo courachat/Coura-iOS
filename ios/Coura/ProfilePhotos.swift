@@ -7,7 +7,9 @@ import SwiftUI
 // mine follows Privacy → Profile photo; "Hide profile photos" hides everyone else's.
 @MainActor
 final class ProfilePhotos: ObservableObject {
-    static let shared = ProfilePhotos()
+    // This account's own (AccountSpace).
+    static var shared: ProfilePhotos { AccountSpace.current.object(ProfilePhotos.self) { ProfilePhotos() } }
+    let space = AccountSpace.current
     static let myKey = "__my_photo__"
     // The one-time-link tab's own photo: local only, never uploaded or sent to contacts.
     static let myLinkKey = "__my_link_photo__"
@@ -21,10 +23,10 @@ final class ProfilePhotos: ObservableObject {
     @Published private(set) var version = 0
     private var cache: [String: UIImage] = [:]
     private var missing = Set<String>()
-    private let d = UserDefaults.standard
+    private let d = AccountSpace.current.defaults
 
     private var dir: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("photos")
+        let dir = space.dir.appendingPathComponent("photos")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

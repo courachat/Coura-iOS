@@ -12,7 +12,7 @@ enum ChatPrefs {
     ]
     // The delay messages leave with, nil when off (Android defaultConversationTtl).
     static var defaultTtl: Int64? {
-        let v = UserDefaults.standard.object(forKey: ttlKey) as? Int64 ?? ttlNever
+        let v = AccountSpace.current.defaults.object(forKey: ttlKey) as? Int64 ?? ttlNever
         return v >= 1 && v < ttlNever ? v : nil
     }
     static func ttlLabel(_ v: Int64) -> String { ttlOptions.first { $0.0 == v }?.1 ?? "Off" }
@@ -132,7 +132,7 @@ struct AutoDownloadView: View {
     }
 
     static var summary: String {
-        let d = UserDefaults.standard
+        let d = AccountSpace.current.defaults
         let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
         let parts = [("Photos", on("autoDlPhotos", true)), ("Videos", on("autoDlVideos", false)), ("Documents and audio files", on("autoDlDocs", false))]
             .filter(\.1).map { String(localized: String.LocalizationValue($0.0), bundle: AppLanguage.bundle) }
@@ -209,7 +209,7 @@ struct StorageView: View {
     }
 
     static var mediaDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("media")
+        AccountSpace.current.dir.appendingPathComponent("media")
     }
 
     static func size(_ url: URL) -> Int64 {

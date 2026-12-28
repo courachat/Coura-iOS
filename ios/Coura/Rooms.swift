@@ -794,12 +794,12 @@ func channelPseudonymRaw(_ pk: String, channelId: String) -> String {
 enum ChannelNicknames {
     private static func key(_ channelId: String) -> String { "coura.channelNick." + channelId }
     static func all(_ channelId: String) -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: key(channelId)) as? [String: String] ?? [:]
+        AccountSpace.current.defaults.dictionary(forKey: key(channelId)) as? [String: String] ?? [:]
     }
     static func set(_ channelId: String, member: String, name: String) {
         var d = all(channelId)
         let nick = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
         if nick.isEmpty { d[member] = nil } else { d[member] = nick }
-        UserDefaults.standard.set(d, forKey: key(channelId))
+        AccountSpace.current.defaults.set(d, forKey: key(channelId))
     }
 }

@@ -114,7 +114,7 @@ enum ViewOnce {
     static func markOpened(_ m: ChatStore.Message, peer: String, chats: ChatStore, account: Account) {
         guard m.opened != true else { return }
         chats.setOpened(m.id, peer: peer)
-        guard UserDefaults.standard.bool(forKey: "coura.pref.readReceipts"),
+        guard AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts"),
               let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let text = jsonString(["isViewOnceOpenedReceipt": true, "messageId": m.id])
         let store = account.store

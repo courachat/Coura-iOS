@@ -194,7 +194,7 @@ enum FileTransfer {
 
     // Where the files of conversations are kept, out of backups' reach of other apps.
     static var mediaDir: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("media")
+        let dir = AccountSpace.current.dir.appendingPathComponent("media")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -6,7 +6,9 @@ import SwiftUI
 // The code itself is never kept: "v2:<salt hex>:<hash hex>", Argon2id from coura-core, as on Android.
 @MainActor
 final class ChatLock: ObservableObject {
-    static let shared = ChatLock()
+    // This account's own (AccountSpace).
+    static var shared: ChatLock { AccountSpace.current.object(ChatLock.self) { ChatLock() } }
+    let space = AccountSpace.current
     static let minCodeLength = 4
 
     private struct Stored: Codable { var ids: [String]; var code: String }
@@ -18,7 +20,7 @@ final class ChatLock: ObservableObject {
     private let url: URL
 
     private init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = AccountSpace.current.dir
         url = dir.appendingPathComponent("chatlock.json")
         if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(Stored.self, from: data) {
             ids = Set(s.ids); code = s.code

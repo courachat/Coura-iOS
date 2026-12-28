@@ -60,7 +60,7 @@ final class GroupStore: ObservableObject {
     private let url: URL
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("groups.json")
         if let data = try? Data(contentsOf: url), let stored = try? JSONDecoder().decode([Group].self, from: data) {
@@ -253,15 +253,15 @@ final class GroupStore: ObservableObject {
     // A group left, deleted or destroyed here stays gone: its info, replayed by the relays for days,
     // must not bring it back (Android isGroupLeft). Only asking to join it again clears this.
     private static let goneKey = "coura.groups.gone"
-    func isGone(_ id: String) -> Bool { (UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []).contains(id) }
+    func isGone(_ id: String) -> Bool { (AccountSpace.current.defaults.stringArray(forKey: Self.goneKey) ?? []).contains(id) }
     func unGone(_ id: String) {
-        UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []).filter { $0 != id }, forKey: Self.goneKey)
+        AccountSpace.current.defaults.set((AccountSpace.current.defaults.stringArray(forKey: Self.goneKey) ?? []).filter { $0 != id }, forKey: Self.goneKey)
     }
 
     func delete(_ id: String) {
         groups.removeAll { $0.id == id }
-        var gone = UserDefaults.standard.stringArray(forKey: Self.goneKey) ?? []
-        if !gone.contains(id) { gone.append(id); UserDefaults.standard.set(Array(gone.suffix(500)), forKey: Self.goneKey) }
+        var gone = AccountSpace.current.defaults.stringArray(forKey: Self.goneKey) ?? []
+        if !gone.contains(id) { gone.append(id); AccountSpace.current.defaults.set(Array(gone.suffix(500)), forKey: Self.goneKey) }
         save()
     }
 

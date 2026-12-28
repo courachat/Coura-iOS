@@ -228,7 +228,7 @@ struct LinkOverlays: View {
                 }
             }
             if let link = links.pendingInvite {
-                let name = UserDefaults.standard.string(forKey: "coura.linkDisplayName") ?? ""
+                let name = AccountSpace.current.defaults.string(forKey: "coura.linkDisplayName") ?? ""
                 MaterialAlert(title: "Connect with this link?", confirm: "Connect", titleSize: 17, onDismiss: { links.pendingInvite = nil },
                               onConfirm: { links.connect(link) }) {
                     Text(name.isEmpty ? String(localized: "The person who created this link will be able to message you. Your ID isn't shared with them.", bundle: AppLanguage.bundle)
@@ -310,7 +310,7 @@ struct CallLinkCard: View {
             // The name of the call: kept once known, else read from the link's anchor.
             guard let d, name == nil else { return }
             let key = "coura.callname." + d.roomId
-            if let n = UserDefaults.standard.string(forKey: key) { name = n; return }
+            if let n = AccountSpace.current.defaults.string(forKey: key) { name = n; return }
             if let r = CallLinks.shared.link(d.roomId), r.name != CallLinks.unnamed { name = r.name; return }
             guard let anchor = d.anchorId else { return }
             for delay: UInt64 in [0, 3, 6] {
@@ -319,7 +319,7 @@ struct CallLinkCard: View {
                 if let content = events.first?["content"] as? String,
                    let o = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] {
                     if let n = o["name"] as? String, !n.isEmpty, n != CallLinks.unnamed {
-                        name = n; UserDefaults.standard.set(n, forKey: key)
+                        name = n; AccountSpace.current.defaults.set(n, forKey: key)
                     }
                     return
                 }

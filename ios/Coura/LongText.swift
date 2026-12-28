@@ -49,7 +49,9 @@ enum LongText {
 // The received long texts still showing their beginning: fetched and swapped in.
 @MainActor
 final class LongTexts {
-    static let shared = LongTexts()
+    // This account's own (AccountSpace).
+    static var shared: LongTexts { AccountSpace.current.object(LongTexts.self) { LongTexts() } }
+    let space = AccountSpace.current
     private weak var chats: ChatStore?
     private weak var groups: GroupStore?
     private var inFlight = Set<String>()

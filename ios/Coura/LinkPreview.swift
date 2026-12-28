@@ -28,7 +28,7 @@ struct LinkPreview: Codable, Equatable {
         return p.title == nil && p.imageUrl == nil ? nil : p
     }
 
-    static var enabled: Bool { UserDefaults.standard.object(forKey: "coura.pref.linkPreviews") as? Bool ?? true }
+    static var enabled: Bool { AccountSpace.current.defaults.object(forKey: "coura.pref.linkPreviews") as? Bool ?? true }
 
     // The first http(s) address of a text, without the punctuation caught at its end.
     static func firstUrl(_ text: String) -> String? {

@@ -85,7 +85,7 @@ final class ChatStore: ObservableObject {
     private let url: URL
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("chats.json")
         if let data = try? Data(contentsOf: url), let stored = try? JSONDecoder().decode([Conversation].self, from: data) {
@@ -208,7 +208,7 @@ final class ChatStore: ObservableObject {
 
     // The delay in force here (its own, else Settings → Chats'), ChatPrefs.ttlNever when off.
     func ttlSetting(_ peer: String) -> Int64 {
-        conversation(peer)?.ttl ?? (UserDefaults.standard.object(forKey: ChatPrefs.ttlKey) as? Int64 ?? ChatPrefs.ttlNever)
+        conversation(peer)?.ttl ?? (AccountSpace.current.defaults.object(forKey: ChatPrefs.ttlKey) as? Int64 ?? ChatPrefs.ttlNever)
     }
     // What a new message carries: the delay, or nil when messages do not disappear.
     func effectiveTtl(_ peer: String) -> Int64? {

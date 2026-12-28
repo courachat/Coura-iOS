@@ -124,14 +124,16 @@ struct PollVote: Codable, Equatable {
 // Votes by scope ("c:<peer>" / "g:<group>") and message (Android PollVoteEntity).
 @MainActor
 final class PollStore: ObservableObject {
-    static let shared = PollStore()
+    // This account's own (AccountSpace).
+    static var shared: PollStore { AccountSpace.current.object(PollStore.self) { PollStore() } }
+    let space = AccountSpace.current
     @Published private(set) var votes: [String: [PollVote]] = [:]   // "<scope>|<msg>"
     private let key = "coura.pollVotes"
 
     init() {
-        if let d = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode([String: [PollVote]].self, from: d) { votes = v }
+        if let d = AccountSpace.current.defaults.data(forKey: key), let v = try? JSONDecoder().decode([String: [PollVote]].self, from: d) { votes = v }
     }
-    private func save() { if let d = try? JSONEncoder().encode(votes) { UserDefaults.standard.set(d, forKey: key) } }
+    private func save() { if let d = try? JSONEncoder().encode(votes) { space.defaults.set(d, forKey: key) } }
     func reset() { votes = [:]; save() }
 
     func votes(_ scope: String, _ msg: String) -> [PollVote] { votes[scope + "|" + msg] ?? [] }

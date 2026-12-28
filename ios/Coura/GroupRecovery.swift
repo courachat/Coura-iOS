@@ -6,7 +6,9 @@ import SwiftUI
 // count me in (the rejoin offer). Also the answers to these requests from the other side.
 @MainActor
 final class GroupRecovery: ObservableObject {
-    static let shared = GroupRecovery()
+    // This account's own (AccountSpace).
+    static var shared: GroupRecovery { AccountSpace.current.object(GroupRecovery.self) { GroupRecovery() } }
+    let space = AccountSpace.current
     nonisolated static let restoredAtKey = "coura.restoredAt"
 
     // A group I asked the info of, still counted in it after a recovery: join it again?
@@ -31,9 +33,9 @@ final class GroupRecovery: ObservableObject {
     }
 
     // A recovered account (or an imported backup): for 30 days a group's info can be an old group.
-    nonisolated static func markRestored() { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: restoredAtKey) }
+    nonisolated static func markRestored() { AccountSpace.current.defaults.set(Date().timeIntervalSince1970, forKey: restoredAtKey) }
     nonisolated static var recentlyRestored: Bool {
-        let at = UserDefaults.standard.double(forKey: restoredAtKey)
+        let at = AccountSpace.current.defaults.double(forKey: restoredAtKey)
         return at > 0 && Date().timeIntervalSince1970 - at < 30 * 24 * 3600
     }
 

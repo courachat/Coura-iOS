@@ -12,12 +12,12 @@ enum AppLanguage {
 
     static func locale(_ code: String) -> Locale { code.isEmpty ? .autoupdatingCurrent : Locale(identifier: code) }
     // The chosen language's locale, for dates and times built outside a view.
-    static var locale: Locale { locale(UserDefaults.standard.string(forKey: "coura.language") ?? "") }
+    static var locale: Locale { locale(AccountSpace.current.defaults.string(forKey: "coura.language") ?? "") }
 
     // The string table of the chosen language, for texts built outside a view (stored notices,
     // shared text): the system's choice when none is set.
     static var bundle: Bundle {
-        let code = UserDefaults.standard.string(forKey: "coura.language") ?? ""
+        let code = AccountSpace.current.defaults.string(forKey: "coura.language") ?? ""
         guard !code.isEmpty, let path = Bundle.main.path(forResource: code, ofType: "lproj"), let b = Bundle(path: path) else { return .main }
         return b
     }

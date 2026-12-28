@@ -228,7 +228,7 @@ struct RecoveryInputView: View {
         Task {
             do {
                 // The next screen offers the conversation backup of this account.
-                UserDefaults.standard.set(true, forKey: "coura.backup.offer")
+                AccountSpace.current.defaults.set(true, forKey: "coura.backup.offer")
                 GroupRecovery.markRestored()
                 try await account.open(withCode: typed)
                 // Once the main screen is in place (Android account_recovered).
@@ -299,7 +299,7 @@ struct DisplayNamePromptView: View {
 
     // The one-time link identity's name, not "My ID" (Android MyLinkDisplayName).
     private func save(_ name: String) {
-        UserDefaults.standard.set(name, forKey: "coura.linkDisplayName")
+        AccountSpace.current.defaults.set(name, forKey: "coura.linkDisplayName")
         onDone()
     }
 }

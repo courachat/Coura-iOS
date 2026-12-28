@@ -21,10 +21,12 @@ struct ChannelReaction: Codable, Equatable { var e: String; var at: Int64 }
 
 @MainActor
 final class ChannelSocialStore: ObservableObject {
-    static let shared = ChannelSocialStore()
+    // This account's own (AccountSpace).
+    static var shared: ChannelSocialStore { AccountSpace.current.object(ChannelSocialStore.self) { ChannelSocialStore() } }
+    let space = AccountSpace.current
     struct State: Codable { var comments: [ChannelComment] = []; var reactions: [String: [String: ChannelReaction]] = [:] }
     @Published private(set) var byChannel: [String: State] = [:]
-    private var url: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("channel_social.json") }
+    private var url: URL { space.dir.appendingPathComponent("channel_social.json") }
 
     init() {
         if let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode([String: State].self, from: d) { byChannel = s }

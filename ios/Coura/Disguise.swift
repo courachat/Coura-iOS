@@ -6,19 +6,21 @@ import SwiftUI
 // COURA itself. Turning it on needs a protection, otherwise nobody could ever get back in.
 @MainActor
 final class Disguise: ObservableObject {
-    static let shared = Disguise()
+    // This account's own (AccountSpace).
+    static var shared: Disguise { AccountSpace.current.object(Disguise.self) { Disguise() } }
+    let space = AccountSpace.current
     static let typeKey = "coura.disguise.type", prevIconKey = "coura.disguise.prevIcon"
     enum Kind: String { case notepad, todo }
 
-    @Published private(set) var kind: Kind? = UserDefaults.standard.string(forKey: typeKey).flatMap(Kind.init)
+    @Published private(set) var kind: Kind? = AccountSpace.current.defaults.string(forKey: typeKey).flatMap(Kind.init)
     // Shown until COURA is opened from it; again each time the app comes back.
-    @Published var covering = UserDefaults.standard.string(forKey: typeKey) != nil
+    @Published var covering = AccountSpace.current.defaults.string(forKey: typeKey) != nil
 
     func enable(_ k: Kind) {
-        if kind == nil { UserDefaults.standard.set(UIApplication.shared.alternateIconName ?? "", forKey: Self.prevIconKey) }
+        if kind == nil { space.defaults.set(UIApplication.shared.alternateIconName ?? "", forKey: Self.prevIconKey) }
         kind = k
-        UserDefaults.standard.set(k.rawValue, forKey: Self.typeKey)
-        UserDefaults.standard.set(true, forKey: "coura.pref.disguiseMode")
+        space.defaults.set(k.rawValue, forKey: Self.typeKey)
+        space.defaults.set(true, forKey: "coura.pref.disguiseMode")
         UIApplication.shared.setAlternateIconName(k == .notepad ? "AppIcon-Notepad" : "AppIcon-Todo")
         Toast.shared.show("✓ Disguise enabled — restart the app to see the new icon")
     }
@@ -26,9 +28,9 @@ final class Disguise: ObservableObject {
     func disable() {
         kind = nil
         covering = false
-        UserDefaults.standard.removeObject(forKey: Self.typeKey)
-        UserDefaults.standard.set(false, forKey: "coura.pref.disguiseMode")
-        let prev = UserDefaults.standard.string(forKey: Self.prevIconKey) ?? ""
+        space.defaults.removeObject(forKey: Self.typeKey)
+        space.defaults.set(false, forKey: "coura.pref.disguiseMode")
+        let prev = space.defaults.string(forKey: Self.prevIconKey) ?? ""
         UIApplication.shared.setAlternateIconName(prev.isEmpty ? nil : prev)
         Toast.shared.show("✓ Disguise mode turned off")
     }

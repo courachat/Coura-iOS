@@ -34,11 +34,11 @@ enum ChannelCreator {
 
     private static func ownKey(_ id: String) -> String { "coura.channelOwn." + id }
     static func own(_ id: String) -> ChannelOwn? {
-        guard let d = UserDefaults.standard.data(forKey: ownKey(id)) else { return nil }
+        guard let d = AccountSpace.current.defaults.data(forKey: ownKey(id)) else { return nil }
         return try? JSONDecoder().decode(ChannelOwn.self, from: d)
     }
     static func save(_ id: String, _ o: ChannelOwn) {
-        if let d = try? JSONEncoder().encode(o) { UserDefaults.standard.set(d, forKey: ownKey(id)) }
+        if let d = try? JSONEncoder().encode(o) { AccountSpace.current.defaults.set(d, forKey: ownKey(id)) }
     }
     static func isMine(_ id: String) -> Bool { own(id) != nil }
 

@@ -14,9 +14,9 @@ enum SafetyPin {
     static func check(_ peer: String, store: FileKeyValueStore) {
         guard let now = (try? couraLsPeerIdentity(store: store, ns: Publisher.ns, peer: peer)) ?? nil else { return }
         let b64 = now.base64EncodedString()
-        let before = UserDefaults.standard.string(forKey: key(peer))
+        let before = AccountSpace.current.defaults.string(forKey: key(peer))
         guard before != b64 else { return }
-        UserDefaults.standard.set(b64, forKey: key(peer))
+        AccountSpace.current.defaults.set(b64, forKey: key(peer))
         if before != nil {
             lock.lock(); changed.append(peer); lock.unlock()
             clog("SIGNAL", "identity key of a contact changed")

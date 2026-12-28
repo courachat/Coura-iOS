@@ -21,10 +21,10 @@ enum VoiceDisguise {
         }
     }
 
-    static var global: String { UserDefaults.standard.string(forKey: key) ?? off }
+    static var global: String { AccountSpace.current.defaults.string(forKey: key) ?? off }
     // A conversation's own voice, else the general one.
     static func mode(for conv: String?) -> String {
-        if let conv, let own = UserDefaults.standard.string(forKey: convKey(conv)), own != "follow" { return own }
+        if let conv, let own = AccountSpace.current.defaults.string(forKey: convKey(conv)), own != "follow" { return own }
         return global
     }
 
@@ -255,7 +255,7 @@ struct VoiceDisguiseView: View {
                         .onTapGesture {
                             guard selected != mode else { return }
                             selected = mode
-                            UserDefaults.standard.set(mode, forKey: convId.map(VoiceDisguise.convKey) ?? VoiceDisguise.key)
+                            AccountSpace.current.defaults.set(mode, forKey: convId.map(VoiceDisguise.convKey) ?? VoiceDisguise.key)
                         }
                         .accessibilityIdentifier("disguise-" + mode)
                     }
@@ -285,7 +285,7 @@ struct VoiceDisguiseView: View {
         .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
-            selected = convId.flatMap { UserDefaults.standard.string(forKey: VoiceDisguise.convKey($0)) } ?? VoiceDisguise.global
+            selected = convId.flatMap { AccountSpace.current.defaults.string(forKey: VoiceDisguise.convKey($0)) } ?? VoiceDisguise.global
         }
         .onDisappear { recorder.cancel(); player?.stop() }
         .onChange(of: recorder.seconds) { _, s in if state == "recording" && s >= 30 { stopRecording() } }

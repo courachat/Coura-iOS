@@ -56,7 +56,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool) {
-        let d = UserDefaults.standard
+        let d = AccountSpace.current.defaults
         guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
               !(appActive && openConversation == conversation) else { return }
         let content = UNMutableNotificationContent()
@@ -88,7 +88,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // A call nobody answered (Android notif_call_missed), with Call back.
     func missedCall(peer: String, name: String, video: Bool) {
-        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true, !ChatLock.shared.isLocked(peer) else { return }
+        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true, !ChatLock.shared.isLocked(peer) else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Missed call", bundle: AppLanguage.bundle)
         content.body = name
@@ -101,11 +101,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // A group call ringing (Android notif_group_call_incoming); its tap opens the group, where
     // Join and Decline are. A locked group never gets here.
     func groupCall(_ gid: String, name: String, video: Bool) {
-        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.title = video ? String(localized: "Incoming group video call", bundle: AppLanguage.bundle)
             : String(localized: "Incoming group call", bundle: AppLanguage.bundle)
-        content.body = UserDefaults.standard.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
+        content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.userInfo = ["conversation": gid]
@@ -119,7 +119,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // A locked chat's call: the bare line only (Android showLockedNotification).
     func lockedNotice(_ id: String) {
-        guard UserDefaults.standard.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "New notification", bundle: AppLanguage.bundle)
         content.sound = .default
@@ -128,7 +128,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // Something new for the account put away (AccountVault.watchOthers): its name, nothing else.
     func otherAccount(id: String, name: String) {
-        guard UserDefaults.standard.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }
+        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.threadIdentifier = "account-" + id
         content.sound = .default
