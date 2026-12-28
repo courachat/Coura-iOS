@@ -47,8 +47,8 @@ enum ConversationBackupIOS {
         let chs = ChannelStore.shared.channels.filter { !$0.isRoom }
         var own: [String: Data] = [:], pq: [String: Data] = [:]
         for c in chs {
-            if let d = AccountSpace.current.defaults.data(forKey: "coura.channelOwn." + c.id) { own[c.id] = d }
-            if let d = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + c.id) { pq[c.id] = d }
+            if let d = Sealed.fromDefaults(AccountSpace.current.defaults.data(forKey: "coura.channelOwn." + c.id)) { own[c.id] = d }
+            if let d = Sealed.fromDefaults(AccountSpace.current.defaults.data(forKey: "coura.channelPq." + c.id)) { pq[c.id] = d }
         }
         var prefs: [String: String] = [:]
         for (k, v) in AccountSpace.current.defaults.dictionaryRepresentation() where prefPrefixes.contains(where: { k.hasPrefix($0) }) {
@@ -113,8 +113,8 @@ enum ConversationBackupIOS {
         groups.save()
         for c in p.channels where ChannelStore.shared.channel(c.id) == nil {
             ChannelStore.shared.upsert(c)
-            if let d = p.channelOwn[c.id] { AccountSpace.current.defaults.set(d, forKey: "coura.channelOwn." + c.id) }
-            if let d = p.channelPq[c.id] { AccountSpace.current.defaults.set(d, forKey: "coura.channelPq." + c.id) }
+            if let d = p.channelOwn[c.id] { AccountSpace.current.defaults.set(Sealed.inDefaults(d), forKey: "coura.channelOwn." + c.id) }
+            if let d = p.channelPq[c.id] { AccountSpace.current.defaults.set(Sealed.inDefaults(d), forKey: "coura.channelPq." + c.id) }
         }
         for (k, s) in p.social where ChannelSocialStore.shared.byChannel[k] == nil { ChannelSocialStore.shared.restore(k, s) }
         CallLog.shared.restore(p.callLog)

@@ -342,14 +342,14 @@ enum ChannelEngine {
         for chunk in stride(from: 0, to: tags.count, by: 20) {
             events += await pool(c.relays).query(["kinds": [1059], "#h": Array(tags[chunk..<min(chunk + 20, tags.count)]), "limit": 200])
         }
-        var pq: Data? = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id)
+        var pq: Data? = Sealed.fromDefaults(AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id))
         for e in events.sorted(by: { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }) {
             guard let ev = try? couraEventFromJson(json: jsonString(e)) else { continue }
             // welcome / refused carry the Kyber ciphertext: the hybrid key comes from it (§2.4).
             if let ct = try? couraChannelOuterKemCt(outer: ev), !ct.isEmpty,
                let key = try? couraChannelMemberDecapsulate(memberSk: c.memberSk, channelPkHex: id, kemCt: ct) {
                 pq = key
-                AccountSpace.current.defaults.set(key, forKey: "coura.channelPq." + id)
+                AccountSpace.current.defaults.set(Sealed.inDefaults(key), forKey: "coura.channelPq." + id)
             }
             guard let key = pq, let inner = try? couraChannelUnwrap(outer: ev, convKey: key), inner.pubkey == id,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }

@@ -469,7 +469,7 @@ struct ChannelMembersView: View {
 @MainActor
 enum AdminLinks {
     static func create(_ id: String, kind: String, expiresAt: Int64) async -> String? {
-        guard let c = ChannelStore.shared.channel(id), c.iAmAdmin, let pq = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id),
+        guard let c = ChannelStore.shared.channel(id), c.iAmAdmin, let pq = Sealed.fromDefaults(AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id)),
               let linkKeyMaterial = Optional(couraChannelRandomKeypair()) else { return nil }
         let invite = linkKeyMaterial
         let t = UInt64(ChannelEngine.now())

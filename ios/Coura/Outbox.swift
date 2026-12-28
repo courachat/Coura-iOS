@@ -118,8 +118,8 @@ extension Outbox {
     private struct Pending: Codable { let to: String; let text: String; let at: Int64 }
     private static let pendingKey = "coura.outbox.pending"
     private static var pending: [Pending] {
-        get { (AccountSpace.current.defaults.data(forKey: pendingKey)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? [] }
-        set { AccountSpace.current.defaults.set(try? JSONEncoder().encode(Array(newValue.suffix(500))), forKey: pendingKey) }
+        get { Sealed.fromDefaults(AccountSpace.current.defaults.data(forKey: pendingKey)).flatMap { try? JSONDecoder().decode([Pending].self, from: $0) } ?? [] }
+        set { AccountSpace.current.defaults.set((try? JSONEncoder().encode(Array(newValue.suffix(500)))).flatMap { Sealed.inDefaults($0) }, forKey: pendingKey) }
     }
 
     static func queue(_ text: String, to: String) {

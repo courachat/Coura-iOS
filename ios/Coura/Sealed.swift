@@ -65,6 +65,11 @@ enum Sealed {
         return (try? h.read(upToCount: 4)) == magic
     }
 
+    // Secrets kept in an account's settings (a channel's keys, messages waiting to go out), sealed
+    // like its files; an older plain value still reads.
+    static func inDefaults(_ data: Data, space: AccountSpace = .current) -> Data? { seal(data, for: space.dir) }
+    static func fromDefaults(_ data: Data?, space: AccountSpace = .current) -> Data? { data.flatMap { open($0, for: space.dir) } }
+
     static func write(_ data: Data, to url: URL) throws {
         guard let sealed = seal(data, for: url) else { throw CocoaError(.fileWriteUnknown) }
         try sealed.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
