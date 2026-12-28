@@ -64,42 +64,66 @@ enum ConversationBackupIOS {
                               social: ChannelSocialStore.shared.byChannel.filter { k, _ in chs.contains { $0.id == k } },
                               callLog: CallLog.shared.entries, blocked: BlockList.shared.contacts, prefs: prefs, files: files)
         let plain = try JSONEncoder().encode(payload)
-        let initial = try couraPasswordFileEncryptorNew(password: code, chunkSize: chunk)
-        var out = initial.header
-        var offset = 0
-        repeat {
-            let end = min(offset + Int(chunk), plain.count)
-            out.append(try initial.encryptor.sealChunk(plaintext: plain.subdata(in: offset..<end), isLast: end == plain.count))
-            offset = end
-        } while offset < plain.count
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("coura-backup-" + f.string(from: Date()) + ".coura")
-        try out.write(to: url, options: [.atomic, .completeFileProtection])
+        // The .coura container Android uses too (its name and type inside, the recovery code as
+        // the password, as Android cleans it): COURA for Android opens this backup.
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try plain.write(to: tmp, options: .completeFileProtection)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try? FileManager.default.removeItem(at: url)
+        try CouraContainer.encrypt(password: code.uppercased().filter { $0.isLetter || $0.isNumber }, input: tmp,
+                                   name: "coura-backup.json", mime: "application/json", output: url)
         AccountSpace.current.defaults.set(now, forKey: lastKey)
         return url
     }
 
+    // This app's backup, or one made by COURA for Android (a .coura container holding a zip): both
+    // are sealed with the recovery code (CPA2), the chunk size read from the header.
     static func open(_ data: Data, code: String) throws -> Payload {
-        guard data.count > 36 else { throw Failure.notBackup }
-        let dec = try couraPasswordFileDecryptorNew(password: code, header: data.prefix(36))
+        guard data.count > 36, data.prefix(4) == Data("CPA2".utf8) else { throw Failure.notBackup }
+        let clean = code.uppercased().filter { $0.isLetter || $0.isNumber }
+        var plain: Data?
+        for pw in [code, clean] where plain == nil { plain = try? decryptAll(data, password: pw) }
+        guard let plain else { throw Failure.wrongCode }
+        if let p = try? JSONDecoder().decode(Payload.self, from: plain) {
+            if p.manifest.format > format { throw Failure.tooNew }
+            return p
+        }
+        // A container: its name and type first (4-byte length, JSON), then the content.
+        if plain.count > 4 {
+            let metaLen = plain.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            if metaLen > 0, 4 + metaLen <= plain.count,
+               (try? JSONSerialization.jsonObject(with: plain.subdata(in: 4..<(4 + metaLen)))) as? [String: Any] != nil {
+                let content = plain.subdata(in: (4 + metaLen)..<plain.count)
+                if content.prefix(2) == Data("PK".utf8) {
+                    do { return try AndroidBackup.payload(zip: content) } catch { throw Failure.notBackup }
+                }
+                if let p = try? JSONDecoder().decode(Payload.self, from: content) {
+                    if p.manifest.format > format { throw Failure.tooNew }
+                    return p
+                }
+            }
+        }
+        if (try? JSONSerialization.jsonObject(with: plain)) != nil { throw Failure.tooNew }
+        throw Failure.notBackup
+    }
+
+    private static func decryptAll(_ data: Data, password: String) throws -> Data {
+        let header = data.prefix(36)
+        let size = header.suffix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let dec = try couraPasswordFileDecryptorNew(password: password, header: header)
         var plain = Data()
         var offset = 36
-        let sealed = Int(chunk) + 16
-        do {
-            while offset < data.count {
-                let end = min(offset + sealed, data.count)
-                plain.append(try dec.openChunk(ciphertextWithTag: data.subdata(in: offset..<end), isLast: end == data.count))
-                offset = end
-            }
-        } catch { throw Failure.wrongCode }
-        guard dec.isFinished() else { throw Failure.wrongCode }
-        guard let p = try? JSONDecoder().decode(Payload.self, from: plain) else {
-            if (try? JSONSerialization.jsonObject(with: plain)) != nil { throw Failure.tooNew }
-            throw Failure.notBackup
+        let sealed = size + 16
+        while offset < data.count {
+            let end = min(offset + sealed, data.count)
+            plain.append(try dec.openChunk(ciphertextWithTag: data.subdata(in: offset..<end), isLast: end == data.count))
+            offset = end
         }
-        if p.manifest.format > format { throw Failure.tooNew }
-        return p
+        guard dec.isFinished() else { throw Failure.wrongCode }
+        return plain
     }
 
     // The history replaced; groups and channels already here are kept, missing ones added; the

@@ -22,6 +22,8 @@ targets:
       - path: Generated/coura.swift
     dependencies:
       - package: LiveKitWebRTC
+      # SQLite, to read a backup made by COURA for Android (AndroidBackup).
+      - sdk: libsqlite3.tbd
       # tor itself (static library), see the CI step "Fetch tor".
       - framework: Libs/tor.xcframework
         embed: false
