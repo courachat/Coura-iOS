@@ -10,9 +10,13 @@ struct ContentView: View {
     @AppStorage("coura.backup.offer") private var backupOffer = false
     @ObservedObject private var groupRecovery = GroupRecovery.shared
     @Environment(\.scenePhase) private var scenePhase
+    // Privacy → Incognito keyboard (Android IME_FLAG_NO_PERSONALIZED_LEARNING): the keyboard neither
+    // corrects nor learns what is typed in COURA, in every field.
+    @AppStorage("coura.pref.incognitoKeyboard") private var incognito = true
 
     var body: some View {
         content
+            .autocorrectionDisabled(incognito)
             .onAppear { TorService.shared.start(); NetworkStatus.shared.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { lock.didEnterBackground(); disguise.backToCover() }
@@ -156,7 +160,10 @@ struct SessionRunner: ViewModifier {
                     groups.applyEdit(mid, group: gid, text: text, at: at, poll: PollSpec.parse(c.body["poll"] as? [String: Any])?.json)
                 }
             case "group_msg_deleted":
-                if target.senderId == c.from, !target.sent { groups.deleteMessages([mid], group: gid) }
+                if target.senderId == c.from, !target.sent {
+                    if c.body["trace"] as? Bool == true && AccountSpace.current.defaults.bool(forKey: "coura.pref.deleteTrace") { groups.replaceWithTrace(mid, group: gid) }
+                    else { groups.deleteMessages([mid], group: gid) }
+                }
             default: break
             }
             return true
@@ -164,7 +171,11 @@ struct SessionRunner: ViewModifier {
         guard let id = c.body["id"] as? String, let target = chats.message(id, peer: c.from) else { return false }
         switch c.type {
         case "deleted":
-            if !target.sent { chats.deleteMessages([id], peer: c.from) }
+            // A trace only when both sides keep one (Android traceForDeletion).
+            if !target.sent {
+                if c.body["trace"] as? Bool == true && AccountSpace.current.defaults.bool(forKey: "coura.pref.deleteTrace") { chats.replaceWithTrace(id, peer: c.from) }
+                else { chats.deleteMessages([id], peer: c.from) }
+            }
         case "edited":
             if let text = c.body["text"] as? String, !target.sent, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                // Within the edit window, with a margin for clocks (Android applyMessageEdit).

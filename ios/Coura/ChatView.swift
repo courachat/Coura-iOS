@@ -301,6 +301,10 @@ struct ChatView: View {
                 .padding(.horizontal, 12).padding(.vertical, 5)
                 .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
                 .padding(.vertical, 4).frame(maxWidth: .infinity)
+        } else if m.trace == true {
+            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id)) {
+                if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
+            }
         } else {
             messageRow(m, all: all, proxy: proxy)
         }
@@ -491,7 +495,7 @@ struct ChatView: View {
         guard forEveryone else { return }
         // A "deleted" instruction per message of mine, through the session (Android sendDeletion).
         for m in targets where m.sent {
-            sendControl(["type": "deleted", "id": m.id, "trace": false])
+            sendControl(["type": "deleted", "id": m.id, "trace": AccountSpace.current.defaults.bool(forKey: "coura.pref.deleteTrace")])
         }
     }
 

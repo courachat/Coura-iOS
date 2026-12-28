@@ -74,7 +74,30 @@ final class MediaDownloads: ObservableObject {
         case "video": wanted = on("autoDlVideos", false)
         default: wanted = on("autoDlDocs", false)
         }
-        if wanted { shared.fetch(f, message: id, auto: true, save: save) }
+        guard wanted else { return }
+        // "Use mobile data" off: on mobile data the file waits for Wi-Fi (Android WAIT_WIFI), in
+        // the account it came for.
+        if !on("autoDlMobile", true) && NetworkStatus.shared.expensive {
+            let space = AccountSpace.current
+            shared.waitingWifi.append((f, id, save, space))
+            shared.watchWifi()
+            return
+        }
+        shared.fetch(f, message: id, auto: true, save: save)
+    }
+
+    // Files held back on mobile data, fetched once on Wi-Fi.
+    fileprivate var waitingWifi: [(Attachment, String, (Attachment) -> Void, AccountSpace)] = []
+    private var wifiWatch: NSObjectProtocol?
+    fileprivate func watchWifi() {
+        guard wifiWatch == nil else { return }
+        wifiWatch = NotificationCenter.default.addObserver(forName: NetworkStatus.unmetered, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                let list = MediaDownloads.shared.waitingWifi
+                MediaDownloads.shared.waitingWifi = []
+                for (f, id, save, space) in list { space.run { MediaDownloads.shared.fetch(f, message: id, auto: true, save: save) } }
+            }
+        }
     }
 
     func fetch(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {

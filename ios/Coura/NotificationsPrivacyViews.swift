@@ -7,6 +7,8 @@ struct NotificationsView: View {
     @Pref("notifCalls") private var calls = true
     @Pref("callVibrate") private var vibrate = true
     @Pref("callFullScreen") private var fullScreen = true
+    @AppStorage("coura.pref.ringtone") private var ringtone = "default"
+    @State private var showRingtone = false
     @AppStorage("coura.pref.notifContent") private var content = "full"
     @State private var showContent = false
 
@@ -26,7 +28,7 @@ struct NotificationsView: View {
             InfoSectionTitle(text: "Calls")
             InfoCard {
                 ToggleRow(title: "Notifications", note: "Get a notification for incoming calls", isOn: $calls)
-                NavRow(title: "Ringtone", note: "Default ringtone")
+                NavRow(title: "Ringtone", note: ringtone == "none" ? "None" : "Default") { showRingtone = true }
                 ToggleRow(title: "Vibrate", note: "Vibrate the device for an incoming call", isOn: $vibrate)
                 ToggleRow(title: "Full screen calls",
                           note: "A call turns the screen on and shows full screen. When off, it arrives as a simple notification.",
@@ -53,6 +55,13 @@ struct NotificationsView: View {
                     showContent = false
                 }, instant: true)
             }
+            if showRingtone {
+                RadioDialog(title: "Ringtone", options: [("default", "Default"), ("none", "None")],
+                            initial: ringtone, onCancel: { showRingtone = false }, onConfirm: { key in
+                    ringtone = key
+                    showRingtone = false
+                }, instant: true)
+            }
         }
     }
 }
@@ -68,7 +77,8 @@ struct PrivacyView: View {
     @Pref("incognitoKeyboard") private var incognito = true
     @Pref("disguiseMode") private var disguise = false
     @Pref("hideCallIp") private var hideIp = false
-    @Pref("keyMode") private var keyMode = false
+    // The same switch as the conversation menu (Android coura-keymode).
+    @ObservedObject private var keyModeState = KeyMode.shared
     @Pref("linkApproval") private var linkApproval = false
     @Pref("stripMetadata") private var stripMetadata = true
     @AppStorage(PrivacyPrefs.photoKey) private var photo = "contacts"
@@ -126,7 +136,7 @@ struct PrivacyView: View {
                           isOn: $hideIp)
                 ToggleRow(title: "Key mode",
                           note: "Add an extra layer of encryption to your conversations with a secret key that you share only with your recipient",
-                          isOn: $keyMode)
+                          isOn: $keyModeState.enabled)
                 ToggleRow(title: "Ask for my approval for link connections",
                           note: "When someone uses your QR code or invitation link, you see the name they give and accept or decline before the conversation opens",
                           isOn: $linkApproval)

@@ -29,7 +29,7 @@ struct ActiveGroupCall: Equatable {
 final class GroupCallEngine: NSObject, ObservableObject {
     static let shared = GroupCallEngine()
 
-    @Published private(set) var roomId: String?
+    @Published private(set) var roomId: String? { didSet { Ringer.updateIdleTimer() } }
     @Published private(set) var callType = "audio"
     @Published private(set) var participants: [GroupCallParticipant] = []
     @Published private(set) var activeCalls: [String: ActiveGroupCall] = [:]
@@ -160,13 +160,11 @@ final class GroupCallEngine: NSObject, ObservableObject {
         guard ringing != gid else { return }
         ringing = gid
         Notifier.shared.groupCall(gid, name: name, video: type == "video")
+        // Rings as a one-to-one call does (ringtone and vibration from the settings), 30 s at most.
+        if !CallSession.shared.active && !active { Ringer.shared.start() }
         ringTask?.cancel()
         ringTask = Task { [weak self] in
-            for _ in 0..<15 {
-                guard let self, !Task.isCancelled, self.ringing == gid else { return }
-                if AccountSpace.current.defaults.object(forKey: "coura.pref.callVibrate") as? Bool ?? true { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-            }
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard let self, !Task.isCancelled, self.ringing == gid else { return }
             self.dismissBanner(gid)
         }
@@ -176,6 +174,7 @@ final class GroupCallEngine: NSObject, ObservableObject {
         guard ringing == gid else { return }
         ringing = nil
         ringTask?.cancel(); ringTask = nil
+        if !(CallSession.shared.peerId != nil && CallSession.shared.status == .ringing) { Ringer.shared.stop() }
         Notifier.shared.cancelGroupCall(gid)
     }
 

@@ -36,6 +36,8 @@ final class ChatStore: ObservableObject {
         var keyedFileUrl: String? = nil
         // A view-once message opened (by me if received, by the peer if sent).
         var opened: Bool? = nil
+        // Where a message its author deleted for everyone was (Chats → Keep a trace): no content.
+        var trace: Bool? = nil
     }
     // Pinned for both sides (Android PinnedItemEntity): until when (nil: always).
     struct Pin: Codable, Equatable { var pinned: Bool; var at: Int64; var until: Int64? }
@@ -66,6 +68,7 @@ final class ChatStore: ObservableObject {
         // A message as the list shows it (Android buildMessagePreview): a poll's question, a file's
         // type or name, "Message sent/received" for a keyed one, a readable label for a COURA link.
         static func preview(_ m: Message) -> String {
+            if m.trace == true { return String(localized: "This message was deleted", bundle: AppLanguage.bundle) }
             if let p = PollSpec.parse(json: m.poll) { return "📊 " + p.question }
             if let f = m.file { return m.text.isEmpty || f.viewOnce == true ? f.preview : m.text }
             if m.keyed != nil { return m.sent ? String(localized: "Message sent", bundle: AppLanguage.bundle) : String(localized: "Message received", bundle: AppLanguage.bundle) }
@@ -130,6 +133,16 @@ final class ChatStore: ObservableObject {
     func message(_ id: String, peer: String) -> Message? { conversation(peer)?.messages.first { $0.id == id } }
 
     // Messages deleted here (for me, or by their author): the history, nothing else.
+    // Deleted by its author, a trace stays in its place (Android replaceWithDeleteTrace).
+    func replaceWithTrace(_ id: String, peer: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == peer }),
+              let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        let old = conversations[i].messages[j]
+        conversations[i].messages[j] = Message(id: "deleted-" + id, text: "", ts: old.ts, sent: false, status: "delivered",
+                                               expiresAt: old.expiresAt, trace: true)
+        save()
+    }
+
     func deleteMessages(_ ids: Set<String>, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
         conversations[i].messages.removeAll { ids.contains($0.id) }

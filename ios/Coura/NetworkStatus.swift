@@ -8,6 +8,9 @@ final class NetworkStatus: ObservableObject {
     static let shared = NetworkStatus()
     static let restored = Notification.Name("coura.connectionRestored")
     @Published private(set) var online = true
+    // On mobile data or a personal hotspot (Android onMeteredNetwork): "Wi-Fi only" downloads wait.
+    @Published private(set) var expensive = false
+    static let unmetered = Notification.Name("coura.unmeteredNetwork")
     private let monitor = NWPathMonitor()
     private var started = false
 
@@ -16,7 +19,13 @@ final class NetworkStatus: ObservableObject {
         started = true
         monitor.pathUpdateHandler = { path in
             let now = path.status == .satisfied
-            Task { @MainActor in NetworkStatus.shared.update(now) }
+            let costly = path.isExpensive || path.isConstrained
+            Task { @MainActor in
+                let was = NetworkStatus.shared.expensive
+                NetworkStatus.shared.expensive = costly
+                if was && !costly && now { NotificationCenter.default.post(name: NetworkStatus.unmetered, object: nil) }
+                NetworkStatus.shared.update(now)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "coura.network"))
     }

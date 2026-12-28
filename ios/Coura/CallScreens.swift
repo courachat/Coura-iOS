@@ -7,11 +7,16 @@ final class CallSession: ObservableObject {
     static let shared = CallSession()
     enum Status { case calling, ringing, connecting, connected, ended }
 
-    @Published var peerId: String?
+    @Published var peerId: String? { didSet { ring(); Ringer.updateIdleTimer() } }
     var peerName = ""
     @Published var callType = "audio"
-    @Published var status: Status = .calling
-    @Published var outgoing = true
+    @Published var status: Status = .calling { didSet { ring() } }
+    @Published var outgoing = true { didSet { ring() } }
+
+    // Rings while a call comes in, only then.
+    private func ring() {
+        if peerId != nil && status == .ringing && !outgoing { Ringer.shared.start() } else { Ringer.shared.stop() }
+    }
     @Published var muted = false
     @Published var speaker = false
     @Published var cameraOn = true
@@ -68,6 +73,8 @@ final class CallSession: ObservableObject {
 struct CallOverlay: View {
     @ObservedObject var session = CallSession.shared
     @EnvironmentObject var chats: ChatStore
+    // Settings → Notifications → Full screen calls: off, the call arrives as a banner at the top.
+    @AppStorage("coura.pref.callFullScreen") private var fullScreen = true
     var body: some View {
         if let peer = session.peerId {
             let name = chats.conversation(peer)?.name ?? peer
@@ -77,12 +84,48 @@ struct CallOverlay: View {
                                cameraOn: session.cameraOn, onRestore: { session.minimized = false }, onMic: { session.toggleMic() },
                                onCam: { session.toggleCamera() }, onEnd: { session.end() })
             } else if session.status == .ringing && !session.outgoing {
-                IncomingCallScreen(peerId: peer, name: name, video: session.callType == "video")
+                if fullScreen { IncomingCallScreen(peerId: peer, name: name, video: session.callType == "video") }
+                else { IncomingCallBanner(peerId: peer, name: name, video: session.callType == "video") }
             } else if session.callType == "video" {
                 VideoCallScreen(peerId: peer, name: name)
             } else {
                 CallScreen(peerId: peer, name: name)
             }
+        }
+    }
+}
+
+// An incoming call as a banner (Full screen calls off): who, Decline and Answer.
+struct IncomingCallBanner: View {
+    let peerId: String
+    let name: String
+    let video: Bool
+    var body: some View {
+        VStack {
+            HStack(spacing: 12) {
+                ProfileAvatar(id: peerId, name: name, size: 44, fontSize: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(roboto(16, .semibold)).foregroundStyle(.white).lineLimit(1)
+                    (video ? Text("Incoming video call") : Text("Incoming voice call")).font(roboto(13)).foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer()
+                Button { CallSession.shared.end() } label: {
+                    Image("mi_call_end").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(.white)
+                        .frame(width: 46, height: 46).background(Circle().fill(Color(hex: 0xf25f5c)))
+                }
+                .accessibilityIdentifier("declineCall")
+                Button { CallEngine.shared.answer() } label: {
+                    Image(video ? "mi_videocam" : "mi_call").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(.white)
+                        .frame(width: 46, height: 46).background(Circle().fill(Color(hex: 0x06d6a0)))
+                }
+                .accessibilityIdentifier("answerCall")
+            }
+            .buttonStyle(.plain)
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color(hex: 0x0d1f35)))
+            .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
+            .padding(.horizontal, 10).padding(.top, 6)
+            Spacer()
         }
     }
 }

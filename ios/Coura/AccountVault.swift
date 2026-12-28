@@ -347,7 +347,7 @@ struct AccountsView: View {
             TextField("", text: text, axis: isMono ? .vertical : .horizontal)
                 .font(isMono ? mono(15) : roboto(15)).foregroundStyle(Palette.textWhite).tint(Palette.appAccent)
                 .lineLimit(isMono ? 3 : 1)
-                .textInputAutocapitalization(isMono ? TextInputAutocapitalization.characters : TextInputAutocapitalization.sentences).autocorrectionDisabled(isMono)
+                .textInputAutocapitalization(isMono ? TextInputAutocapitalization.characters : TextInputAutocapitalization.sentences).autocorrectionDisabled(isMono || AccountSpace.current.defaults.object(forKey: "coura.pref.incognitoKeyboard") as? Bool ?? true)
                 .disabled(busy)
                 .accessibilityIdentifier(id)
         }

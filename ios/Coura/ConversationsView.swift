@@ -376,6 +376,7 @@ struct ConversationList: View {
     private func preview(_ g: GroupStore.Group) -> String {
         guard let m = g.messages.last else { return "" }
         // A poll or a file shows as such (Android buildMessagePreview).
+        if m.trace == true { return String(localized: "This message was deleted", bundle: AppLanguage.bundle) }
         let body = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text
         if m.sent { return "You: " + body }
         if m.senderId.isEmpty { return body }

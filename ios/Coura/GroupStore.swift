@@ -25,6 +25,8 @@ final class GroupStore: ObservableObject {
         var mentions: [[String: String]]? = nil
         // A long text still showing its beginning (LongText.Ref JSON).
         var longRef: String? = nil
+        // Where a message its author deleted for everyone was (Chats → Keep a trace): no content.
+        var trace: Bool? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -102,6 +104,16 @@ final class GroupStore: ObservableObject {
     }
 
     func message(_ mid: String, group id: String) -> Message? { group(id)?.messages.first { $0.id == mid } }
+
+    // Deleted by its author, a trace stays in its place (Android replaceGroupMessageWithDeleteTrace).
+    func replaceWithTrace(_ mid: String, group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }),
+              let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
+        let old = groups[i].messages[j]
+        groups[i].messages[j] = Message(id: "deleted-" + mid, senderId: old.senderId, text: "", ts: old.ts, sent: false, status: "delivered",
+                                        expiresAt: old.expiresAt, trace: true)
+        save()
+    }
 
     func deleteMessages(_ ids: Set<String>, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }

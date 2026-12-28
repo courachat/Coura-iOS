@@ -496,7 +496,7 @@ struct GroupChatView: View {
         deleting = false
         guard forEveryone else { return }
         for m in targets where m.sent {
-            sendToMembers(["type": "group_msg_deleted", "groupId": groupId, "deletedMsgId": m.id, "trace": false])
+            sendToMembers(["type": "group_msg_deleted", "groupId": groupId, "deletedMsgId": m.id, "trace": AccountSpace.current.defaults.bool(forKey: "coura.pref.deleteTrace")])
         }
     }
 
@@ -548,6 +548,10 @@ struct GroupChatView: View {
         // An album shows once, at its first message.
         if !albumMsgs.isEmpty && albumMsgs.first?.id != m.id {
             EmptyView()
+        } else if m.trace == true {
+            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id)) {
+                if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
+            }
         } else if m.senderId.isEmpty {
             Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 12).padding(.vertical, 5)

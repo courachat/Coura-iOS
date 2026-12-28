@@ -1,5 +1,30 @@
 import SwiftUI
 
+// Where a message its author deleted for everyone was (Android DeletedMessageBubble): no content,
+// only that a message was there; a long press selects it, to delete it here like any message.
+struct DeletedTraceBubble: View {
+    let ts: Int64
+    let selected: Bool
+    let onSelect: () -> Void
+    var body: some View {
+        HStack {
+            HStack(spacing: 6) {
+                Image(systemName: "nosign").font(.system(size: 13)).foregroundStyle(Palette.textMuted)
+                Text("This message was deleted").font(roboto(14).italic()).foregroundStyle(Palette.textMuted)
+                Text(Date(timeIntervalSince1970: Double(ts) / 1000), style: .time).font(roboto(11)).foregroundStyle(Palette.textMuted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bubbleReceived))
+            Spacer(minLength: 60)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 3)
+        .background(selected ? Palette.accentBlue.opacity(0.12) : .clear)
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.4, perform: onSelect)
+        .onTapGesture { if selected { onSelect() } }
+    }
+}
+
 // What a long press on a message offers, as Android's ChatScreen: the selection bar, the reaction
 // bar above the selected message, the reply quote and its composer bar, "Delete this message?",
 // and forwarding.
