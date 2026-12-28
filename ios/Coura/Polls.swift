@@ -577,7 +577,7 @@ struct PollCard: View {
             }
             HStack {
                 Text(total == 0 ? String(localized: "No votes yet", bundle: AppLanguage.bundle)
-                     : total == 1 ? "1 vote" : String(format: String(localized: "%lld votes", bundle: AppLanguage.bundle), total))
+                     : total == 1 ? String(localized: "1 vote", bundle: AppLanguage.bundle) : String(format: String(localized: "%lld votes", bundle: AppLanguage.bundle), total))
                     .font(roboto(12)).foregroundStyle(inkMuted)
                 Spacer()
                 Text(over ? String(localized: "Poll closed", bundle: AppLanguage.bundle)

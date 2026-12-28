@@ -103,7 +103,7 @@ struct GroupCallScreen: View {
     private var statusText: String {
         if !connected { return String(localized: "Connecting…", bundle: AppLanguage.bundle) }
         let n = engine.participants.count
-        return n == 1 ? "1 participant" : String(localized: "\(n) participants", bundle: AppLanguage.bundle)
+        return n == 1 ? String(localized: "1 participant", bundle: AppLanguage.bundle) : String(localized: "\(n) participants", bundle: AppLanguage.bundle)
     }
 
     // A call link's own link; a group's is shared from its info page.

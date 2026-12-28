@@ -590,7 +590,7 @@ struct JoinChannelView: View {
                 if p.endsAt > 0 {
                     RoomCountdownLine(endsAt: p.endsAt).padding(.top, 4)
                 } else if p.subscribers != nil || !isCertifiedChannel(p.channelId) {
-                    Text(p.subscribers.map { $0 == 1 ? "1 subscriber" : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
+                    Text(p.subscribers.map { $0 == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
                          ?? String(localized: "Channel", bundle: AppLanguage.bundle))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                 }

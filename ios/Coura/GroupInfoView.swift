@@ -260,7 +260,7 @@ struct GroupInfoView: View {
     }
 
     private func createdLine(_ g: GroupStore.Group?, count: Int) -> String {
-        let n = count == 1 ? "1 member" : "\(count) members"
+        let n = count == 1 ? String(localized: "1 member", bundle: AppLanguage.bundle) : String(localized: "\(count) members", bundle: AppLanguage.bundle)
         guard let ms = g?.createdAt else { return n }
         let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000), dateStyle: .long, timeStyle: .none)
         return "Created on \(date) · \(n)"
