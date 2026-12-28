@@ -138,13 +138,72 @@ enum ConversationBackupIOS {
     }
 }
 
+// The steps of an export or an import (Android BackupProgressOverlay): each with its circle, the
+// current one turning, done ones ticked; at the end a green ✓ or the error, then OK.
+struct BackupStepsOverlay: View {
+    let titles: [String]
+    let step: Int
+    let error: String?
+    var note: String? = nil
+    let onDone: () -> Void
+    var body: some View {
+        let finished = error != nil || step > titles.count
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer().frame(height: 40)
+            ForEach(Array(titles.enumerated()), id: \.offset) { i, t in
+                let n = i + 1
+                let done = error == nil && (step > n || step > titles.count)
+                let current = error == nil && step == n && !done
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(done ? Palette.appAccent : current ? Palette.appAccent.opacity(0.25) : Palette.textMuted.opacity(0.18))
+                        if done { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) }
+                        else if current { ProgressView().tint(Palette.appAccent).scaleEffect(0.6) }
+                    }
+                    .frame(width: 28, height: 28)
+                    Text(t).font(roboto(18, done || current ? .semibold : .regular)).foregroundStyle(done || current ? Palette.textWhite : Palette.textMuted)
+                }
+                .padding(.vertical, 10)
+            }
+            Spacer()
+            if finished {
+                VStack(spacing: 18) {
+                    ZStack {
+                        Circle().fill((error == nil ? Color(hex: 0x22A35A) : Palette.danger).opacity(0.15)).frame(width: 96, height: 96)
+                        if error == nil { Image(systemName: "checkmark").font(.system(size: 44, weight: .bold)).foregroundStyle(Color(hex: 0x22A35A)) }
+                        else { Text("!").font(roboto(44, .bold)).foregroundStyle(Palette.danger) }
+                    }
+                    if let error { Text(error).font(roboto(15)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center) }
+                    else if let note { Text(LocalizedStringKey(note)).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center) }
+                }
+                .frame(maxWidth: .infinity)
+                .transition(.scale.combined(with: .opacity))
+            }
+            Spacer()
+            Button(action: onDone) {
+                Text("OK").font(roboto(16, .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent.opacity(finished ? 1 : 0.4)))
+            }
+            .disabled(!finished)
+        }
+        .padding(24)
+        .background(Palette.bgDark.ignoresSafeArea())
+        .animation(.easeOut(duration: 0.25), value: finished)
+    }
+}
+
 // Settings → Backup and recovery → Conversation backup (Android BackupScreen).
 struct BackupView: View {
     @EnvironmentObject var account: Account
     @EnvironmentObject var chats: ChatStore
     @EnvironmentObject var groups: GroupStore
     @State private var choosing = false
-    @State private var step: String?
+    // Android BackupProgressOverlay: the steps, the current one turning, then ✓ or the error.
+    @State private var titles: [String]?
+    @State private var step = 0
+    @State private var failure: String?
+    @State private var pendingShare: URL?
     @State private var exported: URL?
     @State private var importing = false
     @State private var confirmData: Data?
@@ -213,14 +272,10 @@ struct BackupView: View {
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(3)
                 }
             }
-            if let step {
-                ZStack {
-                    Color.black.opacity(0.5).ignoresSafeArea()
-                    VStack(spacing: 14) {
-                        ProgressView().tint(Palette.appAccent)
-                        Text(LocalizedStringKey(step)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
-                    }
-                    .padding(28).background(RoundedRectangle(cornerRadius: 20).fill(Palette.bgDark2))
+            if let titles {
+                BackupStepsOverlay(titles: titles, step: step, error: failure) {
+                    self.titles = nil
+                    if let u = pendingShare { pendingShare = nil; exported = u }
                 }
             }
         }
@@ -228,35 +283,40 @@ struct BackupView: View {
 
     private func export(_ withFiles: Bool) {
         choosing = false
-        step = "Encrypting"
+        failure = nil
+        titles = [String(localized: "Copying the history", bundle: AppLanguage.bundle), String(localized: "Encrypting", bundle: AppLanguage.bundle),
+                  String(localized: "Backup complete", bundle: AppLanguage.bundle)]
+        step = 1
         Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            step = 2
             try? await Task.sleep(nanoseconds: 100_000_000)
             do {
                 let url = try ConversationBackupIOS.export(account: account, chats: chats, groups: groups, withFiles: withFiles)
-                step = nil
-                Toast.shared.show("Backup complete")
-                exported = url
+                step = 4
+                pendingShare = url
             } catch {
-                step = nil
-                Toast.shared.show(ConversationBackupIOS.message(error))
+                failure = ConversationBackupIOS.message(error)
             }
         }
     }
 
     private func restore(_ data: Data) {
         guard let code = account.recoveryCode else { return }
-        step = "Decrypting"
+        failure = nil
+        titles = [String(localized: "Decrypting", bundle: AppLanguage.bundle), String(localized: "Restoring", bundle: AppLanguage.bundle),
+                  String(localized: "Import complete", bundle: AppLanguage.bundle)]
+        step = 1
         Task {
             try? await Task.sleep(nanoseconds: 100_000_000)
             do {
                 let p = try ConversationBackupIOS.open(data, code: code)
-                step = "Restoring"
+                step = 2
+                try? await Task.sleep(nanoseconds: 100_000_000)
                 try ConversationBackupIOS.restore(p, account: account, chats: chats, groups: groups)
-                step = nil
-                Toast.shared.show("Import complete")
+                step = 4
             } catch {
-                step = nil
-                Toast.shared.show(ConversationBackupIOS.message(error))
+                failure = ConversationBackupIOS.message(error)
             }
         }
     }
