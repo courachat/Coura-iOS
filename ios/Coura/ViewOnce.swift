@@ -107,6 +107,39 @@ struct ViewOnceView: View {
 }
 
 @MainActor
+// View-once files of channel and room posts (Android ChannelMedia view-once): opened once by a
+// reader, then gone from this phone; in a room its author learns it was opened ("opened").
+@MainActor
+enum ChannelViewOnce {
+    struct Shown: Identifiable { let post: String; let index: Int; let url: URL; let kind: String; var id: String { post + "-" + String(index) } }
+
+    // True when the file is view-once (handled here, whatever happened).
+    static func open(_ cid: String, post p: ChannelPost, index i: Int, mine: Bool, show: @escaping (URL, String) -> Void) -> Bool {
+        guard i < p.files.count, p.files[i].viewOnce == true else { return false }
+        let f = p.files[i]
+        if mine || f.opened == true { return true }
+        if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) { show(u, f.kind); return true }
+        MediaDownloads.shared.fetch(f, message: p.id + "-" + String(i)) { done in
+            guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), i < c.posts[pi].files.count else { return }
+            c.posts[pi].files[i] = done
+            ChannelStore.shared.upsert(c)
+            if let u = done.localURL { show(u, done.kind) }
+        }
+        return true
+    }
+
+    // Closed: the file leaves this phone, the post says "Opened"; in a room, its author is told.
+    static func closed(_ cid: String, _ s: Shown) {
+        guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == s.post }), s.index < c.posts[pi].files.count else { return }
+        var f = c.posts[pi].files[s.index]
+        if let u = f.localURL { try? FileManager.default.removeItem(at: u) }
+        f.local = nil; f.url = nil; f.key = nil; f.opened = true
+        c.posts[pi].files[s.index] = f
+        ChannelStore.shared.upsert(c)
+        if c.isRoom { ChannelViews.markOpened(cid, post: s.post) }
+    }
+}
+
 enum ViewOnce {
     static let kinds: Set<String> = ["image", "video", "audio", "audiofile"]
 

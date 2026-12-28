@@ -361,8 +361,6 @@ struct ChatView: View {
         }
     }
 
-    // A file: fetched first; then a photo or a video opens here, anything else in another app
-    // (Android opens documents with the phone's viewer).
     // Both ways (Android): only when I allow read receipts, and only for messages whose sender
     // allows them; each message is acknowledged once ("read" here).
     private func sendReadReceipts() {
@@ -377,6 +375,8 @@ struct ChatView: View {
         Task { _ = try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
     }
 
+    // A file: fetched first; then a photo or a video opens here, anything else in another app
+    // (Android opens documents with the phone's viewer).
     private func openFile(_ m: ChatStore.Message) {
         guard let f = m.file else { return }
         // My file that could not go out: a tap sends it again.
@@ -1059,6 +1059,8 @@ struct InputBar: View {
     var viewOnce: Binding<Bool>? = nil
     // A room whose creator turned voice messages off: the send button only (Android allowVoice).
     var allowVoice = true
+    // "Post…" in a channel.
+    var placeholder = "Message…"
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
     @AppStorage("coura.pref.enterSends") private var enterSends = false
     @Environment(\.colorScheme) private var scheme
@@ -1181,7 +1183,7 @@ struct InputBar: View {
                         .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
                 }
                 .accessibilityIdentifier("attachButton")
-                TextField("", text: $text, prompt: Text("Message…").font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),
+                TextField("", text: $text, prompt: Text(LocalizedStringKey(placeholder)).font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),
                           axis: .vertical)
                     .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
                     .submitLabel(enterSends ? .send : .return)

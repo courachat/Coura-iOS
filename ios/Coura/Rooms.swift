@@ -74,6 +74,8 @@ struct RoomView: View {
     @State private var attaching = false
     @State private var showCamera = false
     @State private var viewing: Attachment?
+    @State private var viewOnceMode = false
+    @State private var viewOnceOpen: ChannelViewOnce.Shown?
     @EnvironmentObject var account: Account
 
     private var me: String { ChannelCreator.isMine(channelId) ? channelId : (store.channel(channelId)?.memberPk ?? "") }
@@ -168,6 +170,9 @@ struct RoomView: View {
         .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
             if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
         }
+        .fullScreenCover(item: $viewOnceOpen) { s in
+            ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
+        }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(onDone: { d, n, m in showCamera = false; Task { await upload([(d, n, m)], caption: "") } }, onCancel: { showCamera = false })
         }
@@ -260,7 +265,8 @@ struct RoomView: View {
         VStack(spacing: 0) {
             SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
                 MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine, status: "sent",
-                                                         editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 || !album(p).isEmpty ? p.files[0] : nil, poll: p.poll),
+                                                         editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 || !album(p).isEmpty ? p.files[0] : nil, poll: p.poll,
+                                                         preview: p.preview, opened: p.files.first?.opened),
                               senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),
                               avatarId: author(p), showSender: first,
                               quote: p.replyTo == nil ? nil : (target.map { nameOf(author($0)) }, target.map(preview) ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -303,6 +309,7 @@ struct RoomView: View {
     // A file: fetched first; a photo or a video then opens here.
     private func open(_ p: ChannelPost, _ i: Int = 0) {
         guard i < p.files.count else { return }
+        if ChannelViewOnce.open(channelId, post: p, index: i, mine: author(p) == me, show: { viewOnceOpen = ChannelViewOnce.Shown(post: p.id, index: i, url: $0, kind: $1) }) { return }
         let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
             if f.kind == "image" || f.kind == "video" { viewing = f }
@@ -359,6 +366,19 @@ struct RoomView: View {
 
     private func upload(_ loaded: [(Data, String, String)], caption: String, voiceSeconds: Int? = nil) async {
         guard let sk = account.privateKey() else { return }
+        // View-once (Android): each file on its own, never in an album, no preview.
+        if viewOnceMode {
+            viewOnceMode = false
+            for (n, x) in loaded.enumerated() {
+                guard var a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds) else { continue }
+                if ViewOnce.kinds.contains(a.kind) { a.viewOnce = true; a.thumb = nil }
+                guard let up = await FileSender.upload(a, accountSk: sk),
+                      await ChannelCreator.publishRoomPost(channelId, text: n == loaded.count - 1 ? caption : "", files: [up]) else {
+                    Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); continue
+                }
+            }
+            return
+        }
         // Several photos or videos: one message with all of them, up to 20 (Android MAX_POST_FILES),
         // shown as an album; the caption with the last.
         let media = loaded.allSatisfy { $0.2.hasPrefix("image/") || $0.2.hasPrefix("video/") }
@@ -408,7 +428,7 @@ struct RoomView: View {
         }
         // The group's writing bar: files, camera, voice when the room allows it (Android ChannelComposer).
         InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                 onVoice: { data, secs in sendVoice(data, secs) }, allowVoice: store.channel(channelId)?.voice ?? true)
+                 onVoice: { data, secs in sendVoice(data, secs) }, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
     }
 
     private func send() {

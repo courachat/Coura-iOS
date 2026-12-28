@@ -100,6 +100,34 @@ struct LinkPreview: Codable, Equatable {
 
 // The card under a message with a link (Android LinkPreviewCard): its image from the file server,
 // the domain, title and description; a tap opens the link.
+// A channel or room post's link preview (Android ChannelManager.cleanLinkPreview): kept only for a
+// link really in the text, http(s), bounded texts, the domain always recomputed from the address,
+// the image only from https (and fetched, as every image, from COURA's file servers).
+enum ChannelLinkPreview {
+    static func read(_ lp: [String: Any]?, text: String) -> LinkPreview? {
+        guard let lp, let url = (lp["url"] as? String).map({ String($0.prefix(2000)) }), url.hasPrefix("http://") || url.hasPrefix("https://"),
+              !url.contains(" "), text.contains(url), let host = URL(string: url)?.host else { return nil }
+        let title = (lp["title"] as? String).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)) }.flatMap { $0.isEmpty ? nil : $0 }
+        let desc = (lp["desc"] as? String).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500)) }.flatMap { $0.isEmpty ? nil : $0 }
+        let img = (lp["img"] as? String).map { String($0.prefix(2000)) }.flatMap { $0.hasPrefix("https://") ? $0 : nil }
+        guard title != nil || img != nil else { return nil }
+        return LinkPreview(url: url, domain: host, title: title, description: desc, imageUrl: img)
+    }
+
+    static func dict(_ p: LinkPreview) -> [String: Any] {
+        var o: [String: Any] = ["url": p.url, "domain": p.domain]
+        if let t = p.title { o["title"] = t }
+        if let d = p.description { o["desc"] = d }
+        if let i = p.imageUrl { o["img"] = i }
+        return o
+    }
+
+    static func make(_ text: String, accountSk: Data?) async -> LinkPreview? {
+        guard LinkPreview.enabled, let sk = accountSk, let url = LinkPreview.firstUrl(text) else { return nil }
+        return await LinkPreview.fetch(url, accountSk: sk)?.0
+    }
+}
+
 struct LinkPreviewCard: View {
     let preview: LinkPreview
     var sent = false

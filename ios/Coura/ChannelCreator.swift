@@ -379,11 +379,14 @@ enum ChannelCreator {
         if !files.isEmpty { item["files"] = files.map(fileRef) }
         if let poll { item["poll"] = poll.dict }
         if let replyTo { item["reply_to"] = replyTo }
+        let lp = files.isEmpty && poll == nil ? await ChannelLinkPreview.make(body, accountSk: Keychain.get(AccountSpace.current.key("coura.privkey"))) : nil
+        if let lp { item["lp"] = ChannelLinkPreview.dict(lp) }
         let t = max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1)
         guard let wrapped = roomWrap(c, item: item, at: t) else { return false }
         let (w, remake) = wrapped
         var post = ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json)
         post.replyTo = replyTo
+        post.preview = lp
         c.posts.append(post)
         ChannelStore.shared.upsert(c)
         return await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0

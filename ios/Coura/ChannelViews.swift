@@ -37,6 +37,13 @@ enum ChannelViews {
     private static func setAcked(_ id: String, _ kind: String, _ s: Set<String>) { AccountSpace.current.defaults.set(Array(s.suffix(2000)), forKey: ackKey(id, kind)) }
     private static var seenHere: [String: Set<String>] = [:]
 
+    // A view-once post of someone else opened here (rooms): told once in the next receipt.
+    private static func openedKey(_ id: String) -> String { "coura.channelOpened." + id }
+    static func markOpened(_ id: String, post: String) {
+        var l = AccountSpace.current.defaults.stringArray(forKey: openedKey(id)) ?? []
+        if !l.contains(post) { l.append(post); AccountSpace.current.defaults.set(Array(l.suffix(200)), forKey: openedKey(id)) }
+    }
+
     // A post shown on screen.
     static func markSeen(_ id: String, post: String) {
         seenHere[AccountSpace.current.id + "|" + id, default: []].insert(post)
@@ -52,11 +59,14 @@ enum ChannelViews {
         let seenNow = seenHere[AccountSpace.current.id + "|" + id] ?? []
         let seen = Array(posts.filter { seenNow.contains($0.id) && !seenDone.contains($0.id) }.prefix(cap))
         let recv = Array(posts.filter { !recvDone.contains($0.id) && !seen.contains($0) }.prefix(cap))
-        guard !recv.isEmpty || !seen.isEmpty else { return }
+        let openedIds = c.isRoom ? (AccountSpace.current.defaults.stringArray(forKey: openedKey(id)) ?? []) : []
+        let opened = posts.filter { openedIds.contains($0.id) }
+        guard !recv.isEmpty || !seen.isEmpty || !opened.isEmpty else { return }
         let signerSk = ChannelCreator.own(id)?.channelSk ?? c.memberSk
         let entries: ([ChannelPost]) -> [[String: String]] = { list in list.map { ["post": $0.id, "tok": token(signerSk, post: $0.id)] } }
         var item: [String: Any] = ["t": "views", "recv": entries(recv + seen)]
         if !seen.isEmpty { item["seen"] = entries(seen) }
+        if !opened.isEmpty { item["opened"] = entries(opened) }
         let t = UInt64(ChannelEngine.now())
         let signer = couraChannelRandomKeypair(), throwaway = couraChannelRandomKeypair()
         guard let inner = try? couraSignEvent(pubkeyHex: signer.publicHex, createdAt: t, kind: 6078, tags: [], content: jsonString(item), privkey: signer.secret),
@@ -69,6 +79,7 @@ enum ChannelViews {
         guard await pool.publish(Publisher.eventJson(outer)) > 0 else { return }
         setAcked(id, "recv", recvDone.union((recv + seen).map(\.id)))
         setAcked(id, "seen", seenDone.union(seen.map(\.id)))
+        if !openedIds.isEmpty { AccountSpace.current.defaults.removeObject(forKey: openedKey(id)) }
     }
 
     // Staff side: receipts of the last weeks, counted per post (distinct tokens).
@@ -83,7 +94,7 @@ enum ChannelViews {
             for e in (epochNow > 5 ? epochNow - 5 : 0)...(epochNow + 1) { tags.append(viewTag(ck.tagKey, e)) }
         }
         let pool = RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : Array(c.relays.prefix(5)))
-        var recv: [String: Set<String>] = [:], seen: [String: Set<String>] = [:]
+        var recv: [String: Set<String>] = [:], seen: [String: Set<String>] = [:], openedPosts = Set<String>()
         let known = Set(c.posts.map(\.id))
         let skHex = staffSk.map { String(format: "%02x", $0) }.joined()
         for e in await pool.query(["kinds": [1059], "#h": tags, "limit": 1000], timeout: 8) {
@@ -92,6 +103,10 @@ enum ChannelViews {
                   let inner = try? couraEventFromJson(json: json), (try? couraVerifyEvent(event: inner)) == true,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
                   item["t"] as? String == "views" else { continue }
+            // A participant opened one of my view-once posts (rooms): my copy shows it opened.
+            for x in ((item["opened"] as? [[String: Any]]) ?? []).prefix(cap) {
+                if let post = x["post"] as? String, post.count == 64, known.contains(post) { openedPosts.insert(post) }
+            }
             for kind in ["recv", "seen"] {
                 var taken = Set<String>()
                 for x in ((item[kind] as? [[String: Any]]) ?? []).prefix(cap * 2) {
@@ -107,6 +122,9 @@ enum ChannelViews {
             let p = ch.posts[i].id
             ch.posts[i].recvCount = Swift.max(ch.posts[i].recvCount ?? 0, recv[p]?.count ?? 0)
             ch.posts[i].seenCount = Swift.max(ch.posts[i].seenCount ?? 0, seen[p]?.count ?? 0)
+            if ch.isRoom, openedPosts.contains(p), (ch.posts[i].author ?? id) == ChannelSocial.me(ch) {
+                for k in ch.posts[i].files.indices where ch.posts[i].files[k].viewOnce == true { ch.posts[i].files[k].opened = true }
+            }
         }
         ChannelStore.shared.upsert(ch)
     }

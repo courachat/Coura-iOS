@@ -31,6 +31,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var longRef: String? = nil
     // In a room, the message this one answers (Android replyToId, "reply_to").
     var replyTo: String? = nil
+    // The link preview its author made (Android "lp"); its image only from a file server.
+    var preview: LinkPreview? = nil
     var shownText: String { shown(nil).text }
     // Every version, the main one first: (language code, text); the main one's code may be empty.
     var versions: [(code: String, text: String)] {
@@ -510,6 +512,7 @@ enum ChannelEngine {
                 // A long post: its whole text and versions are in a file, fetched now (§5.1).
                 if let l = ChannelLong.ref(item) { c.posts[c.posts.count - 1].longRef = l; ChannelLong.fetchSoon(id, post: inner.id) }
                 if c.isRoom, let r = item["reply_to"] as? String, r.count == 64, r.allSatisfy(\.isHexDigit) { c.posts[c.posts.count - 1].replyTo = r.lowercased() }
+                c.posts[c.posts.count - 1].preview = ChannelLinkPreview.read(item["lp"] as? [String: Any], text: text)
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
@@ -563,7 +566,9 @@ enum ChannelEngine {
         return Attachment(kind: ["image", "video", "audio", "audiofile"].contains(type) ? type : "file", name: name,
                           mime: f["mime"] as? String ?? "application/octet-stream", size: (f["size"] as? NSNumber)?.int64Value ?? 0,
                           url: url, key: key, inline: nil, local: nil, duration: (f["dur"] as? NSNumber)?.intValue,
-                          width: (f["w"] as? NSNumber)?.intValue, height: (f["h"] as? NSNumber)?.intValue)
+                          width: (f["w"] as? NSNumber)?.intValue, height: (f["h"] as? NSNumber)?.intValue,
+                          viewOnce: f["vo"] as? Bool == true && type != "file" ? true : nil,
+                          thumb: f["vo"] as? Bool == true ? nil : (f["thumb"] as? String).flatMap { $0.count < 64_000 ? $0 : nil })
     }
 
     private static func hmacHex(key: Data, data: Data) -> String {
@@ -706,6 +711,11 @@ struct ChannelView: View {
     @State private var postLang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
     @State private var postLangs: [String: String] = [:]
     @State private var langsSheet = false
+    @State private var attaching = false
+    @State private var pickingDocs = false
+    @State private var showCamera = false
+    @State private var viewOnceMode = false
+    @State private var viewOnceOpen: ChannelViewOnce.Shown?
     @State private var searching = false
     @State private var query = ""
     @State private var editingPost: ChannelPost?
@@ -818,43 +828,19 @@ struct ChannelView: View {
             .background(ChatBackground().ignoresSafeArea())
             // The creator and administrators write here (Android ChatInputBar "Post…"), with files and polls.
             if staff {
-                HStack(spacing: 4) {
-                    Button { picking = true } label: {
-                        Image(systemName: "paperclip").font(.system(size: 20)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
-                    }
-                    .accessibilityIdentifier("channelAttach")
-                    Button { newPoll = true } label: {
-                        Image(systemName: "chart.bar.xaxis").font(.system(size: 18)).foregroundStyle(Palette.textMuted).frame(width: 38, height: 44)
-                    }
-                    .accessibilityIdentifier("channelPoll")
+                // As Android's ChatInputBar for the creator and administrators: files, camera, voice,
+                // view-once, polls (in the + sheet), and the post's language when multilingual.
+                HStack(alignment: .bottom, spacing: 0) {
                     if c?.multiLang == true {
                         Button { langsSheet = true } label: {
                             Text(postLang.uppercased()).font(roboto(12, .bold)).foregroundStyle(postLangs.isEmpty ? Palette.textMuted : Palette.appAccent)
-                                .frame(width: 34, height: 44)
+                                .frame(width: 34, height: 48)
                         }
+                        .padding(.leading, 4)
                     }
-                    TextField("", text: $draft, prompt: Text("Post…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
-                        .font(roboto(16)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
-                        .accessibilityIdentifier("channelPostField")
-                    Button {
-                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty else { return }
-                        draft = ""
-                        let langs = postLangs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                        let lang = c?.multiLang == true ? postLang : nil
-                        postLangs = [:]
-                        Task { if !(await ChannelCreator.publishItem(channelId, text: text, lang: lang, langs: langs)) { Toast.shared.show("⚠ Unstable connection — try again") } }
-                    } label: {
-                        Group {
-                            if sending { ProgressView().tint(.white) } else { SendGlyph().fill(.white).frame(width: 20, height: 20) }
-                        }
-                        .frame(width: 48, height: 48).background(Circle().fill(Palette.appAccent))
-                    }
-                    .accessibilityIdentifier("channelPostSend")
+                    InputBar(text: $draft, onSend: postText, onAttach: { attaching = true }, onCamera: { showCamera = true },
+                             onVoice: { data, secs in sendVoice(data, secs) }, viewOnce: $viewOnceMode, placeholder: "Post…")
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -898,6 +884,29 @@ struct ChannelView: View {
             guard !items.isEmpty else { return }
             picked = []
             sendFiles(items)
+        }
+        .fileImporter(isPresented: $pickingDocs, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { sendDocuments(urls) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker(onDone: { d, n, m in showCamera = false; sendLoaded([(d, n, m)], caption: "") }, onCancel: { showCamera = false })
+        }
+        .fullScreenCover(item: $viewOnceOpen) { s in
+            ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
+        }
+        .overlay {
+            if attaching {
+                AttachSheet(onPick: { id in
+                    attaching = false
+                    switch id {
+                    case "gallery": picking = true
+                    case "files": pickingDocs = true
+                    case "camera": showCamera = true
+                    case "poll": newPoll = true
+                    default: break
+                    }
+                }, onClose: { attaching = false })
+            }
         }
         .photosPicker(isPresented: $pickingPicture, selection: $pictureItem, matching: .images)
         .onChange(of: pictureItem) { _, item in
@@ -1061,6 +1070,7 @@ struct ChannelView: View {
                     }
                     if !p.text.isEmpty {
                         Text(linkified(p.shown(c.preferredLang).text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        if let lp = p.preview { LinkPreviewCard(preview: lp).padding(.top, 4) }
                             .padding(.horizontal, 12).padding(.top, 8)
                         // The rest of a long post, from a server its author chose: on a tap.
                         if p.longRef != nil {
@@ -1153,9 +1163,11 @@ struct ChannelView: View {
 
     // A post's photos and videos: one at its size, several in a grid (Android ChannelMedia).
     @ViewBuilder private func postMedia(_ p: ChannelPost, _ media: [Int]) -> some View {
-        let cells = media.map { i in ChatStore.Message(id: p.id + "-(i)", text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
+        let cells = media.map { i in ChatStore.Message(id: p.id + "-\(i)", text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
         Group {
-            if cells.count == 1, let f = cells[0].file {
+            if cells.count == 1, let f = cells[0].file, f.viewOnce == true {
+                ViewOnceBubble(message: { var m = cells[0]; m.opened = f.opened; return m }(), file: f, onOpen: { open(p, media[0]) })
+            } else if cells.count == 1, let f = cells[0].file {
                 let ratio: CGFloat = (f.width ?? 0) > 0 && (f.height ?? 0) > 0 ? min(max(CGFloat(f.height!) / CGFloat(f.width!), 0.5), 1.6) : 0.75
                 MediaBubble(message: cells[0], file: f, onOpen: { open(p, media[0]) }, cell: CGSize(width: 250, height: 250 * ratio))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -1166,23 +1178,58 @@ struct ChannelView: View {
         .padding(4)
     }
 
+    // A text post, in its language and its other versions when the channel is multilingual.
+    private func postText() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        let langs = postLangs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let lang = store.channel(channelId)?.multiLang == true ? postLang : nil
+        postLangs = [:]
+        Task { if !(await ChannelCreator.publishItem(channelId, text: text, lang: lang, langs: langs)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+    }
+
     // Photos and videos picked for a post: prepared (metadata gone) and uploaded, then one post.
     private func sendFiles(_ items: [PhotosPickerItem]) {
-        guard let sk = account.privateKey() else { return }
-        sending = true
         let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
         Task {
+            var loaded: [(Data, String, String)] = []
+            for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
+            sendLoaded(loaded, caption: caption)
+        }
+    }
+
+    // Files of one post (a voice message: its length); view-once when the switch is on (Android).
+    private func sendLoaded(_ loaded: [(Data, String, String)], caption: String, voiceSeconds: Int? = nil) {
+        guard let sk = account.privateKey(), !loaded.isEmpty else { return }
+        let once = viewOnceMode
+        viewOnceMode = false
+        sending = true
+        Task {
             defer { sending = false }
             var files: [Attachment] = []
-            for item in items {
-                guard let (data, name, mime) = await loadPicked(item),
-                      let a = await FileSender.prepare(data, name: name, mime: mime, id: UUID().uuidString.lowercased()),
-                      let up = await FileSender.upload(a, accountSk: sk) else { continue }
+            for x in loaded {
+                guard var a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds) else { continue }
+                if once && ViewOnce.kinds.contains(a.kind) { a.viewOnce = true; a.thumb = nil }
+                guard let up = await FileSender.upload(a, accountSk: sk) else { continue }
                 files.append(up)
             }
             guard !files.isEmpty, await ChannelCreator.publishItem(channelId, text: caption, files: files) else {
                 Toast.shared.show("⚠ Unstable connection — try again"); return
+            }
+        }
+    }
+
+    // A voice post, disguised as chosen for this channel (Android sendChannelVoice).
+    private func sendVoice(_ data: Data, _ secs: Int) {
+        let mode = VoiceDisguise.mode(for: channelId)
+        guard mode != VoiceDisguise.off else { sendLoaded([(data, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs); return }
+        Task.detached {
+            let out = VoiceDisguise.apply(data, mode: mode)
+            await MainActor.run {
+                guard let out else { Toast.shared.show(String(localized: "Couldn't disguise the voice: the message was not sent.", bundle: AppLanguage.bundle)); return }
+                sendLoaded([(out, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs)
             }
         }
     }
@@ -1207,8 +1254,9 @@ struct ChannelView: View {
         }
     }
 
-    // A file of a post: fetched, then a photo or a video opens here.
+    // A file of a post: fetched, then a photo or a video opens here; a view-once one, once.
     private func open(_ p: ChannelPost, _ i: Int) {
+        if ChannelViewOnce.open(channelId, post: p, index: i, mine: mine, show: { viewOnceOpen = ChannelViewOnce.Shown(post: p.id, index: i, url: $0, kind: $1) }) { return }
         let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
             if f.kind == "image" || f.kind == "video" { viewing = f }

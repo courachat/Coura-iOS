@@ -130,6 +130,9 @@ extension ChannelCreator {
                                 "url": a.url ?? "", "key": a.key ?? "", "name": a.name, "mime": a.mime, "size": a.size]
         if let w = a.width, let h = a.height { f["w"] = w; f["h"] = h }
         if let d = a.duration { f["dur"] = d }
+        // View-once (Android "vo"), never for a document; else the tiny preview of a photo or video.
+        if a.viewOnce == true && a.kind != "file" { f["vo"] = true }
+        else if let t = a.thumb, a.kind == "image" || a.kind == "video" { f["thumb"] = t }
         return f
     }
 
@@ -146,11 +149,15 @@ extension ChannelCreator {
         if let poll { item["poll"] = poll.dict }
         if let lang { item["lang"] = lang }
         if !langs.isEmpty { item["langs"] = langs.mapValues { String($0.prefix(20000)) } }
+        // A text post with a link: its preview, made by its author (Android "lp").
+        let lp = files.isEmpty && poll == nil ? await ChannelLinkPreview.make(body, accountSk: ChannelLong.uploadKey(c)) : nil
+        if let lp { item["lp"] = ChannelLinkPreview.dict(lp) }
         // Too long for one item: the text and its versions go to a file (§5.1).
         guard await ChannelLong.move(&item, accountSk: ChannelLong.uploadKey(c)) else { return false }
         guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: expiration) else { return false }
         c.posts.append(ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json,
                                    lang: lang, langs: langs.isEmpty ? nil : langs))
+        c.posts[c.posts.count - 1].preview = lp
         ChannelStore.shared.upsert(c)
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }

@@ -25,6 +25,8 @@ struct Attachment: Codable, Equatable {
     // A tiny preview (48 px JPEG, base64) shown blurred until the photo or video is downloaded
     // (Android imageThumbEnc / videoThumbEnc); never for a view-once one.
     var thumb: String? = nil
+    // A view-once file of a channel or room post, opened here (or, on my own, by a participant).
+    var opened: Bool? = nil
 
     var isVoice: Bool { kind == "audio" }
 
