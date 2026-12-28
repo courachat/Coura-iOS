@@ -15,7 +15,7 @@ struct ContentView: View {
 
     var body: some View {
         content
-            .onAppear { TorService.shared.start() }
+            .onAppear { TorService.shared.start(); NetworkStatus.shared.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { lock.didEnterBackground(); disguise.backToCover() }
                 if phase == .active { lock.willEnterForeground() }
@@ -176,6 +176,10 @@ struct SessionRunner: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Back online: pending sends go at once (Android NetworkStatus subscribers).
+            .onReceive(NotificationCenter.default.publisher(for: NetworkStatus.restored)) { _ in
+                Outbox.retry(account: account, chats: chats, groups: groups)
+            }
             .overlay(alignment: .topLeading) {
                 // For the UI tests: the account's ID and the publishing result, not shown.
                 Color.clear.frame(width: 1, height: 1)
