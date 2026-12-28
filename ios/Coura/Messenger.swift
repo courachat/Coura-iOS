@@ -28,9 +28,18 @@ enum Messenger {
     // strict: several distinct authenticated keys for the ID are refused instead of taking the
     // newest (Android AliasCollisionException), when a conversation is about to start with it.
     static func resolve(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> String {
-        let (events, answered) = await relays.queryAnswered(["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5])
+        let filter: [String: Any] = ["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5]
+        var r = await relays.queryCounted(filter)
+        // Nothing while some relays refused or stayed silent (rate limits right after the app
+        // opens): asked again a little later rather than saying "not found" too soon.
+        for delay: UInt64 in [2, 4] where r.events.isEmpty && r.answered < r.total {
+            clog("LOOKUP", "\(alias): nothing, \(r.answered)/\(r.total) relays answered, again in \(delay) s")
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            r = await relays.queryCounted(filter)
+        }
+        let events = r.events
         // No relay answered: not "not found", which would be false.
-        if events.isEmpty && !answered { throw Failure.noAnswer }
+        if events.isEmpty && r.answered == 0 { throw Failure.noAnswer }
         let verified: [(Int, String)] = events.compactMap { e in
             guard let pub = e["pubkey"] as? String, let content = e["content"] as? String,
                   let obj = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
@@ -50,7 +59,14 @@ enum Messenger {
     static func fetchPeer(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> Peer {
         let pub = try await resolve(alias, relays: relays, strict: strict)
         let index = hex(sha256(Data(pub.utf8)))
-        let events = await relays.query(["kinds": [Publisher.kindMessage], "#h": [index], "limit": 20])
+        let keysFilter: [String: Any] = ["kinds": [Publisher.kindMessage], "#h": [index], "limit": 20]
+        var kr = await relays.queryCounted(keysFilter)
+        // Same as the directory: nothing while some relays refused, asked again a little later.
+        for delay: UInt64 in [2, 4] where kr.events.isEmpty && kr.answered < kr.total {
+            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            kr = await relays.queryCounted(keysFilter)
+        }
+        let events = kr.events
         var best: (Int64, [String: Any])? = nil
         for e in events {
             guard let envelopePub = e["pubkey"] as? String, let content = e["content"] as? String,

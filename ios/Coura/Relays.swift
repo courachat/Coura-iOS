@@ -86,24 +86,32 @@ extension RelayPool {
     // answered: at least one relay finished its answer (EOSE), so an empty result means "none",
     // not "nobody answered" (Android LookupOutcome NOT_FOUND vs NO_ANSWER).
     func queryAnswered(_ filter: [String: Any], timeout: TimeInterval = 8) async -> (events: [[String: Any]], answered: Bool) {
+        let r = await queryCounted(filter, timeout: timeout)
+        return (r.events, r.answered > 0)
+    }
+
+    // answered: how many relays finished their answer (EOSE), out of total; a relay that refused
+    // (CLOSED, e.g. rate-limited right after the app opens) or stayed silent does not count.
+    func queryCounted(_ filter: [String: Any], timeout: TimeInterval = 8) async -> (events: [[String: Any]], answered: Int, total: Int) {
         let subId = "q" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(20)
         guard let req = try? JSONSerialization.data(withJSONObject: ["REQ", String(subId), filter]),
-              let text = String(data: req, encoding: .utf8) else { return ([], false) }
+              let text = String(data: req, encoding: .utf8) else { return ([], 0, 0) }
+        let targets = self.targets
         let (lists, answered) = await withTaskGroup(of: ([[String: Any]], Bool).self) { group in
-            for relay in self.targets {
+            for relay in targets {
                 group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
             }
             var all: [[String: Any]] = []
-            var any = false
-            for await (list, eose) in group { all.append(contentsOf: list); any = any || eose }
-            return (all, any)
+            var count = 0
+            for await (list, eose) in group { all.append(contentsOf: list); if eose { count += 1 } }
+            return (all, count)
         }
         var seen = Set<String>()
         let unique = lists.filter { e in
             guard let id = e["id"] as? String else { return false }
             return seen.insert(id).inserted
         }
-        return (unique, answered)
+        return (unique, answered, targets.count)
     }
 
     private func queryOne(relay: String, text: String, subId: String, timeout: TimeInterval) async -> ([[String: Any]], Bool) {
@@ -126,6 +134,7 @@ extension RelayPool {
                       let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
                       arr.count >= 2, arr[1] as? String == subId else { continue }
                 if arr[0] as? String == "EOSE" { eose = true; break }
+                if arr[0] as? String == "CLOSED" { clog("RELAY", relay + " closed a query: " + (arr.count > 2 ? String(describing: arr[2]) : "")); break }
                 if arr[0] as? String == "EVENT", arr.count >= 3, let e = arr[2] as? [String: Any] { events.append(e) }
             }
         } catch { }
