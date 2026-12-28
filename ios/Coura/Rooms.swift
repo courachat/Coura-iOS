@@ -751,8 +751,30 @@ private struct RoomEndPicker: View {
 // A member's pseudonym as Android names it (pseudonymName): "Subscriber-1234" in a channel,
 // "Participant-1234" in a room.
 @MainActor
+// The creator's own nickname for a member wins (Android rememberMemberNicknames).
 func channelPseudonym(_ pk: String, channelId: String) -> String {
+    if let nick = ChannelNicknames.all(channelId)[pk] { return nick }
+    return channelPseudonymRaw(pk, channelId: channelId)
+}
+
+@MainActor
+func channelPseudonymRaw(_ pk: String, channelId: String) -> String {
     if ChannelStore.shared.channel(channelId)?.isRoom == true { return roomPseudonym(pk) }
     let n = (UInt64(pk.prefix(8), radix: 16) ?? 0) % 10000
     return String(format: String(localized: "Subscriber-%@", bundle: AppLanguage.bundle), String(format: "%04d", n))
+}
+
+// Creator: its own names for this channel's members (Android setMemberNickname), on this phone
+// only: never sent. Blank removes one.
+enum ChannelNicknames {
+    private static func key(_ channelId: String) -> String { "coura.channelNick." + channelId }
+    static func all(_ channelId: String) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: key(channelId)) as? [String: String] ?? [:]
+    }
+    static func set(_ channelId: String, member: String, name: String) {
+        var d = all(channelId)
+        let nick = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+        if nick.isEmpty { d[member] = nil } else { d[member] = nick }
+        UserDefaults.standard.set(d, forKey: key(channelId))
+    }
 }

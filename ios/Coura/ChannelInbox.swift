@@ -142,6 +142,7 @@ struct CreatorDmView: View {
     @State private var menu = false
     @State private var blockAsk = false
     @State private var confirmClear = false
+    @State private var renaming = false
     private var dmBlocked: Bool { (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(member) }
 
     var body: some View {
@@ -154,7 +155,9 @@ struct CreatorDmView: View {
                 ProfileAvatar(id: member, name: channelPseudonym(member, channelId: channelId), size: 36, fontSize: 13)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                    Text("Private conversation").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    // A renamed member keeps its own name in view under the nickname (Android).
+                    Text(ChannelNicknames.all(channelId)[member] != nil ? channelPseudonymRaw(member, channelId: channelId)
+                         : String(localized: "Private conversation", bundle: AppLanguage.bundle)).font(roboto(13)).foregroundStyle(Palette.textMuted)
                 }
                 .padding(.leading, 10)
                 Spacer()
@@ -200,11 +203,20 @@ struct CreatorDmView: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             if menu {
-                DropdownMenuView(items: [("clear", "Delete the conversation"), ("block", dmBlocked ? "Unblock private messages" : "Block")],
+                DropdownMenuView(items: [("clear", "Delete the conversation"), ("rename", "Rename"), ("block", dmBlocked ? "Unblock private messages" : "Block")],
                                  danger: dmBlocked ? [] : ["block"], onClose: { menu = false }) { id in
                     menu = false
                     if id == "clear" { confirmClear = true; return }
+                    if id == "rename" { renaming = true; return }
                     if dmBlocked { ChannelCreator.setDmBlocked(channelId, memberPk: member, blocked: false) } else { blockAsk = true }
+                }
+            }
+            if renaming {
+                GroupTextDialog(title: "Rename", hint: LocalizedStringKey(channelPseudonymRaw(member, channelId: channelId)), initial: ChannelNicknames.all(channelId)[member] ?? "",
+                                maxLength: 32, note: "Only you can see this nickname. It is just a personal reminder.", onCancel: { renaming = false }) { value in
+                    renaming = false
+                    ChannelNicknames.set(channelId, member: member, name: value)
+                    load()
                 }
             }
             if confirmClear {
@@ -342,7 +354,14 @@ struct ChannelMembersView: View {
                         let blocked = (c?.blocked ?? []).contains(m.pk)
                         HStack(spacing: 12) {
                             ProfileAvatar(id: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40, fontSize: 14)
-                            Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
+                                // A renamed member keeps its own name in view next to the date (Android).
+                                let nicked = ChannelNicknames.all(channelId)[m.pk] != nil
+                                Text((nicked ? channelPseudonymRaw(m.pk, channelId: channelId) + " · " : "")
+                                     + Date(timeIntervalSince1970: TimeInterval(m.joinedAt)).formatted(date: .numeric, time: .omitted))
+                                    .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                            }
                             Spacer()
                             if admin {
                                 Text("Admin").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)
@@ -384,8 +403,15 @@ struct ChannelMembersView: View {
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
-                DropdownMenuView(items: [("admin", admin ? "Remove administrator" : "Make administrator")] + (admin ? [("rename", "Rename")] : [])
-                                 + [("remove", c?.isRoom == true ? "Remove from room" : "Remove from channel"), ("block", "Block")],
+                let dmBlocked = (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(pk)
+                // Android's menus: a room, removing or blocking only; a channel, its nickname, private
+                // messages unblocked, administrator, then removing and blocking (not an administrator).
+                let items: [(String, String)] = c?.isRoom == true
+                    ? [("remove", "Remove from room"), ("block", "Block")]
+                    : [("rename", "Rename")] + (dmBlocked ? [("dmunblock", "Unblock private messages")] : [])
+                        + (admin ? [("admin", "Remove administrator")]
+                                 : [("admin", "Make administrator"), ("remove", "Remove from channel"), ("block", "Block")])
+                DropdownMenuView(items: items,
                                  danger: ["block", "remove"],
                                  onClose: { selected = nil }) { id in
                     selected = nil
@@ -397,6 +423,7 @@ struct ChannelMembersView: View {
                     if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
                     if id == "remove" { removing = pk }
                     if id == "rename" { naming = pk }
+                    if id == "dmunblock" { ChannelCreator.setDmBlocked(channelId, memberPk: pk, blocked: false) }
                 }
             }
             if let pk = removing {
@@ -424,12 +451,12 @@ struct ChannelMembersView: View {
                 }
             }
             if let pk = naming {
-                GroupTextDialog(title: "Rename", hint: "Administrator name", initial: c?.admins?.first(where: { $0.pk == pk && $0.until == nil })?.name ?? "",
-                                maxLength: 32, note: "This name appears under their posts when signing is on.", onCancel: { naming = nil }) { value in
+                // A nickname only the creator sees (Android MemberRenameDialog); empty removes it.
+                GroupTextDialog(title: "Rename", hint: LocalizedStringKey(channelPseudonymRaw(pk, channelId: channelId)), initial: ChannelNicknames.all(channelId)[pk] ?? "",
+                                maxLength: 32, note: "Only you can see this nickname. It is just a personal reminder.", onCancel: { naming = nil }) { value in
                     naming = nil
-                    Task { await ChannelCreator.update(channelId) { ch in
-                        if var a = ch.admins, let i = a.firstIndex(where: { $0.pk == pk && $0.until == nil }) { a[i].name = value.isEmpty ? nil : value; ch.admins = a }
-                    } }
+                    ChannelNicknames.set(channelId, member: pk, name: value)
+                    members = ChannelCreator.own(channelId)?.members ?? []
                 }
             }
         }
