@@ -263,7 +263,7 @@ struct GroupInfoView: View {
         let n = count == 1 ? String(localized: "1 member", bundle: AppLanguage.bundle) : String(localized: "\(count) members", bundle: AppLanguage.bundle)
         guard let ms = g?.createdAt else { return n }
         let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000), dateStyle: .long, timeStyle: .none)
-        return "Created on \(date) · \(n)"
+        return String(format: String(localized: "Created on %@", bundle: AppLanguage.bundle), date) + " · " + n
     }
 
     private func addMembers(_ ids: [String]) {
