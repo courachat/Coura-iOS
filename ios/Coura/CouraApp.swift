@@ -25,6 +25,7 @@ struct CouraApp: App {
             for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json", "drafts.json"] {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
             }
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("prefs.sealed"))
             // A second account left by a test before goes too.
             try? FileManager.default.removeItem(at: dir.appendingPathComponent("vault"))
         }

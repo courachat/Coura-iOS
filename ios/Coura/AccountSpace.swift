@@ -25,7 +25,12 @@ final class AccountSpace: @unchecked Sendable, Identifiable {
     }
 
     static let supportRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    static let primary = AccountSpace(id: "primary", dir: supportRoot, defaults: .standard, keyPrefix: "")
+    // The phone's own settings, never an account's (they stay in the standard preferences).
+    static let phonePrefixes = ["coura.lock.", "coura.deviceId", "coura.vault.", "coura.airplane", "coura.tor."]
+    static func isPhoneKey(_ k: String) -> Bool { phonePrefixes.contains { k.hasPrefix($0) } }
+    static let primary = AccountSpace(id: "primary", dir: supportRoot,
+                                      defaults: SealedDefaults(dir: supportRoot, legacy: .standard, legacyKeys: { $0.hasPrefix("coura.") && !isPhoneKey($0) }),
+                                      keyPrefix: "")
 
     private static let registryLock = NSLock()
     private static var secondaries: [String: AccountSpace] = [:]
@@ -35,8 +40,10 @@ final class AccountSpace: @unchecked Sendable, Identifiable {
     static func vault(_ id: String) -> AccountSpace {
         registryLock.lock(); defer { registryLock.unlock() }
         if let s = secondaries[id] { return s }
-        let s = AccountSpace(id: id, dir: supportRoot.appendingPathComponent("vault").appendingPathComponent(id),
-                             defaults: UserDefaults(suiteName: "coura.space." + id) ?? .standard, keyPrefix: "coura.vault." + id + ".")
+        let dir = supportRoot.appendingPathComponent("vault").appendingPathComponent(id)
+        let s = AccountSpace(id: id, dir: dir,
+                             defaults: SealedDefaults(dir: dir, legacy: UserDefaults(suiteName: "coura.space." + id), legacyKeys: { _ in true }),
+                             keyPrefix: "coura.vault." + id + ".")
         secondaries[id] = s
         return s
     }
