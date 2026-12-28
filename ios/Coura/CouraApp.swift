@@ -41,8 +41,6 @@ struct CouraApp: App {
                         .environmentObject(s.account).environmentObject(s.chats).environmentObject(s.groups).environmentObject(s.settings)
                 }
                 ShownAccount(session: accounts.shown).id(accounts.shown.id)
-                // Screenshots, recordings and the app switcher never show COURA (Android FLAG_SECURE).
-                SecureWindowAnchor().frame(width: 0, height: 0)
             }
         }
     }
