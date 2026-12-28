@@ -71,7 +71,9 @@ jobs:
           xcodebuild -project Coura.xcodeproj -scheme Coura -sdk iphonesimulator \
             -configuration Debug -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             -destination "id=$UDID" test > build.log 2>&1 \
-            || { grep -E "error:|failed|XCTAssert" -A3 build.log | head -n 100; tail -n 40 build.log; exit 1; }
+            || { grep -E "error:|failed|XCTAssert" -A3 build.log | head -n 100; tail -n 40 build.log;
+                 xcrun simctl spawn "$UDID" log show --last 90m --style compact --predicate 'subsystem == "org.courachat.coura"' > ../out/coura.log 2>&1 || true;
+                 exit 1; }
           grep -E "Test Case|Executed" build.log | tail -n 40
 
       - name: Keep the screenshot

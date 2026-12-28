@@ -168,6 +168,7 @@ struct NewConversationView: View {
                 onOpen(id)
             } catch let e {
                 linking = false
+                clog("LOOKUP", "ID check failed: \(e)")
                 // Not found on the relays, or no relay answered (not "not found", which would be false).
                 if let f = e as? Messenger.Failure, f == .ambiguous {
                     error = String(localized: "⚠ Several accounts match this ID — check the security fingerprint or the QR code before going on", bundle: AppLanguage.bundle)
