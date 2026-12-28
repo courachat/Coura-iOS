@@ -1070,8 +1070,8 @@ struct ChannelView: View {
                     }
                     if !p.text.isEmpty {
                         Text(linkified(p.shown(c.preferredLang).text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
-                        if let lp = p.preview { LinkPreviewCard(preview: lp).padding(.top, 4) }
                             .padding(.horizontal, 12).padding(.top, 8)
+                        if let lp = p.preview { LinkPreviewCard(preview: lp).padding(.horizontal, 12).padding(.top, 4) }
                         // The rest of a long post, from a server its author chose: on a tap.
                         if p.longRef != nil {
                             Button { ChannelLong.fetch(channelId, post: p.id, tapped: true) } label: {
