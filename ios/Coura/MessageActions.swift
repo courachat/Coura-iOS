@@ -99,6 +99,7 @@ struct ReactionBar: View {
                 .frame(width: 32, height: 32).background(Circle().fill(Palette.textWhite.opacity(0.08)))
                 .padding(.leading, 2)
                 .onTapGesture { more = true }
+                .accessibilityAddTraits(.isButton).accessibilityLabel(Text("More reactions"))
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 28).fill(Palette.dialogBg).shadow(color: .black.opacity(0.25), radius: 6, y: 2))
