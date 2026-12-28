@@ -17,6 +17,14 @@ final class FeatureTests: XCTestCase {
         e.tap()
         sleep(1)
     }
+    // The screen may still be settling: tap until the keyboard is up (as SendTests).
+    private func focus(_ field: XCUIElement) {
+        for _ in 0..<4 {
+            field.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 3) { return }
+            sleep(1)
+        }
+    }
     private func back() { if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap(); sleep(1) } }
 
     func testNewScreens() throws {
@@ -64,7 +72,7 @@ final class FeatureTests: XCTestCase {
             app.buttons["newConvOpen"].tap()
             let message = app.textFields["messageField"]
             if message.waitForExistence(timeout: 60) {
-                message.tap()
+                focus(message)
                 message.typeText("Draft kept, not sent")
                 back()
                 sleep(1)
@@ -83,7 +91,7 @@ final class FeatureTests: XCTestCase {
                 tap("createRoom")
                 let message = app.textFields["messageField"]
                 if message.waitForExistence(timeout: 60) {
-                    message.tap()
+                    focus(message)
                     message.typeText("Hello room")
                     tap("sendMessage")
                     sleep(3)
