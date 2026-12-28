@@ -90,8 +90,10 @@ enum AndroidBackup {
         var names: [String: String] = [:]
         for r in db.rows("contacts") { if let id = r.s("id"), let n = r.s("displayName"), !n.isEmpty { names[id] = n } }
         var byPeer: [String: [ChatStore.Message]] = [:]
+        // Disappearing and view-once messages never come back (Android leaves them out of a backup).
+        func ephemeral(_ r: Row) -> Bool { r.values["ttl"] != nil || r.values["deadline"] != nil || r.b("isViewOnce") }
         for r in db.rows("messages", order: "ts") {
-            guard let id = r.s("id"), let peer = r.s("peerId"), !peer.hasPrefix("LNK-") else { continue }
+            guard let id = r.s("id"), let peer = r.s("peerId"), !peer.hasPrefix("LNK-"), !ephemeral(r) else { continue }
             let type = r.s("type") ?? "text"
             let (file, text) = attachment(r, table: "messages", id: id)
             var m = ChatStore.Message(id: id, text: type == "deleted" ? "" : text, ts: r.i("ts"), sent: r.b("sent"), status: r.s("status") ?? "sent")
@@ -124,7 +126,7 @@ enum AndroidBackup {
         // Groups (not call links) and their messages.
         var byGroup: [String: [GroupStore.Message]] = [:]
         for r in db.rows("group_messages", order: "ts") {
-            guard let id = r.s("id"), let gid = r.s("groupId") else { continue }
+            guard let id = r.s("id"), let gid = r.s("groupId"), !ephemeral(r) else { continue }
             let type = r.s("type") ?? "text"
             let (file, text) = attachment(r, table: "group_messages", id: id)
             let sent = r.b("sent")
@@ -151,7 +153,7 @@ enum AndroidBackup {
         }
 
         let calls = db.rows("call_log").compactMap { r -> CallLogEntry? in
-            guard let peer = r.s("peerId"), !peer.hasPrefix("LNK-") else { return nil }
+            guard let peer = r.s("peerId"), !peer.hasPrefix("LNK-"), !ephemeral(r) else { return nil }
             return CallLogEntry(id: "android-" + String(r.i("id")), peerId: peer, name: r.s("name") ?? peer, isGroup: r.b("isGroup"),
                                 callType: r.s("callType") ?? "audio", outgoing: r.b("outgoing"), missed: r.b("missed"),
                                 durationSeconds: Int(r.i("durationSeconds")), ts: r.i("ts"))
