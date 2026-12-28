@@ -119,8 +119,9 @@ struct ChannelInfoView: View {
                 VStack(spacing: 0) {
                     ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)
                         .onTapGesture { if ChannelPictures.image(c) != nil { showPicture = true } }
-                    Text(c?.name ?? "").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 10)
+                    ChannelTitle(id: channelId, name: c?.name ?? "", size: 20, badgeSize: 20).padding(.top, 10)
                     if room, let end = c?.endsAt { RoomCountdownLine(endsAt: end).padding(.top, 4) }
+                    else if isCertifiedChannel(channelId) { CertifiedLabel(id: channelId).padding(.top, 2) }
                     if let about = c?.aboutShown, !about.isEmpty {
                         Text(about).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6).padding(.horizontal, 20)
                     }
@@ -348,6 +349,26 @@ struct ChannelSettingsView: View {
                         link("Messages from subscribers", (c?.allowDm ?? true) ? "On" : "Off") { ChannelDmSettingsView(channelId: channelId) }
                         divider
                         link(c?.isRoom == true ? "Blocked participants" : "Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
+                    }
+                    // Not certified yet: the request goes to the COURA team, its text ready in the field.
+                    if !isCertifiedChannel(channelId) {
+                        InfoSectionTitle(text: "Certified channel")
+                        InfoCard {
+                            NavigationLink {
+                                TeamChatView(prefill: String(format: String(localized: "Hello, I would like my channel “%@” to be certified.", bundle: AppLanguage.bundle), c?.name ?? ""))
+                            } label: {
+                                HStack {
+                                    Text("Request certification").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                                }
+                                .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text(withCertificationLink(String(localized: "To get the certified channel badge. Your request goes to the COURA team. More details at courachat.org.", bundle: AppLanguage.bundle)))
+                            .font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 6)
                     }
                     InfoSectionTitle(text: "Administrators")
                     InfoCard {

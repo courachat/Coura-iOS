@@ -462,7 +462,7 @@ struct ConversationList: View {
                             case .channel(let ch):
                                 ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread),
                                                 preview: ch.lastPreview, ts: ch.lastActivity * 1000, muted: ch.muted,
-                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name))
+                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id))
                                     .onTapGesture { onOpenChannel(ch.id) }
                                     .accessibilityIdentifier("channel-\(ch.name)")
                             }
@@ -505,6 +505,8 @@ struct ConversationRow: View {
     @ObservedObject private var mentionFlags = MentionFlags.shared
     // A channel whose name imitates COURA (not the official one).
     var unofficial = false
+    // A certified channel: the blue badge after its name.
+    var certified = false
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
     @AppStorage("coura.pref.chatPreviews") private var showPreviews = true
 
@@ -525,7 +527,8 @@ struct ConversationRow: View {
                         .font(roboto(17, .bold))
                         .foregroundStyle(Palette.textWhite)
                         .lineLimit(1)
-                    if unofficial { UnofficialLabel(text: "Unofficial", size: 11).padding(.leading, 2) }
+                    if certified { OfficialBadge(size: 17).padding(.leading, 1) }
+                    else if unofficial { UnofficialLabel(text: "Unofficial", size: 11).padding(.leading, 2) }
                     if muted {
                         Image("ic_bell_off").renderingMode(.template).resizable().frame(width: 14, height: 14)
                             .foregroundStyle(Palette.textMuted)

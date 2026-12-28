@@ -90,6 +90,8 @@ extension Notification.Name { static let channelDmsChanged = Notification.Name("
 // the private conversation with its creator.
 struct TeamChatView: View {
     var channelId: String? = nil
+    // Text already in the field when it opens (a certification request, Android teamChatDraft).
+    var prefill: String? = nil
     @EnvironmentObject var account: Account
     @Environment(\.dismiss) private var dismiss
     @State private var resolved: String?
@@ -195,6 +197,7 @@ struct TeamChatView: View {
     }
 
     private func setUp() async {
+        if let prefill, draft.isEmpty { draft = prefill }
         if let channelId { resolved = channelId; dms = ChannelDms.list(channelId); state = "ready"; await ChannelEngine.sync(channelId); return }
         guard let id = OfficialChannel.channelId, let sk = account.privateKey() else { state = "failed"; return }
         if ChannelStore.shared.channel(id) == nil {

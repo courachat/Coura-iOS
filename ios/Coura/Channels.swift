@@ -585,10 +585,11 @@ struct JoinChannelView: View {
             Spacer()
             if let p = preview {
                 channelAvatar(p.name, 104)
-                Text(p.name).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center).padding(.top, 18)
+                ChannelTitle(id: p.channelId, name: p.name, size: 22, badgeSize: 22).padding(.top, 18)
+                if isCertifiedChannel(p.channelId) { CertifiedLabel(id: p.channelId, size: 14).padding(.top, 4) }
                 if p.endsAt > 0 {
                     RoomCountdownLine(endsAt: p.endsAt).padding(.top, 4)
-                } else {
+                } else if p.subscribers != nil || !isCertifiedChannel(p.channelId) {
                     Text(p.subscribers.map { $0 == 1 ? "1 subscriber" : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
                          ?? String(localized: "Channel", bundle: AppLanguage.bundle))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
@@ -744,7 +745,7 @@ struct ChannelView: View {
                 ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
                     .onTapGesture { if mine { pickingPicture = true } }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(c?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    ChannelTitle(id: channelId, name: c?.name ?? "")
                     if c?.joinState == "pending" {
                         Text("Waiting for approval…").font(roboto(12)).foregroundStyle(Palette.textMuted)
                     } else if c?.showSubs == true, let n = c?.subscribers {
@@ -753,7 +754,7 @@ struct ChannelView: View {
                     } else if isCouraImitation(channelId: channelId, name: c?.name ?? "") {
                         UnofficialLabel(text: "Unofficial channel", size: 12)
                     } else {
-                        Text("Channel").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                        Text(channelLabel(channelId)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1).minimumScaleFactor(0.7)
                     }
                 }
                 .padding(.leading, 12)
