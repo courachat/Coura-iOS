@@ -85,7 +85,10 @@ enum FileTransfer {
             req.setValue(auth, forHTTPHeaderField: "Authorization")
             req.setValue(contentType, forHTTPHeaderField: "Content-Type")
             let delegate = progressId.map { UploadProgress.Delegate(id: $0) }
-            guard let (data, resp) = try? await Net.session.upload(for: req, from: body, delegate: delegate),
+            let result = try? await Net.session.upload(for: req, from: body, delegate: delegate)
+            // Cancelled by its sender: no other server is tried.
+            if let progressId, await UploadProgress.shared.cancelled.contains(progressId) { return nil }
+            guard let (data, resp) = result,
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { continue }

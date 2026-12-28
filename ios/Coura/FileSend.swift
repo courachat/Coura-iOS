@@ -34,6 +34,13 @@ enum FileSender {
     // A picked file as an attachment, its local copy kept under the message id: kind, size and,
     // for a photo or a video, its dimensions (and a video's or an audio file's duration).
     static func prepare(_ data: Data, name: String, mime: String, id: String, voiceSeconds: Int? = nil) async -> Attachment? {
+        // The kept copy and the encrypted one coexist while it goes out (Android
+        // hasEnoughDiskSpaceForSend): checked first, to fail cleanly rather than mid-write.
+        if let free = try? FileTransfer.mediaDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
+           free < Int64(Double(data.count) * 2.4) + 50_000_000 {
+            await MainActor.run { Toast.shared.show(String(localized: "Not enough storage space to send this file", bundle: AppLanguage.bundle)) }
+            return nil
+        }
         // Privacy → Remove metadata: location, date, phone model go before anything leaves.
         var data = data, name = name, mime = mime
         if voiceSeconds == nil, UserDefaults.standard.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true {
