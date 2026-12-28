@@ -151,10 +151,8 @@ struct ChatView: View {
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: peerId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: peerId)))
-        .environment(\.chatSeenTick, ChatLooks.seenTick(ChatLooks.bubble(for: peerId)))
         // Read receipts while the conversation is on screen (Android ChatScreen unreadIds).
-        .onAppear { sendReadReceipts() }
-        .onChange(of: chats.conversation(peerId)?.messages.count ?? 0) { _, _ in sendReadReceipts() }
+        .modifier(SeenAndReceipts(conv: peerId, count: chats.conversation(peerId)?.messages.count ?? 0, send: sendReadReceipts))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
         // Keyed texts are read again only with the key, once the conversation is left.

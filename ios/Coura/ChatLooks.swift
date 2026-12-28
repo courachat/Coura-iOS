@@ -71,6 +71,19 @@ enum ChatLooks {
     }
 }
 
+// A conversation's "seen" tick color, and its read receipts sent on screen and on each new message.
+struct SeenAndReceipts: ViewModifier {
+    let conv: String
+    let count: Int
+    let send: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .environment(\.chatSeenTick, ChatLooks.seenTick(ChatLooks.bubble(for: conv)))
+            .onAppear(perform: send)
+            .onChange(of: count) { _, _ in send() }
+    }
+}
+
 // The color of my bubbles in the conversation on screen.
 private struct BubbleColorKey: EnvironmentKey { static let defaultValue: Color? = nil }
 private struct SeenTickKey: EnvironmentKey { static let defaultValue = Color(hex: 0x06d6a0) }

@@ -216,10 +216,8 @@ struct GroupChatView: View {
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
         .environment(\.chatBubbleColor, ChatLooks.color(ChatLooks.bubble(for: groupId)))
-        .environment(\.chatSeenTick, ChatLooks.seenTick(ChatLooks.bubble(for: groupId)))
         // Read receipts while the group is on screen (Android GroupChatScreen unreadIds).
-        .onAppear { sendGroupReadReceipts() }
-        .onChange(of: groups.group(groupId)?.messages.count ?? 0) { _, _ in sendGroupReadReceipts() }
+        .modifier(SeenAndReceipts(conv: groupId, count: groups.group(groupId)?.messages.count ?? 0, send: sendGroupReadReceipts))
         .toolbar(.hidden, for: .navigationBar)
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)
