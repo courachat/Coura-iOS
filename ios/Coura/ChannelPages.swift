@@ -314,7 +314,14 @@ struct ChannelSettingsView: View {
                     }
                     InfoSectionTitle(text: "Posts")
                     InfoCard {
-                        textRow("Post duration", retentionLabel(c?.retention ?? 3)) { durations = true }
+                        NavigationLink { ChannelDurationView(channelId: channelId) } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Post duration").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                                Text(LocalizedStringKey(retentionLabel(c?.retention ?? 3))).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         divider
                         toggle("Allow comments", nil, o?.commentsOpen ?? true) { on in Task { await ChannelCreator.setComments(channelId, open: on) } }
                         divider
@@ -643,42 +650,112 @@ struct ChannelReactionsView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
     @State private var chosen: [String] = []
+    @State private var full = false
 
+    // Android ChannelReactionsPage: the switch, then the emoji offered (1 to 8), "n / 8" red when full.
     var body: some View {
         let c = store.channel(channelId)
+        let open = c?.reactionsOpen ?? true
         VStack(spacing: 0) {
             PageHeader(title: "Emoji reactions")
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text("Allow emoji reactions").font(roboto(16)).foregroundStyle(Palette.textWhite)
                         Spacer()
-                        CouraSwitch(isOn: Binding(get: { c?.reactionsOpen ?? true }, set: { on in Task { await ChannelCreator.setReactions(channelId, open: on) } }))
+                        CouraSwitch(isOn: Binding(get: { open }, set: { on in Task { await ChannelCreator.setReactions(channelId, open: on) } }))
                     }
-                    HStack(spacing: 6) {
-                        ForEach(chosen, id: \.self) { e in Text(e).font(.system(size: 26)) }
-                        Spacer()
-                        Text("\(chosen.count) / 8").font(roboto(13)).foregroundStyle(Palette.textMuted)
-                    }
-                    .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
-                        ForEach(Reactions.choices, id: \.self) { e in
-                            Text(e).font(.system(size: 28)).frame(width: 46, height: 46)
-                                .background(Circle().fill(chosen.contains(e) ? Palette.accentBlue.opacity(0.3) : Color.clear))
-                                .onTapGesture {
-                                    if let i = chosen.firstIndex(of: e) { chosen.remove(at: i) } else if chosen.count < 8 { chosen.append(e) }
-                                    let set = chosen
-                                    Task { await ChannelCreator.update(channelId) { $0.reactionSet = set } }
+                    .padding(16).background(RoundedRectangle(cornerRadius: 16).fill(Palette.surfaceBg))
+                    .padding(.horizontal, 16).padding(.top, 8)
+                    if open {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack {
+                                Text("Available reactions").font(roboto(15, .semibold)).foregroundStyle(Palette.appAccent)
+                                Spacer()
+                                Text("\(chosen.count) / 8").font(roboto(13, full ? .bold : .regular)).foregroundStyle(full ? Palette.danger : Palette.textMuted)
+                            }
+                            .padding(.horizontal, 16).padding(.top, 14)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+                                ForEach(Reactions.choices, id: \.self) { e in
+                                    let on = chosen.contains(e)
+                                    Text(e).font(.system(size: 24)).frame(width: 44, height: 44)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(on ? Palette.appAccent.opacity(0.22) : Color.clear))
+                                        .onTapGesture { toggle(e, on: on) }
                                 }
+                            }
+                            .padding(10)
                         }
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.surfaceBg))
+                        .padding(.horizontal, 16).padding(.top, 16)
+                        Text("Subscribers can only react with the emoji you choose, 8 at most.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            .lineSpacing(3).padding(.horizontal, 32).padding(.top, 8)
                     }
                 }
-                .padding(20)
+                .padding(.bottom, 28)
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { chosen = c.map { ChannelSocial.reactions($0) } ?? ChannelSocial.defaultReactions }
+    }
+
+    // At least one stays; a ninth only flashes the counter red.
+    private func toggle(_ e: String, on: Bool) {
+        if on && chosen.count > 1 { chosen.removeAll { $0 == e } }
+        else if !on && chosen.count < 8 { chosen.append(e) }
+        else if !on {
+            full = true
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { full = false }
+            return
+        } else { return }
+        let set = chosen
+        Task { await ChannelCreator.update(channelId) { $0.reactionSet = set } }
+    }
+}
+
+// How long posts last, on its own page (Android ChannelDurationPage).
+struct ChannelDurationView: View {
+    let channelId: String
+    @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
+    private let choices: [(Int, LocalizedStringKey)] = [(5, "24 hours"), (4, "7 days"), (1, "30 days"), (2, "6 months"), (3, "1 year"), (0, "As long as possible")]
+    var body: some View {
+        let current = store.channel(channelId)?.retention ?? 3
+        VStack(spacing: 0) {
+            PageHeader(title: "Post duration")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Applies to new posts: when it ends, they disappear from every phone and from servers.")
+                        .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.vertical, 16)
+                    ForEach(choices, id: \.0) { code, label in
+                        Button {
+                            Task { await ChannelCreator.update(channelId) { $0.retention = code } }
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 16) {
+                                ZStack {
+                                    if current == code {
+                                        Circle().fill(Palette.appAccent).frame(width: 22, height: 22)
+                                        Circle().fill(.white).frame(width: 10, height: 10)
+                                    } else {
+                                        Circle().stroke(Color(hex: 0x8b949e), lineWidth: 2).frame(width: 20, height: 20)
+                                    }
+                                }
+                                .frame(width: 22, height: 22)
+                                Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                            }
+                            .padding(.vertical, 14).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+        }
+        .background(Palette.infoPage.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
