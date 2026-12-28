@@ -266,6 +266,13 @@ struct RegenerateIdDialog: View {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         working = true
         Task {
+            // Groups to leave and no relay: the departures could not go out, and never could later
+            // (the old keys are gone with the new ID) — Android newIdNeedsConnection.
+            if !groups.groups.isEmpty, await RelayPool().queryCounted(["kinds": [0], "limit": 1], timeout: 6).answered == 0 {
+                working = false
+                Toast.shared.show(String(localized: "Connection needed to tell your groups you are leaving.", bundle: AppLanguage.bundle))
+                return
+            }
             let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
             for g in groups.groups {
                 await GroupMessenger.notifyLeft(groupId: g.id, members: g.members, me: me, relays: RelayPool())
