@@ -106,7 +106,6 @@ struct ViewOnceView: View {
     }
 }
 
-@MainActor
 // View-once files of channel and room posts (Android ChannelMedia view-once): opened once by a
 // reader, then gone from this phone; in a room its author learns it was opened ("opened").
 @MainActor
@@ -140,6 +139,7 @@ enum ChannelViewOnce {
     }
 }
 
+@MainActor
 enum ViewOnce {
     static let kinds: Set<String> = ["image", "video", "audio", "audiofile"]
 
