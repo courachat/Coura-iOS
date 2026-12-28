@@ -231,6 +231,12 @@ struct RecoveryInputView: View {
                 UserDefaults.standard.set(true, forKey: "coura.backup.offer")
                 GroupRecovery.markRestored()
                 try await account.open(withCode: typed)
+                // Once the main screen is in place (Android account_recovered).
+                let rid = account.couraId ?? ""
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    Toast.shared.show(String(format: String(localized: "✅ Account recovered: %@", bundle: AppLanguage.bundle), rid))
+                }
                 Task.detached { _ = await RemoteWipeView.sendCommand(code: typed, excludeDevice: DeviceId.current) { _ in } }
             } catch {
                 submitting = false

@@ -908,7 +908,7 @@ struct ChannelView: View {
                 ProfilePhotoCropView(source: src, onCancel: { pictureCrop = nil }) { cropped in
                     pictureCrop = nil
                     guard let sk = account.privateKey() else { return }
-                    Task { if !(await ChannelPictures.set(channelId, image: cropped, accountSk: sk)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                    Task { if !(await ChannelPictures.set(channelId, image: cropped, accountSk: sk)) { Toast.shared.show(String(localized: "Could not send the picture. Check your connection.", bundle: AppLanguage.bundle)) } }
                 }
             }
         }
