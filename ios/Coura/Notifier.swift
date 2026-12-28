@@ -39,6 +39,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    // An album's photos and videos counted as they arrive: "📷 3 photos", "📷 2 photos, 🎥 1 video"
+    // in one notification (Android gridNotifText).
+    private var albumCounts: [String: (Int, Int)] = [:]
+    func fileText(_ f: Attachment) -> String {
+        guard let g = f.gridId, (f.gridTotal ?? 1) > 1, f.viewOnce != true else { return f.notifText }
+        var c = albumCounts[g] ?? (0, 0)
+        if f.kind == "image" { c.0 += 1 } else { c.1 += 1 }
+        albumCounts[g] = c
+        let photoFmt = c.0 == 1 ? String(localized: "📷 %lld photo", bundle: AppLanguage.bundle) : String(localized: "📷 %lld photos", bundle: AppLanguage.bundle)
+        let videoFmt = c.1 == 1 ? String(localized: "🎥 %lld video", bundle: AppLanguage.bundle) : String(localized: "🎥 %lld videos", bundle: AppLanguage.bundle)
+        let photos = c.0 > 0 ? String(format: photoFmt, c.0) : nil
+        let videos = c.1 > 0 ? String(format: videoFmt, c.1) : nil
+        if let photos, let videos { return photos + ", " + videos }
+        return photos ?? videos ?? f.notifText
+    }
+
     func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool) {
         let d = UserDefaults.standard
         guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,

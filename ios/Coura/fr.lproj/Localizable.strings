@@ -1963,3 +1963,5 @@
 "⚠ Couldn't play this voice message" = "⚠ Impossible de lire ce message vocal";
 "%lld comment" = "%lld commentaire";
 "ⓘ %lld voice message skipped" = "ⓘ %lld message vocal ignoré";
+"📷 %lld photo" = "📷 %lld photo";
+"🎥 %lld video" = "🎥 %lld vidéo";
