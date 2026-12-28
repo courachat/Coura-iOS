@@ -13,11 +13,51 @@ final class MediaDownloads: ObservableObject {
     @Published private(set) var failed: Set<String> = []
     // Share received of each running download, by whole percent (Android's "42%").
     @Published private(set) var percent: [String: Int] = [:]
+    // Paused by a tap (Android PendingDownloadState): what was received is kept and the next tap
+    // goes on from there.
+    @Published private(set) var paused: Set<String> = []
+    private var tasks: [String: URLSessionDownloadTask] = [:]
+    private var resumeData: [String: Data] = [:]
 
-    // "Starting…" until the first bytes, then "42%".
+    // "Starting…" until the first bytes, then "42%"; paused, "Paused · 42%".
     func progressText(_ id: String) -> String {
+        if paused.contains(id) {
+            return String(format: String(localized: "Paused · %lld%%", bundle: AppLanguage.bundle), percent[id] ?? 0)
+        }
         guard let p = percent[id], p > 0 else { return String(localized: "Starting…", bundle: AppLanguage.bundle) }
         return "\(p)%"
+    }
+
+    private func pause(_ id: String) {
+        guard let t = tasks.removeValue(forKey: id) else { return }
+        paused.insert(id)
+        running.remove(id)
+        t.cancel { data in
+            Task { @MainActor in if let data { MediaDownloads.shared.resumeData[id] = data } }
+        }
+    }
+
+    // One download, resumable: from where a pause left it when the server allows it.
+    private func download(_ url: String, id: String) async -> Data? {
+        guard !Net.blocked, let u = URL(string: url), u.scheme == "https" else { return nil }
+        final class Watch: @unchecked Sendable { var observation: NSKeyValueObservation? }
+        let watch = Watch()
+        let resume = resumeData.removeValue(forKey: id)
+        return await withCheckedContinuation { cont in
+            let handler: @Sendable (URL?, URLResponse?, Error?) -> Void = { file, resp, _ in
+                watch.observation?.invalidate()
+                let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
+                cont.resume(returning: ok ? file.flatMap { try? Data(contentsOf: $0) } : nil)
+            }
+            let task = resume.map { Net.session.downloadTask(withResumeData: $0, completionHandler: handler) }
+                ?? Net.session.downloadTask(with: u, completionHandler: handler)
+            watch.observation = task.progress.observe(\.fractionCompleted) { p, _ in
+                let v = Int(p.fractionCompleted * 100)
+                Task { @MainActor in if MediaDownloads.shared.percent[id] != v && MediaDownloads.shared.running.contains(id) { MediaDownloads.shared.percent[id] = v } }
+            }
+            tasks[id] = task
+            task.resume()
+        }
     }
 
     static func autoDownload(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
@@ -34,7 +74,7 @@ final class MediaDownloads: ObservableObject {
         case "video": wanted = on("autoDlVideos", false)
         default: wanted = on("autoDlDocs", false)
         }
-        if wanted { shared.fetch(f, message: id, save: save) }
+        if wanted { shared.fetch(f, message: id, auto: true, save: save) }
     }
 
     func fetch(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
@@ -42,17 +82,18 @@ final class MediaDownloads: ObservableObject {
     }
 
     // Downloads, opens and keeps a file; save stores it on its message (chat or group).
-    func fetch(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
-        guard f.local == nil, !running.contains(id), let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
-        running.insert(id); failed.remove(id); percent[id] = nil
+    // A tap while it downloads pauses it; auto: the automatic download, which never pauses.
+    func fetch(_ f: Attachment, message id: String, auto: Bool = false, save: @escaping (Attachment) -> Void) {
+        if running.contains(id) { if !auto { pause(id) }; return }
+        guard f.local == nil, let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
+        if !paused.contains(id) { percent[id] = nil }
+        running.insert(id); failed.remove(id); paused.remove(id)
         Task {
             var body: Data? = nil
-            if let url = f.url {
-                body = await FileTransfer.download(url) { share in
-                    let p = Int(share * 100)
-                    Task { @MainActor in if MediaDownloads.shared.percent[id] != p { MediaDownloads.shared.percent[id] = p } }
-                }
-            }
+            if let url = f.url { body = await download(url, id: id) }
+            tasks[id] = nil
+            // Paused meanwhile: nothing failed, the next tap goes on.
+            if paused.contains(id) { return }
             percent[id] = nil
             if body == nil, let inline = f.inline { body = Data(base64Encoded: inline) }
             let plain = body.flatMap { try? FileTransfer.open($0, key: key) }
@@ -327,7 +368,7 @@ struct DocumentBubble: View {
                     Text(file.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : file.name)
                         .font(roboto(13, .semibold)).foregroundStyle(fg).lineLimit(1)
                     // While it downloads: "Starting…", then the percentage (Android).
-                    Text(downloads.running.contains(message.id) ? downloads.progressText(message.id)
+                    Text(downloads.running.contains(message.id) || downloads.paused.contains(message.id) ? downloads.progressText(message.id)
                          : downloads.failed.contains(message.id) ? String(localized: "Failed — tap to retry", bundle: AppLanguage.bundle)
                          : [file.size > 0 ? formatSize(file.size) : "", ext].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(roboto(11)).foregroundStyle(downloads.failed.contains(message.id) ? Color(hex: 0xff8a80) : fg.opacity(0.6))
@@ -420,6 +461,9 @@ struct MediaBubble: View {
                             VStack(spacing: 6) {
                                 if downloads.running.contains(message.id) {
                                     ProgressView().tint(Palette.textWhite)
+                                    Text(downloads.progressText(message.id)).font(roboto(12, .medium))
+                                } else if downloads.paused.contains(message.id) {
+                                    Image("mi_download").renderingMode(.template).resizable().frame(width: 26, height: 26)
                                     Text(downloads.progressText(message.id)).font(roboto(12, .medium))
                                 }
                                 else if downloads.failed.contains(message.id) {
