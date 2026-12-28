@@ -312,6 +312,8 @@ struct EncryptFileView: View {
 }
 
 struct DecryptFileView: View {
+    // A .coura received in a conversation: opened straight on the key (Android showDecryptModal).
+    var preset: URL? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var dir = workDir()
     @State private var file: PickedFile?
@@ -325,7 +327,9 @@ struct DecryptFileView: View {
     // The decrypted files (a folder too, shown by ArchiveView) go when the page closes; not on the
     // form, which disappears when the archive page takes its place.
     var body: some View {
-        ZStack { content }.onDisappear { try? FileManager.default.removeItem(at: dir) }
+        ZStack { content }
+            .onAppear { if let preset, file == nil { file = importPicked(preset, into: dir) } }
+            .onDisappear { try? FileManager.default.removeItem(at: dir) }
     }
 
     @ViewBuilder private var content: some View {

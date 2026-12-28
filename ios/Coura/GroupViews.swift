@@ -43,6 +43,7 @@ struct GroupChatView: View {
     @State private var viewOnceOpen: (GroupStore.Message, URL)?
     @State private var viewOnceMode = false
     @State private var sharingFile: URL?
+    @State private var decrypting: URL?
     @State private var choosing = false
     @ObservedObject private var calls = GroupCallEngine.shared
     @ObservedObject private var polls = PollStore.shared
@@ -325,6 +326,9 @@ struct GroupChatView: View {
             CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
                 .ignoresSafeArea()
         }
+        .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
+            NavigationStack { DecryptFileView(preset: decrypting) }
+        }
         .fullScreenCover(isPresented: $newPoll) {
             NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }
@@ -595,6 +599,7 @@ struct GroupChatView: View {
             MediaDownloads.shared.fetch(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
             return
         }
+        if f.name.lowercased().hasSuffix(".coura") { decrypting = url; return }
         if f.kind == "image" || f.kind == "video" { viewing = f } else if f.kind != "audio" { sharingFile = url }
     }
 

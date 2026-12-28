@@ -37,6 +37,7 @@ struct ChatView: View {
     @State private var viewOnceOpen: (ChatStore.Message, URL)?
     @State private var showCallMenu = false
     @State private var sharingFile: URL?
+    @State private var decrypting: URL?
     // The "+" sheet and what it opens (Android attach sheet).
     @State private var showAttach = false
     @State private var showGallery = false
@@ -250,6 +251,9 @@ struct ChatView: View {
                 if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
+            NavigationStack { DecryptFileView(preset: decrypting) }
+        }
         .fullScreenCover(isPresented: $newPoll) {
             NewPollView(showHideNames: false, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }
@@ -357,6 +361,8 @@ struct ChatView: View {
         guard let url = f.localURL, FileManager.default.fileExists(atPath: url.path) else {
             MediaDownloads.shared.fetch(f, message: m.id, peer: peerId, chats: chats); return
         }
+        // A .coura: straight to its key, then shown here (Android).
+        if f.name.lowercased().hasSuffix(".coura") { decrypting = url; return }
         if f.kind == "image" || f.kind == "video" { viewing = f }
         else if f.kind != "audio" { sharingFile = url }
     }
