@@ -63,6 +63,11 @@ final class AccountsTests: XCTestCase {
         app.buttons["savedCode"].tap()
         if app.buttons["skipName"].waitForExistence(timeout: 5) { app.buttons["skipName"].tap() }
         XCTAssertTrue(homeId(is: secondId), "home is the second account")
+        // Its own directory entry and keys, published by its own session.
+        let status = any("publishStatus")
+        let published = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "Directory:"), object: status)], timeout: 60) == .completed
+        print("SECOND ACCOUNT PUBLISH: \(status.label)")
+        XCTAssertTrue(published, "the second account published its directory entry and keys")
 
         // Back to the first one, at once.
         openAccounts()
@@ -81,7 +86,11 @@ final class AccountsTests: XCTestCase {
         idField.typeText(secondId)
         app.buttons["newConvOpen"].tap()
         let message = app.textFields["messageField"]
-        XCTAssertTrue(message.waitForExistence(timeout: 60), "the conversation with the second account opens")
+        if !message.waitForExistence(timeout: 60) {
+            shot("145-open-failed.png")
+            print("NEW CONVERSATION SCREEN: \(app.staticTexts.allElementsBoundByIndex.prefix(30).map(\.label))")
+            XCTFail("the conversation with the second account opens"); return
+        }
         for _ in 0..<4 { message.tap(); if app.keyboards.firstMatch.waitForExistence(timeout: 3) { break } }
         message.typeText("Hello Work")
         tap("sendMessage")
