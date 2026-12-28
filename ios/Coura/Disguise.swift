@@ -480,7 +480,8 @@ struct DisguiseChoiceDialog: View {
     @State private var setPin: Disguise.Kind?
     var body: some View {
         if let k = setPin {
-            PinSetupView(onDone: { setPin = nil; Disguise.shared.enable(k); onClose() }, onCancel: { setPin = nil })
+            PinSetupView(subtitle: "You'll need this code to leave disguise mode — set it now so you never get stuck in it.",
+                         onDone: { setPin = nil; Disguise.shared.enable(k); onClose() }, onCancel: { setPin = nil })
         } else {
             MaterialAlert(title: "Choose an identity", dismiss: "Cancel", titleSize: 17, onDismiss: onClose) {
                 VStack(alignment: .leading, spacing: 12) {

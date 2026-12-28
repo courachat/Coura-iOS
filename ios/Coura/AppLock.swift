@@ -178,6 +178,8 @@ private struct PinKeypad: View {
 // other code (the lock screen must tell them apart).
 struct PinSetupView: View {
     var isDestruct = false
+    // Why the code is asked here (Android contextSubtitle), e.g. before the disguise.
+    var subtitle: LocalizedStringKey? = nil
     let onDone: () -> Void
     let onCancel: () -> Void
     @ObservedObject private var lock = AppLock.shared
@@ -190,6 +192,9 @@ struct PinSetupView: View {
         VStack(spacing: 0) {
             Image("coura_lock").renderingMode(.template).resizable().frame(width: 48, height: 48).foregroundStyle(Palette.accentBlue)
             Text(first == nil ? "Choose a code" : "Confirm your code").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 16)
+            if first == nil, let subtitle {
+                Text(subtitle).font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.horizontal, 32).padding(.top, 6)
+            }
             if first == nil { Text("4 to 12 digits").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 6) }
             if mismatch { Text("The two codes don't match — start again").font(roboto(13)).foregroundStyle(Palette.danger).padding(.top, 6) }
             if collision { Text("This code must be different from your other code").font(roboto(13)).foregroundStyle(Palette.danger).padding(.top, 6) }
