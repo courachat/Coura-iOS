@@ -523,6 +523,7 @@ struct MediaBubble: View {
 struct MediaGridBubble: View {
     let msgs: [ChatStore.Message]
     var onOpen: (ChatStore.Message) -> Void
+    @ObservedObject private var downloads = MediaDownloads.shared
     // In a channel post: its own time and text show under it.
     var showMeta = true
     private let w: CGFloat = 250, gap: CGFloat = 2
@@ -555,12 +556,40 @@ struct MediaGridBubble: View {
                     .padding(6)
                 }
             }
+            .overlay { downloadAll }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             if showMeta && !caption.isEmpty {
                 Text(caption).font(roboto(14)).foregroundStyle(last.sent ? .white : Palette.textWhite).padding(.horizontal, 8).padding(.vertical, 6)
             }
         }
         .frame(width: w)
+    }
+
+    // Several still to fetch (or one hidden behind "+N"): one button for all, "3 · 12 MB", then the
+    // overall percentage (Android DownloadAllButton).
+    @ViewBuilder private var downloadAll: some View {
+        let pending = msgs.filter { $0.file?.local == nil }
+        if pending.count >= 2 || pending.contains(where: { m in (msgs.firstIndex { $0.id == m.id } ?? 0) >= 4 }) {
+            let total = pending.reduce(Int64(0)) { $0 + ($1.file?.size ?? 0) }
+            let running = pending.filter { downloads.running.contains($0.id) }
+            Button { for m in pending where !downloads.running.contains(m.id) { onOpen(m) } } label: {
+                HStack(spacing: 8) {
+                    if running.isEmpty {
+                        Image("mi_download").renderingMode(.template).resizable().frame(width: 20, height: 20)
+                        Text("(pending.count) · " + formatSize(total)).font(roboto(13, .semibold))
+                    } else {
+                        ProgressView().tint(.white).scaleEffect(0.7)
+                        let done = pending.reduce(0.0) { $0 + Double(downloads.percent[$1.id] ?? 0) / 100 * Double($1.file?.size ?? 0) }
+                        Text("(total > 0 ? Int(done * 100 / Double(total)) : 0)%").font(roboto(13, .semibold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Download all"))
+        }
     }
 
     @ViewBuilder private func cell(_ i: Int, _ cw: CGFloat, _ ch: CGFloat, more: Int = 0) -> some View {
