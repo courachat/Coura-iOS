@@ -17,11 +17,28 @@ struct Attachment: Codable, Equatable {
     var height: Int?
     // Opened once by its recipient, then gone ("isViewOnce").
     var viewOnce: Bool? = nil
+    // Several photos or videos sent together (Android media grid): the album, its place, its size.
+    var gridId: String? = nil
+    var gridIndex: Int? = nil
+    var gridTotal: Int? = nil
 
     var isVoice: Bool { kind == "audio" }
 
     // From the session-decrypted fields of a received file message.
-    static func from(_ o: [String: Any]) -> Attachment {
+    // group: a group's message, whose album keys are mediaGroup* ("groupId" names the group there);
+    // one-to-one, groupId/groupTotal/groupIndex (Android's wire names).
+    static func from(_ o: [String: Any], group: Bool = false) -> Attachment {
+        var a = fromFields(o)
+        let id = o[group ? "mediaGroupId" : "groupId"] as? String
+        if let id, !id.isEmpty, a.kind == "image" || a.kind == "video" {
+            a.gridId = id
+            a.gridTotal = (o[group ? "mediaGroupTotal" : "groupTotal"] as? NSNumber)?.intValue ?? 1
+            a.gridIndex = (o[group ? "mediaGroupIndex" : "groupIndex"] as? NSNumber)?.intValue ?? 0
+        }
+        return a
+    }
+
+    private static func fromFields(_ o: [String: Any]) -> Attachment {
         let mime = o["fileType"] as? String ?? "application/octet-stream"
         let voice = o["isVoice"] as? Bool == true
         let kind = voice ? "audio" : kindOf(mime: mime)
@@ -84,6 +101,7 @@ struct Attachment: Codable, Equatable {
         else if kind == "audiofile", let d = duration { o["audioDurationSec"] = d }
         if !caption.isEmpty { o["caption"] = caption }
         if viewOnce == true { o["isViewOnce"] = true }
+        if let gridId { o["groupId"] = gridId; o["groupTotal"] = gridTotal ?? 1; o["groupIndex"] = gridIndex ?? 0 }
         return o
     }
 

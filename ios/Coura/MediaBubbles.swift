@@ -442,6 +442,8 @@ struct MediaBubble: View {
     let message: ChatStore.Message
     let file: Attachment
     var onOpen: () -> Void
+    // A cell of an album: this size, no time over it (the album shows its own).
+    var cell: CGSize? = nil
     @ObservedObject private var downloads = MediaDownloads.shared
     @State private var thumb: UIImage?
 
@@ -479,23 +481,25 @@ struct MediaBubble: View {
                         }
                 }
             }
-            .frame(width: width, height: width * ratio)
+            .frame(width: cell?.width ?? width, height: cell?.height ?? width * ratio)
             .clipped()
             .overlay { if file.kind == "video" && thumb != nil {
                 Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: 36, height: 36).foregroundStyle(.white)
                     .frame(width: 52, height: 52).background(Circle().fill(.black.opacity(0.45)))
             } }
-            HStack(spacing: 2) {
-                if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
-                Text(formatTimestamp(message.ts)).font(roboto(11))
-                if message.sent { Tick(status: message.status) }
+            if cell == nil {
+                HStack(spacing: 2) {
+                    if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
+                    Text(formatTimestamp(message.ts)).font(roboto(11))
+                    if message.sent { Tick(status: message.status) }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.4)))
+                .padding(6)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill(.black.opacity(0.4)))
-            .padding(6)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: cell == nil ? 10 : 0))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .task(id: file.local) {
@@ -512,6 +516,70 @@ struct MediaBubble: View {
             }.value
         }
     }
+}
+
+// Several photos or videos sent together (Android MediaGridBubble): one, two side by side, one wide
+// over two, or four with "+N" on the last; the time of the last over the album, its caption under it.
+struct MediaGridBubble: View {
+    let msgs: [ChatStore.Message]
+    var onOpen: (ChatStore.Message) -> Void
+    private let w: CGFloat = 250, gap: CGFloat = 2
+    var body: some View {
+        let half = (w - gap) / 2
+        let last = msgs.last!
+        let caption = msgs.first(where: { !$0.text.isEmpty })?.text ?? ""
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    switch msgs.count {
+                    case 1: cell(0, w, w)
+                    case 2: HStack(spacing: gap) { cell(0, half, half * 2); cell(1, half, half * 2) }
+                    case 3: VStack(spacing: gap) { cell(0, w, w / 2); HStack(spacing: gap) { cell(1, half, half); cell(2, half, half) } }
+                    default:
+                        VStack(spacing: gap) {
+                            HStack(spacing: gap) { cell(0, half, half); cell(1, half, half) }
+                            HStack(spacing: gap) { cell(2, half, half); cell(3, half, half, more: msgs.count > 4 ? msgs.count - 3 : 0) }
+                        }
+                    }
+                }
+                HStack(spacing: 2) {
+                    Text(formatTimestamp(last.ts)).font(roboto(11))
+                    if last.sent { Tick(status: last.status) }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.4)))
+                .padding(6)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            if !caption.isEmpty {
+                Text(caption).font(roboto(14)).foregroundStyle(last.sent ? .white : Palette.textWhite).padding(.horizontal, 8).padding(.vertical, 6)
+            }
+        }
+        .frame(width: w)
+    }
+
+    @ViewBuilder private func cell(_ i: Int, _ cw: CGFloat, _ ch: CGFloat, more: Int = 0) -> some View {
+        if i < msgs.count, let f = msgs[i].file {
+            MediaBubble(message: msgs[i], file: f, onOpen: { onOpen(msgs[i]) }, cell: CGSize(width: cw, height: ch))
+                .overlay {
+                    if more > 0 {
+                        ZStack {
+                            Color.black.opacity(0.5)
+                            Text("+\(more)").font(roboto(26, .bold)).foregroundStyle(.white)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+}
+
+// The album a message belongs to, in its order (photos and videos only), or [] when alone.
+func albumOf(_ m: ChatStore.Message, in all: [ChatStore.Message]) -> [ChatStore.Message] {
+    guard let g = m.file?.gridId else { return [] }
+    let list = all.filter { $0.file?.gridId == g }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
+    return list.count > 1 ? list : []
 }
 
 // Full screen photo or video (black, close at the top).

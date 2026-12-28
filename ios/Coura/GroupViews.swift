@@ -312,7 +312,12 @@ struct GroupChatView: View {
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             galleryItems = []
-            Task { for item in items { if let (d, n, m) = await loadPicked(item) { sendFile(d, name: n, mime: m) } } }
+            Task {
+                var loaded: [(Data, String, String)] = []
+                for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
+                let gid = loaded.count > 1 ? UUID().uuidString.lowercased() : nil
+                for (i, x) in loaded.enumerated() { sendFile(x.0, name: x.1, mime: x.2, grid: gid.map { ($0, i, loaded.count) }) }
+            }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
@@ -520,9 +525,27 @@ struct GroupChatView: View {
 
     // One line of the group: a system line (small, centered, no bubble, as Android's group system
     // messages) or a bubble, the member's name and avatar once per run of their messages.
+    // A group message as the bubble takes it.
+    private func chatMessage(_ m: GroupStore.Message) -> ChatStore.Message {
+        var x = ChatStore.Message(id: m.id, text: shownText(m), ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview)
+        x.opened = m.opened; x.longRef = m.longRef
+        return x
+    }
+
+    // An album (Android media grid): every message of it, in order, or [] when alone.
+    private func album(_ m: GroupStore.Message, _ msgs: [GroupStore.Message]) -> [GroupStore.Message] {
+        guard let g = m.file?.gridId else { return [] }
+        let list = msgs.filter { $0.file?.gridId == g }.sorted { ($0.file?.gridIndex ?? 0) < ($1.file?.gridIndex ?? 0) }
+        return list.count > 1 ? list : []
+    }
+
     @ViewBuilder private func row(_ msgs: [GroupStore.Message], _ i: Int, proxy: ScrollViewProxy) -> some View {
         let m = msgs[i]
-        if m.senderId.isEmpty {
+        let albumMsgs = album(m, msgs)
+        // An album shows once, at its first message.
+        if !albumMsgs.isEmpty && albumMsgs.first?.id != m.id {
+            EmptyView()
+        } else if m.senderId.isEmpty {
             Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 12).padding(.vertical, 5)
                 .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
@@ -530,10 +553,11 @@ struct GroupChatView: View {
         } else {
             let first: Bool = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
             let isSelected = selected.contains(m.id)
+            let ids = albumMsgs.isEmpty ? [m.id] : albumMsgs.map(\.id)
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: { var x = ChatStore.Message(id: m.id, text: shownText(m), ts: m.ts, sent: m.sent, status: m.status, editedAt: m.editedAt, file: m.file, poll: m.poll, preview: m.preview); x.opened = m.opened; x.longRef = m.longRef; return x }(),
+                    MessageBubble(message: chatMessage(m),
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -546,7 +570,9 @@ struct GroupChatView: View {
                                   onFile: selected.isEmpty ? { openFile(m) } : nil,
                                   myId: account.couraId,
                                   pollVotes: m.poll == nil ? [] : PollStore.shared.votes("g:" + groupId, m.id),
-                                  onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) })
+                                  onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) },
+                                  album: albumMsgs.map(chatMessage),
+                                  onAlbumOpen: selected.isEmpty ? { cm in if let gm = albumMsgs.first(where: { $0.id == cm.id }) { openFile(gm) } } : nil)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
                 }
@@ -561,11 +587,11 @@ struct GroupChatView: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !selected.isEmpty else { return }
-                if isSelected { selected.remove(m.id) } else { selected.insert(m.id) }
+                if isSelected { selected.subtract(ids) } else { selected.formUnion(ids) }
             }
             .onLongPressGesture(minimumDuration: 0.4) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                if selected.isEmpty { selected.insert(m.id) }
+                if selected.isEmpty { selected.formUnion(ids) }
             }
         }
     }
@@ -612,7 +638,7 @@ struct GroupChatView: View {
     }
 
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil) {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         if let secs = voiceSeconds, VoiceDisguise.mode(for: groupId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
             let mode = VoiceDisguise.mode(for: groupId)
@@ -637,6 +663,7 @@ struct GroupChatView: View {
         viewOnceMode = false
         Task {
             guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            if let grid, local.kind == "image" || local.kind == "video" { local.gridId = grid.0; local.gridIndex = grid.1; local.gridTotal = grid.2 }
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local,
                              expiresAt: ttl.map { ts + $0 * 1000 }), group: gid)

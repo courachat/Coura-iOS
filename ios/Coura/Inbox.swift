@@ -247,7 +247,7 @@ final class Inbox: ObservableObject {
             if o["fileKey"] == nil { o["fileKey"] = inner["fileEncKey"] }
             if inner["isVoice"] as? Bool == true { o["fileName"] = o["fileName"] ?? "voice.aac"; o["fileType"] = o["fileType"] ?? "audio/aac" }
             groupMessages.append(GroupMessage(id: id, groupId: gid, senderId: sender, text: inner["caption"] as? String ?? "", ts: ts,
-                                              replyTo: inner["replyTo"] as? String, file: Attachment.from(o), expiresAt: Self.deadline(inner, ts: ts)))
+                                              replyTo: inner["replyTo"] as? String, file: Attachment.from(o, group: true), expiresAt: Self.deadline(inner, ts: ts)))
             return true
         }
         if let text = inner["text"] as? String {

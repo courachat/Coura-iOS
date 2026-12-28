@@ -241,7 +241,12 @@ struct ChatView: View {
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             galleryItems = []
-            Task { for item in items { if let (d, n, m) = await loadPicked(item) { sendFile(d, name: n, mime: m) } } }
+            Task {
+                var loaded: [(Data, String, String)] = []
+                for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
+                let gid = loaded.count > 1 ? UUID().uuidString.lowercased() : nil
+                for (i, x) in loaded.enumerated() { sendFile(x.0, name: x.1, mime: x.2, grid: gid.map { ($0, i, loaded.count) }) }
+            }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
@@ -303,6 +308,13 @@ struct ChatView: View {
 
     @ViewBuilder
     private func messageRow(_ m: ChatStore.Message, all: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
+        let album = albumOf(m, in: all)
+        if album.isEmpty || album.first?.id == m.id { messageRowShown(m, all: all, album: album, proxy: proxy) }
+    }
+
+    @ViewBuilder
+    private func messageRowShown(_ m: ChatStore.Message, all: [ChatStore.Message], album: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
+        let ids = album.isEmpty ? [m.id] : album.map(\.id)
         let isSelected = selected.contains(m.id)
         let target = m.replyTo.flatMap { rid in all.first { $0.id == rid } }
         VStack(spacing: 0) {
@@ -319,7 +331,8 @@ struct ChatView: View {
                               onFile: selected.isEmpty ? { openFile(m) } : nil,
                               myId: account.couraId, peerFallback: peerId,
                               pollVotes: m.poll == nil ? [] : polls.votes("c:" + peerId, m.id),
-                              onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) })
+                              onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) },
+                              album: album, onAlbumOpen: selected.isEmpty ? { openFile($0) } : nil)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
             }
@@ -332,11 +345,11 @@ struct ChatView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard !selected.isEmpty else { return }
-            if isSelected { selected.remove(m.id) } else { selected.insert(m.id) }
+            if isSelected { selected.subtract(ids) } else { selected.formUnion(ids) }
         }
         .onLongPressGesture(minimumDuration: 0.4) {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            if selected.isEmpty { selected.insert(m.id) }
+            if selected.isEmpty { selected.formUnion(ids) }
         }
     }
 
@@ -542,7 +555,7 @@ struct ChatView: View {
 
     // A file or a voice message: shown at once from its local copy, then encrypted, uploaded
     // and sent (Android sendMsg with attachments / sendVoiceMessage).
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         // A voice message: disguised first when asked; if that fails nothing is sent (Android sendDisguised).
         if let secs = voiceSeconds, VoiceDisguise.mode(for: peerId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
@@ -577,6 +590,7 @@ struct ChatView: View {
         Task {
             guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
+            if let grid, local.kind == "image" || local.kind == "video" { local.gridId = grid.0; local.gridIndex = grid.1; local.gridTotal = grid.2 }
             chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,
                             expiresAt: ttl.map { ts + $0 * 1000 }, file: local), peer: peer)
             guard let up = await FileSender.upload(local, accountSk: sk, progressId: msgId) else {
@@ -836,6 +850,9 @@ struct MessageBubble: View {
     var peerFallback = ""
     var pollVotes: [PollVote] = []
     var onPollVote: (([Int], Bool, String) -> Void)? = nil
+    // An album: every message of it, shown as one grid; a cell's tap opens that one.
+    var album: [ChatStore.Message] = []
+    var onAlbumOpen: ((ChatStore.Message) -> Void)? = nil
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
@@ -944,7 +961,11 @@ struct MessageBubble: View {
                 VoiceBubble(message: message, file: f, avatarId: message.sent ? (myId ?? "") : (avatarId ?? peerFallback),
                             avatarName: message.sent ? "" : (senderName ?? ""), onDownload: { onFile?() })
             case "image", "video":
-                MediaBubble(message: message, file: f, onOpen: { onFile?() }).padding(3)
+                if album.count > 1 {
+                    MediaGridBubble(msgs: album, onOpen: { m in onAlbumOpen?(m) }).padding(3)
+                } else {
+                    MediaBubble(message: message, file: f, onOpen: { onFile?() }).padding(3)
+                }
                 if !message.text.isEmpty {
                     Text(message.text).font(roboto(MessageFontSize.size(settings.messageFontSize)))
                         .foregroundStyle(message.sent ? .white : Palette.textWhite)

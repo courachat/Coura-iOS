@@ -79,8 +79,10 @@ enum GroupMessenger {
         if a.isVoice {
             inner["isVoice"] = true; inner["voiceDur"] = a.duration ?? 0
         } else {
-            for (k, v) in a.fields(caption: caption) where !["fileKey", "hasFile"].contains(k) { inner[k] = v }
+            for (k, v) in a.fields(caption: caption) where !["fileKey", "hasFile", "groupId", "groupTotal", "groupIndex"].contains(k) { inner[k] = v }
             inner["hasFile"] = true
+            // An album: Android's group keys (groupId is the group's own there).
+            if let g = a.gridId { inner["mediaGroupId"] = g; inner["mediaGroupTotal"] = a.gridTotal ?? 1; inner["mediaGroupIndex"] = a.gridIndex ?? 0 }
         }
         return await sendInner(inner, groupId: gid, members: members, messageId: messageId, ts: ts, me: me, relays: relays)
     }
