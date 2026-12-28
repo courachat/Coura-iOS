@@ -260,7 +260,7 @@ struct RoomView: View {
         VStack(spacing: 0) {
             SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
                 MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine, status: "sent",
-                                                         editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 ? p.files[0] : nil, poll: p.poll),
+                                                         editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 || !album(p).isEmpty ? p.files[0] : nil, poll: p.poll),
                               senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),
                               avatarId: author(p), showSender: first,
                               quote: p.replyTo == nil ? nil : (target.map { nameOf(author($0)) }, target.map(preview) ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
@@ -269,7 +269,9 @@ struct RoomView: View {
                               onFile: selected.isEmpty && p.files.count == 1 ? { open(p) } : nil,
                               myId: me,
                               pollVotes: p.poll == nil ? [] : roomVotes(p.id),
-                              onPollVote: { ch, o, t in Task { await ChannelSocial.vote(channelId, post: p.id, choices: ch, other: o, otherText: t) } })
+                              onPollVote: { ch, o, t in Task { await ChannelSocial.vote(channelId, post: p.id, choices: ch, other: o, otherText: t) } },
+                              album: album(p),
+                              onAlbumOpen: selected.isEmpty ? { cm in if let i = album(p).firstIndex(where: { $0.id == cm.id }) { open(p, i) } } : nil)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(mine ? "roomBubbleSent" : "roomBubbleReceived")
             }
@@ -294,24 +296,30 @@ struct RoomView: View {
 
     // One file per message (a caption beside it); several in one item, from an older app: their names.
     private func shownText(_ p: ChannelPost) -> String {
-        if p.files.count < 2 { return p.text }
+        if p.files.count < 2 || !album(p).isEmpty { return p.text }
         return (p.files.map { "📎 " + $0.preview } + (p.text.isEmpty ? [] : [p.text])).joined(separator: "\n")
     }
 
     // A file: fetched first; a photo or a video then opens here.
-    private func open(_ p: ChannelPost) {
-        guard let f = p.files.first else { return }
+    private func open(_ p: ChannelPost, _ i: Int = 0) {
+        guard i < p.files.count else { return }
+        let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
             if f.kind == "image" || f.kind == "video" { viewing = f }
             return
         }
         let cid = channelId
-        MediaDownloads.shared.fetch(f, message: p.id + "-0") { done in
-            guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), !c.posts[pi].files.isEmpty else { return }
-            c.posts[pi].files[0] = done
+        MediaDownloads.shared.fetch(f, message: p.id + "-\(i)") { done in
+            guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), i < c.posts[pi].files.count else { return }
+            c.posts[pi].files[i] = done
             ChannelStore.shared.upsert(c)
-            if done.kind == "image" || done.kind == "video" { viewing = done }
         }
+    }
+
+    // Several photos or videos of one message: its album (Android's grid), each with its own id.
+    private func album(_ p: ChannelPost) -> [ChatStore.Message] {
+        guard p.files.count > 1, p.files.allSatisfy({ $0.kind == "image" || $0.kind == "video" }) else { return [] }
+        return p.files.indices.map { i in ChatStore.Message(id: p.id + "-\(i)", text: "", ts: p.ts * 1000, sent: author(p) == me, status: "sent", file: p.files[i]) }
     }
 
     // Photos and videos (metadata gone) or documents: each uploaded, then one message each, the
@@ -351,6 +359,23 @@ struct RoomView: View {
 
     private func upload(_ loaded: [(Data, String, String)], caption: String, voiceSeconds: Int? = nil) async {
         guard let sk = account.privateKey() else { return }
+        // Several photos or videos: one message with all of them, up to 20 (Android MAX_POST_FILES),
+        // shown as an album; the caption with the last.
+        let media = loaded.allSatisfy { $0.2.hasPrefix("image/") || $0.2.hasPrefix("video/") }
+        if loaded.count > 1 && media {
+            let chunks = stride(from: 0, to: loaded.count, by: 20).map { Array(loaded[$0..<min($0 + 20, loaded.count)]) }
+            for (n, chunk) in chunks.enumerated() {
+                var ups: [Attachment] = []
+                for x in chunk {
+                    if let a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased()),
+                       let up = await FileSender.upload(a, accountSk: sk) { ups.append(up) }
+                }
+                guard !ups.isEmpty, await ChannelCreator.publishRoomPost(channelId, text: n == chunks.count - 1 ? caption : "", files: ups) else {
+                    Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)); continue
+                }
+            }
+            return
+        }
         for (n, x) in loaded.enumerated() {
             guard let a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds),
                   let up = await FileSender.upload(a, accountSk: sk),
