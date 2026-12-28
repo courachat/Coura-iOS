@@ -129,6 +129,9 @@ final class TorService: ObservableObject {
                 }
             }
             guard let self else { return }
+            // Fail closed: Tor stays the chosen mode and nothing goes out in clear; one toast says
+            // why and what to do (Android tor_failed_closed).
+            Toast.shared.show(String(localized: "🧅 Tor can't connect — turn Tor off to connect without it", bundle: AppLanguage.bundle))
             // Only a start that ran out of time says the network may block Tor: the next start
             // tries the bridges (or direct again if the bridges failed too). tor cannot restart
             // inside this process, hence "restart the app".
