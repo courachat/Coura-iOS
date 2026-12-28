@@ -352,6 +352,8 @@ struct ForwardView: View {
     @State private var picked: [String] = []
     @State private var sending = false
     @FocusState private var focused: Bool
+    // Voice messages never leave COURA (Android ChatScreen forwardableTargets): left out, and said.
+    private var forwardable: [ForwardItem] { items.filter { $0.file?.isVoice != true } }
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -372,6 +374,13 @@ struct ForwardView: View {
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 8)
+            let skipped = items.count - forwardable.count
+            if skipped > 0 {
+                Text(String(format: skipped == 1 ? String(localized: "ⓘ %lld voice message skipped", bundle: AppLanguage.bundle)
+                                                 : String(localized: "ⓘ %lld voice messages skipped", bundle: AppLanguage.bundle), skipped))
+                    .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(Palette.textMuted)
                 TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
@@ -409,7 +418,7 @@ struct ForwardView: View {
                 .frame(maxWidth: .infinity).frame(height: 40)
                 .background(RoundedRectangle(cornerRadius: 12).fill(picked.isEmpty ? Color.clear : Palette.accentBlue))
             }
-            .disabled(picked.isEmpty || sending)
+            .disabled(picked.isEmpty || sending || forwardable.isEmpty)
             .padding(16)
             .accessibilityIdentifier("forwardSend")
         }
@@ -450,7 +459,7 @@ struct ForwardView: View {
         Task {
             var now = Int64(Date().timeIntervalSince1970 * 1000)
             for target in targets {
-                for item in items {
+                for item in forwardable {
                     now += 1
                     let mid = UUID().uuidString.lowercased()
                     let text = item.text
@@ -474,6 +483,10 @@ struct ForwardView: View {
                 }
             }
             sending = false
+            // "✓ Forwarded to Alice, Bob…" (Android forward_done).
+            let names = targets.map { t in groups.group(t)?.name ?? chats.conversation(t)?.name ?? t }
+            let shown = names.count <= 2 ? names.joined(separator: ", ") : names.prefix(2).joined(separator: ", ") + "…"
+            Toast.shared.show(String(format: String(localized: "✓ Forwarded to %@", bundle: AppLanguage.bundle), shown))
             onDismiss()
             if targets.count == 1 { onOpen(targets[0]) }
         }
