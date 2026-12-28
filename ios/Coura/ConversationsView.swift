@@ -360,6 +360,8 @@ struct ConversationList: View {
         var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs; case .channel(let c): return c.lastActivity * 1000 } }
         var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned; case .channel: return false } }
         var isChannel: Bool { if case .channel = self { return true } else { return false } }
+        // An ephemeral room: its own chip, out of "Channels" (Android FILTER_ROOMS).
+        var isRoom: Bool { if case .channel(let c) = self { return c.isRoom } else { return false } }
     }
 
     private func toggle(_ id: String) {
@@ -391,10 +393,12 @@ struct ConversationList: View {
                 return a.pinned != b.pinned ? a.pinned : ta > tb
             }
         let groupCount = all.filter { if case .group = $0 { return true } else { return false } }.count
-        let channelCount = all.filter(\.isChannel).count
+        let channelCount = all.filter { $0.isChannel && !$0.isRoom }.count
+        let roomCount = all.filter(\.isRoom).count
         let shown = (filter == "groups" ? all.filter { if case .group = $0 { return true } else { return false } }
-                     : filter == "channels" ? all.filter(\.isChannel) : all).filter(matches)
-        content(all: all, shown: shown, groupCount: groupCount, channelCount: channelCount)
+                     : filter == "channels" ? all.filter { $0.isChannel && !$0.isRoom }
+                     : filter == "rooms" ? all.filter(\.isRoom) : all).filter(matches)
+        content(all: all, shown: shown, groupCount: groupCount, channelCount: channelCount, roomCount: roomCount)
             .task(id: query) {
                 // The secret code in the search opens the locked chats; nothing shows while it is typed.
                 let q = query.trimmingCharacters(in: .whitespaces)
@@ -406,7 +410,7 @@ struct ConversationList: View {
     }
 
     @ViewBuilder
-    private func content(all: [Item], shown: [Item], groupCount: Int, channelCount: Int = 0) -> some View {
+    private func content(all: [Item], shown: [Item], groupCount: Int, channelCount: Int = 0, roomCount: Int = 0) -> some View {
         if all.isEmpty && lockedView {
             // Android locked_chats_empty.
             Text("No locked chats.").font(roboto(14)).foregroundStyle(Palette.textMuted)
@@ -427,7 +431,7 @@ struct ConversationList: View {
         } else {
             VStack(spacing: 0) {
                 // The chips only once there is something to sort: a group (Android hides the row otherwise).
-                if groupCount > 0 || channelCount > 0 {
+                if groupCount > 0 || channelCount > 0 || roomCount > 0 {
                     HStack(spacing: 8) {
                         FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
                         if groupCount > 0 {
@@ -435,9 +439,13 @@ struct ConversationList: View {
                                 .onTapGesture { filter = "groups" }
                                 .accessibilityIdentifier("chip-groups")
                         }
-                        if channelCount > 0 {
+                        if channelCount > 0 || filter == "channels" {
                             FilterChip(label: "Channels", count: channelCount, selected: filter == "channels")
                                 .onTapGesture { filter = "channels" }
+                        }
+                        if roomCount > 0 || filter == "rooms" {
+                            FilterChip(label: "Rooms", count: roomCount, selected: filter == "rooms")
+                                .onTapGesture { filter = "rooms" }
                         }
                         Spacer()
                     }
