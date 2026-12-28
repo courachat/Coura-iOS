@@ -550,6 +550,21 @@ struct ChannelShareView: View {
     @State private var links: [OwnLink] = []
     @State private var confirmChange = false
     @State private var refresh = 0
+    @State private var forwarding = false
+
+    private func shareTile(_ icon: String, _ label: LocalizedStringKey, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 20, height: 20)
+                Text(label).font(roboto(13, .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(Color(hex: 0x00a884))
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
     var body: some View {
         let c = store.channel(channelId)
@@ -559,20 +574,14 @@ struct ChannelShareView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     QrBox(link: link)
-                    Text(link ?? "").font(roboto(11)).foregroundStyle(Palette.textMuted).lineLimit(2).truncationMode(.middle).padding(.horizontal, 20)
+                    Text("Permanent link").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    // Share (other apps), forward inside COURA, or copy: three alike (Android ShareLinkTile).
                     HStack(spacing: 10) {
-                        Button { if let link { UIPasteboard.general.string = link; Toast.shared.show("Link copied!") } } label: {
-                            Text("Copy").font(roboto(14, .semibold)).foregroundStyle(Palette.textWhite)
-                                .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
-                        }
-                        Button { if let link { items = [link] } } label: {
-                            Text("Share link").font(roboto(14, .semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
-                        }
+                        shareTile("coura_share", "Share") { if let link { items = [link] } }
+                        shareTile("ic_forward", "Forward") { if link != nil { forwarding = true } }
+                        shareTile("coura_copy", "Copy") { if let link { UIPasteboard.general.string = link; Toast.shared.show("Link copied!") } }
                     }
-                    Button { if let link, let img = renderQr(link) { items = [img] } } label: {
-                        Text("Share QR").font(roboto(14)).foregroundStyle(Palette.textWhite)
-                    }
+                    .padding(.horizontal, 20)
                     Text(ChannelCreator.isMine(channelId) ? "Anyone who gets this link can join the channel. If it spreads too far, change it."
                                                           : "Anyone who gets this link can join the channel. If it spreads too far, the creator can change it.")
                         .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
@@ -617,6 +626,9 @@ struct ChannelShareView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: Binding(get: { items != nil }, set: { if !$0 { items = nil } })) {
             ActivityView(items: items ?? []).presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(isPresented: $forwarding) {
+            ForwardView(items: [ForwardItem(text: ChannelCreator.permanentLink(channelId) ?? store.channel(channelId)?.adminLink ?? "")], onDismiss: { forwarding = false })
         }
         .onAppear(perform: load)
         .id(refresh)
