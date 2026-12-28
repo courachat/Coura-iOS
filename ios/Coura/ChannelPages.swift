@@ -43,9 +43,13 @@ extension ChannelCreator {
     static func editPoll(_ id: String, postId: String, spec given: PollSpec) async -> Bool {
         // In a room, any participant edits their own poll.
         guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c) || c.isRoom,
-              let old = PollSpec.parse(json: c.posts[i].poll),
-              !PollStore.shared.votes("ch:" + id, postId).contains(where: { !$0.choices.isEmpty || $0.other }) else { return false }
+              let old = PollSpec.parse(json: c.posts[i].poll) else { return false }
+        // Once someone voted, only its languages change (Android editPoll).
         var spec = given
+        if PollStore.shared.votes("ch:" + id, postId).contains(where: { !$0.choices.isEmpty || $0.other }) {
+            spec = old
+            spec.langs = given.langs
+        }
         spec.closedAt = old.closedAt
         let text = spec.fallbackText
         let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)

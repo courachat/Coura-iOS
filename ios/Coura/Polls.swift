@@ -25,6 +25,45 @@ struct PollSpec: Equatable {
 
     static func == (a: PollSpec, b: PollSpec) -> Bool { a.json == b.json }
 
+    // Other languages (multilingual channel, Android PollSpec.langs): same answers in the same
+    // order, a blank text keeps the main one.
+    struct LangText { var question = ""; var description = ""; var options: [String] = []; var explanation = "" }
+    var langs: [String: LangText] {
+        get {
+            guard let l = extra["langs"] as? [String: Any] else { return [:] }
+            var out: [String: LangText] = [:]
+            for (code, v) in l where code.count >= 2 && code.count <= 3 && code.allSatisfy(\.isLowercase) {
+                guard let t = v as? [String: Any] else { continue }
+                let o = (t["o"] as? [Any]) ?? []
+                out[code] = LangText(question: String((t["q"] as? String ?? "").prefix(PollSpec.maxQuestion)),
+                                     description: String((t["d"] as? String ?? "").prefix(PollSpec.maxDescription)),
+                                     options: options.indices.map { i in i < o.count ? String(((o[i] as? String) ?? "").prefix(PollSpec.maxOption)) : "" },
+                                     explanation: String((t["expl"] as? String ?? "").prefix(PollSpec.maxExplanation)))
+            }
+            return out
+        }
+        set {
+            guard !newValue.isEmpty else { extra["langs"] = nil; return }
+            extra["langs"] = newValue.mapValues { t -> [String: Any] in
+                var d: [String: Any] = ["q": t.question, "o": t.options]
+                if !t.description.isEmpty { d["d"] = t.description }
+                if !t.explanation.isEmpty { d["expl"] = t.explanation }
+                return d
+            }
+        }
+    }
+
+    // The poll as a reader in this language sees it (votes still point to the same answers).
+    func localized(_ lang: String?) -> PollSpec {
+        guard let lang, let t = langs[lang] else { return self }
+        var p = self
+        if !t.question.isEmpty { p.question = t.question }
+        if !t.description.isEmpty { p.description = t.description }
+        p.options = options.indices.map { i in i < t.options.count && !t.options[i].isEmpty ? t.options[i] : options[i] }
+        if !t.explanation.isEmpty { p.explanation = t.explanation }
+        return p
+    }
+
     var endTime: Int64? { [endsAt, closedAt].compactMap { $0 }.min() }
 
     var dict: [String: Any] {
@@ -125,8 +164,15 @@ struct NewPollView: View {
     let showHideNames: Bool
     // The poll being edited (Android NewPollScreen initial): the screen filled with it, "Save".
     var initial: PollSpec? = nil
+    // A multilingual channel: the "Other languages" line. lockMain: votes already counted, only the
+    // languages can change (Android NewPollScreen multiLang / lockMain).
+    var multiLang = false
+    var lockMain = false
     let onDismiss: () -> Void
     let onSend: (PollSpec) -> Void
+    // Each other language, with the main answers it was written against (to flag one to review).
+    @State private var langDrafts: [String: PollLangDraft] = [:]
+    @State private var showLangs = false
     @State private var question = ""
     @State private var description = ""
     @State private var answers: [String] = ["", ""]
@@ -166,6 +212,8 @@ struct NewPollView: View {
             .background(Palette.bgDark2)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    topNotes
+                    Group {
                     section("Question")
                     field($question, "Ask a question", PollSpec.maxQuestion, multiline: true).accessibilityIdentifier("pollQuestion")
                     field($description, "Add a description (optional)", PollSpec.maxDescription, multiline: true).padding(.top, 8)
@@ -199,6 +247,9 @@ struct NewPollView: View {
                         Text(String(format: String(localized: "You can add %lld more answers.", bundle: AppLanguage.bundle), left))
                             .font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                     }
+                    }
+                    .disabled(lockMain).opacity(lockMain ? 0.5 : 1)
+                    Group {
                     section("Settings").padding(.top, 20)
                     VStack(spacing: 0) {
                         pollSwitch("Several answers", "Voters can choose several answers.", multi && !quiz, enabled: !quiz) { multi = $0 }
@@ -214,15 +265,42 @@ struct NewPollView: View {
                         }
                     }
                     .background(RoundedRectangle(cornerRadius: 16).fill(Palette.surfaceBg))
+                    }
+                    .disabled(lockMain).opacity(lockMain ? 0.5 : 1)
                 }
                 .padding(16)
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
         .onAppear(perform: load)
+        .sheet(isPresented: $showLangs) {
+            PollLanguagesSheet(drafts: $langDrafts, question: question, description: description, answers: filled,
+                               explanation: quiz ? explanation : "")
+        }
         .sheet(isPresented: $pickingEnd) {
             PollEndPicker(initial: endsAt ?? Date().addingTimeInterval(86400)) { d in pickingEnd = false; if let d { endsAt = d } }
                 .presentationDetents([.medium])
+        }
+    }
+
+    // The lock note and the "Other languages" line, above the question.
+    @ViewBuilder private var topNotes: some View {
+        if lockMain {
+            Text("Votes are already counted: only the languages can be changed.").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                .lineSpacing(3).padding(.bottom, 12)
+        }
+        // The poll in other languages: one line, the rest behind it.
+        if multiLang {
+            Button { showLangs = true } label: {
+                HStack {
+                    Text("Other languages").font(roboto(15)).foregroundStyle(Palette.appAccent)
+                    Spacer()
+                    Text(langDrafts.isEmpty ? String(localized: "None", bundle: AppLanguage.bundle) : String(langDrafts.count))
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted)
+                }
+                .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+            }
+            .buttonStyle(.plain).padding(.bottom, 16)
         }
     }
 
@@ -235,6 +313,7 @@ struct NewPollView: View {
         quiz = p.quiz != nil; quizAnswer = p.quiz; explanation = p.explanation
         other = p.other; hideNames = p.hideNames
         endsAt = p.endsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        langDrafts = p.langs.mapValues { PollLangDraft(text: $0, writtenFor: p.options) }
     }
 
     private func build() -> PollSpec {
@@ -247,7 +326,14 @@ struct NewPollView: View {
                         multi: multi && !quiz, revote: revote && !quiz, shuffle: shuffle, quiz: quiz ? idx : nil,
                         explanation: quiz ? explanation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                         other: other && !quiz, hideNames: !showHideNames || hideNames,
-                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) }, closedAt: initial?.closedAt, extra: keptExtra)
+                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) }, closedAt: initial?.closedAt, extra: extraOut)
+    }
+
+    // The languages written here when the conversation is multilingual; otherwise what is kept.
+    private var extraOut: [String: Any] {
+        var p = PollSpec(question: "", options: filled, extra: keptExtra)
+        if multiLang { p.langs = langDrafts.mapValues { $0.text(count: filled.count) } }
+        return p.extra
     }
 
     // What an edit keeps of the poll as received: its photo; the answers' photos and the other
@@ -285,6 +371,108 @@ struct NewPollView: View {
             CouraSwitch(isOn: Binding(get: { on }, set: { if enabled { set($0) } })).opacity(enabled ? 1 : 0.5)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+// A language being written: one field per answer, and the main answers it was written against.
+struct PollLangDraft {
+    var text: PollSpec.LangText
+    var writtenFor: [String]
+    func text(count: Int) -> PollSpec.LangText {
+        var t = text
+        t.options = (0..<count).map { $0 < text.options.count ? text.options[$0].trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+        t.question = t.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.description = t.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.explanation = t.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t
+    }
+}
+
+// "Other languages" of a poll (Android's dialogs): the languages written, "To review" when the
+// answers changed since, "Add a language", and each language's fields under the main texts.
+struct PollLanguagesSheet: View {
+    @Binding var drafts: [String: PollLangDraft]
+    let question: String
+    let description: String
+    let answers: [String]
+    let explanation: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var adding = false
+    @State private var editing: String?
+    // Same list and order as Android's POLL_LANGUAGES.
+    static let codes = ["fr", "en", "es", "de", "pt", "ar", "ru", "zh", "hi", "it", "nl", "tr", "ja", "ko", "sw", "pl", "uk", "fa", "id", "vi"]
+    static func name(_ code: String) -> String { AppLanguage.locale.localizedString(forLanguageCode: code)?.capitalized ?? code }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(drafts.keys.sorted(), id: \.self) { code in
+                    Button { editing = code } label: {
+                        HStack {
+                            Text(Self.name(code)).foregroundStyle(Palette.textWhite)
+                            Spacer()
+                            if drafts[code]?.writtenFor != answers { Text("To review").font(roboto(13)).foregroundStyle(Palette.danger) }
+                            Image("coura_edit").renderingMode(.template).resizable().frame(width: 18, height: 18).foregroundStyle(Palette.textMuted)
+                        }
+                    }
+                }
+                Button { adding = true } label: { Text("+ Add a language").foregroundStyle(Palette.appAccent) }
+            }
+            .navigationTitle(Text("Other languages"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
+            .confirmationDialog(Text("+ Add a language"), isPresented: $adding) {
+                ForEach(Self.codes.filter { drafts[$0] == nil }, id: \.self) { code in
+                    Button(Self.name(code)) { editing = code }
+                }
+            }
+            .sheet(item: Binding(get: { editing.map { LangCode(code: $0) } }, set: { editing = $0?.code })) { l in
+                PollLanguageEditor(code: l.code, draft: drafts[l.code] ?? PollLangDraft(text: .init(options: Array(repeating: "", count: answers.count)), writtenFor: []),
+                                   question: question, description: description, answers: answers, explanation: explanation,
+                                   onSave: { d in drafts[l.code] = d; editing = nil },
+                                   onDelete: drafts[l.code] == nil ? nil : { drafts[l.code] = nil; editing = nil })
+            }
+        }
+    }
+    private struct LangCode: Identifiable { let code: String; var id: String { code } }
+}
+
+private struct PollLanguageEditor: View {
+    let code: String
+    @State var draft: PollLangDraft
+    let question: String
+    let description: String
+    let answers: [String]
+    let explanation: String
+    let onSave: (PollLangDraft) -> Void
+    let onDelete: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField(question, text: $draft.text.question, axis: .vertical)
+                if !description.isEmpty { TextField(description, text: $draft.text.description, axis: .vertical) }
+                ForEach(answers.indices, id: \.self) { i in
+                    TextField(answers[i], text: Binding(get: { i < draft.text.options.count ? draft.text.options[i] : "" },
+                                                        set: { v in
+                                                            while draft.text.options.count <= i { draft.text.options.append("") }
+                                                            draft.text.options[i] = String(v.prefix(PollSpec.maxOption))
+                                                        }))
+                }
+                if !explanation.isEmpty { TextField(explanation, text: $draft.text.explanation, axis: .vertical) }
+                if let onDelete {
+                    Button(role: .destructive) { onDelete() } label: { Text("Delete") }
+                }
+            }
+            .navigationTitle(Text(PollLanguagesSheet.name(code)))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: AppLanguage.bundle)) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Save", bundle: AppLanguage.bundle)) { var d = draft; d.writtenFor = answers; onSave(d) }
+                }
+            }
+        }
     }
 }
 

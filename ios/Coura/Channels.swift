@@ -913,13 +913,15 @@ struct ChannelView: View {
             }
         }
         .fullScreenCover(item: Binding(get: { editingPost.flatMap { PollSpec.parse(json: $0.poll) == nil ? nil : $0 } }, set: { if $0 == nil { editingPost = nil } })) { p in
-            NewPollView(showHideNames: true, initial: PollSpec.parse(json: p.poll), onDismiss: { editingPost = nil }) { spec in
+            NewPollView(showHideNames: true, initial: PollSpec.parse(json: p.poll), multiLang: store.channel(channelId)?.multiLang == true,
+                        lockMain: polls.votes("ch:" + channelId, p.id).contains { !$0.choices.isEmpty || $0.other },
+                        onDismiss: { editingPost = nil }) { spec in
                 editingPost = nil
                 Task { if !(await ChannelCreator.editPoll(channelId, postId: p.id, spec: spec)) { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) } }
             }
         }
         .fullScreenCover(isPresented: $newPoll) {
-            NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in
+            NewPollView(showHideNames: true, multiLang: store.channel(channelId)?.multiLang == true, onDismiss: { newPoll = false }) { spec in
                 newPoll = false
                 Task { if !(await ChannelCreator.publishItem(channelId, text: "", poll: spec)) { Toast.shared.show("⚠ Unstable connection — try again") } }
             }
@@ -962,7 +964,7 @@ struct ChannelView: View {
             let poll = PollSpec.parse(json: p.poll)
             // A poll is edited on its own page, as long as nobody voted (iOS has no languages page to
             // offer once votes are counted).
-            let pollEditable = poll != nil && !polls.votes("ch:" + channelId, p.id).contains(where: { !$0.choices.isEmpty || $0.other })
+            let pollEditable = poll != nil && (c?.multiLang == true || !polls.votes("ch:" + channelId, p.id).contains(where: { !$0.choices.isEmpty || $0.other }))
             DropdownMenuView(items: ((poll == nil || pollEditable) && (p.author ?? channelId) == (c.map { ChannelSocial.me($0) } ?? channelId) ? [("edit", "Edit")] : []) + [("delete", "Delete")]
                              + (poll != nil && poll?.closedAt == nil ? [("close", "Close the poll")] : [])
                              + (poll == nil && c?.isRoom != true ? [("comments", p.commentsClosed == true ? "Open comments" : "Close comments")] : [])
@@ -1031,7 +1033,7 @@ struct ChannelView: View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 if let spec = PollSpec.parse(json: p.poll) {
-                    PollCard(spec: spec, votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
+                    PollCard(spec: spec.localized(c.preferredLang ?? AppLanguage.locale.language.languageCode?.identifier), votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
                              shuffleSeed: p.id + ChannelSocial.me(c),
                              laterMember: !mine && c.pollsForEarlierMembers && (c.myJoinDay ?? 0) > p.ts,
                              canSeeVoters: mine || c.iAmAdmin) { choices, other, text in
