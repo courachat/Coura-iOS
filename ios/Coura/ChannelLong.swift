@@ -50,14 +50,15 @@ enum ChannelLong {
     }
 
     static func fetch(_ channelId: String, post: String, tapped: Bool) {
-        guard !inFlight.contains(post), let c = ChannelStore.shared.channel(channelId),
+        let flight = AccountSpace.current.id + "|" + post
+        guard !inFlight.contains(flight), let c = ChannelStore.shared.channel(channelId),
               let p = c.posts.first(where: { $0.id == post }), let raw = p.longRef,
               let ref = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: String],
               let u = ref["u"], let k = ref["k"], let key = Data(base64Encoded: k) else { return }
         if !tapped && !FileTransfer.isAutoDownloadHost(u) { return }
-        inFlight.insert(post)
+        inFlight.insert(flight)
         Task {
-            defer { inFlight.remove(post) }
+            defer { inFlight.remove(flight) }
             guard let wrapped = await FileTransfer.download(u), let plain = try? FileTransfer.open(wrapped, key: key),
                   let o = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any],
                   let text = o["text"] as? String, !text.isEmpty else {

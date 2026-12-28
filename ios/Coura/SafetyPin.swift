@@ -8,7 +8,8 @@ import Foundation
 enum SafetyPin {
     private static func key(_ peer: String) -> String { "coura.signalIdentity." + peer }
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var changed: [String] = []
+    // By account: each one adds its own lines.
+    nonisolated(unsafe) private static var changed: [String: [String]] = [:]
 
     // After a session setup (a prekey message out or in).
     static func check(_ peer: String, store: FileKeyValueStore) {
@@ -18,7 +19,8 @@ enum SafetyPin {
         guard before != b64 else { return }
         AccountSpace.current.defaults.set(b64, forKey: key(peer))
         if before != nil {
-            lock.lock(); changed.append(peer); lock.unlock()
+            let sid = AccountSpace.current.id
+            lock.lock(); changed[sid, default: []].append(peer); lock.unlock()
             clog("SIGNAL", "identity key of a contact changed")
         }
     }
@@ -26,7 +28,8 @@ enum SafetyPin {
     // The contacts whose security code changed since the last call (ContentView adds the line).
     static func takeChanged() -> [String] {
         lock.lock(); defer { lock.unlock() }
-        let out = changed; changed = []
+        let sid = AccountSpace.current.id
+        let out = changed[sid] ?? []; changed[sid] = nil
         return out
     }
 }

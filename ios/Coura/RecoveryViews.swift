@@ -180,7 +180,7 @@ struct DestroyAccountDialog: View {
     @State private var destroying = false
     var body: some View {
         // With other accounts on this phone (Android DestroyDataModal): this one, or all of them.
-        let multiple = !AccountVault.stored.isEmpty
+        let multiple = Accounts.shared.hasMultiple
         DangerCard(icon: "coura_trash", title: multiple ? "Destroy an account?" : "Destroy the account?",
                    texts: ["The account and its conversations, contacts, keys and settings will be permanently erased from this phone. This cannot be undone.",
                            "An exported backup file is not erased: delete it yourself if needed."], onDismiss: onDismiss) {
@@ -218,10 +218,9 @@ struct DestroyAccountDialog: View {
 extension DestroyAccountDialog {
     fileprivate func destroy(all: Bool) {
         destroying = true
-        if all { AccountVault.destroyStored() }
         Toast.shared.show(all ? "✓ All accounts destroyed" : "✓ Account destroyed")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            wipeEverything(account: account, chats: chats, groups: groups)
+            if all { wipeAllAccounts() } else { wipeEverything(account: account, chats: chats, groups: groups) }
         }
     }
 }

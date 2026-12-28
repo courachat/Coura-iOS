@@ -39,6 +39,10 @@ final class Account: ObservableObject {
     var hasAccount: Bool { couraId != nil }
     // A new ID was just generated: its code is shown before home (Android consumeShowRegeneratedId).
     @Published var showRegeneratedCode = false
+    // A new account being made: its code, shown with its ID before home.
+    @Published var onboardingCode: String?
+    // The last publishing result of this account's directory entry and keys (read by the UI tests).
+    @Published var publishStatus = "Publishing…"
     var recoveryCode: String? { Keychain.string(space.key(Key.recoveryCode)) }
     // Read from the Keychain only when needed (signing, encrypting), never kept in a property.
     func privateKey() -> Data? { Keychain.get(space.key(Key.privkey)) }

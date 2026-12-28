@@ -7,10 +7,11 @@ enum ChannelPictures {
     private static var fetching = Set<String>()
 
     static func fetch(_ channelId: String, _ pic: Attachment) {
-        guard !fetching.contains(channelId), let url = pic.url, let key = pic.key.flatMap({ Data(base64Encoded: $0) }) else { return }
-        fetching.insert(channelId)
+        let job = AccountSpace.current.id + "|" + channelId
+        guard !fetching.contains(job), let url = pic.url, let key = pic.key.flatMap({ Data(base64Encoded: $0) }) else { return }
+        fetching.insert(job)
         Task {
-            defer { fetching.remove(channelId) }
+            defer { fetching.remove(job) }
             guard let body = await FileTransfer.download(url), let data = try? FileTransfer.open(body, key: key),
                   let local = FileTransfer.store(data, id: "chpic-" + channelId + "-" + String(url.hashValue & 0xffff), ext: "jpg"),
                   var c = ChannelStore.shared.channel(channelId), c.picture?.url == url else { return }

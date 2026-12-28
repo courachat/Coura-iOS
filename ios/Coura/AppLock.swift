@@ -98,6 +98,31 @@ final class AppLock: ObservableObject {
 // Everything COURA keeps on this phone, gone (self-destruct code; Android executeSelfDestruct).
 @MainActor
 func wipeEverything(account: Account, chats: ChatStore, groups: GroupStore) {
+    // That account only, in its own space; the other account on this phone stays as it is.
+    let space = account.space
+    space.run { wipeAccount(account: account, chats: chats, groups: groups) }
+    let others = Accounts.shared.ids.filter { $0 != space.id }
+    // The app lock is the phone's: it goes with the last account.
+    if others.isEmpty {
+        AppLock.eraseSecrets()
+        for key in AppLock.allDefaultsKeys { UserDefaults.standard.removeObject(forKey: key) }
+        AppLock.shared.setEnabled(false)
+        AppLock.shared.locked = false
+    }
+    Accounts.shared.removed(space.id)
+}
+
+// Every account of this phone (the destruction code, "Destroy all accounts").
+@MainActor
+func wipeAllAccounts() {
+    for id in Accounts.shared.ids {
+        let s = Accounts.shared.session(id)
+        wipeEverything(account: s.account, chats: s.chats, groups: s.groups)
+    }
+}
+
+@MainActor
+private func wipeAccount(account: Account, chats: ChatStore, groups: GroupStore) {
     account.store.eraseAll()
     account.erase()
     chats.eraseAll()
@@ -113,12 +138,11 @@ func wipeEverything(account: Account, chats: ChatStore, groups: GroupStore) {
     ChannelSocialStore.shared.reset()
     ProfilePhotos.shared.reset()
     LinkProfile.reset()
-    AppLock.eraseSecrets()
-    for key in AppLock.allDefaultsKeys + PrivacyPrefs.allKeys + RelaySettings.allKeys + ServerList.files.keys + ServerList.calls.keys { UserDefaults.standard.removeObject(forKey: key) }
-    AppLock.shared.setEnabled(false)
-    AppLock.shared.locked = false
-    // Another account put away comes back in place of the destroyed one.
-    if !AccountVault.stored.isEmpty { AccountVault.bringBackAfterWipe(); exit(0) }
+    let d = account.space.defaults
+    for key in PrivacyPrefs.allKeys + RelaySettings.allKeys + ServerList.files.keys + ServerList.calls.keys { d.removeObject(forKey: key) }
+    // Whatever else this account kept in its settings, never the phone's own ones.
+    let phone = ["coura.lock.", "coura.deviceId", "coura.vault.", "coura.airplane", "coura.tor."]
+    for k in d.dictionaryRepresentation().keys where k.hasPrefix("coura.") && !phone.contains(where: { k.hasPrefix($0) }) { d.removeObject(forKey: k) }
 }
 
 // The dot row grows with what is typed (no fixed length to show).
@@ -297,7 +321,7 @@ struct LockScreenView: View {
     var body: some View {
         if lock.hasPin {
             PinEntryView(onUnlocked: { lock.locked = false }, checkDestruct: true,
-                         onDestruct: { wipeEverything(account: account, chats: chats, groups: groups) })
+                         onDestruct: { wipeAllAccounts() })
         } else {
             VStack(spacing: 0) {
                 Image("coura_lock").renderingMode(.template).resizable().frame(width: 56, height: 56).foregroundStyle(Palette.accentBlue)

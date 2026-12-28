@@ -39,7 +39,7 @@ enum ChannelViews {
 
     // A post shown on screen.
     static func markSeen(_ id: String, post: String) {
-        seenHere[id, default: []].insert(post)
+        seenHere[AccountSpace.current.id + "|" + id, default: []].insert(post)
     }
 
     // Reader side: one receipt with what is new since the last one.
@@ -49,7 +49,7 @@ enum ChannelViews {
         let me = ChannelSocial.me(c)
         let posts = c.posts.filter { !$0.deleted && ($0.author ?? id) != me && $0.id.count == 64 }
         let recvDone = acked(id, "recv"), seenDone = acked(id, "seen")
-        let seenNow = seenHere[id] ?? []
+        let seenNow = seenHere[AccountSpace.current.id + "|" + id] ?? []
         let seen = Array(posts.filter { seenNow.contains($0.id) && !seenDone.contains($0.id) }.prefix(cap))
         let recv = Array(posts.filter { !recvDone.contains($0.id) && !seen.contains($0) }.prefix(cap))
         guard !recv.isEmpty || !seen.isEmpty else { return }

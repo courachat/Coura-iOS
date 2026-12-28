@@ -2,10 +2,7 @@ import SwiftUI
 
 @main
 struct CouraApp: App {
-    @StateObject private var account = Account()
-    @StateObject private var chats = ChatStore()
-    @StateObject private var settings = AppSettings.shared
-    @StateObject private var groups = GroupStore()
+    @StateObject private var accounts: Accounts
 
     init() {
         // UI tests start from a phone with no account.
@@ -25,16 +22,41 @@ struct CouraApp: App {
             for file in ["chats.json", "groups.json", "chatlock.json", "blocked.json", "drafts.json"] {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
             }
+            // A second account left by a test before goes too.
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("vault"))
         }
+        _accounts = StateObject(wrappedValue: Accounts.shared)
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(account).environmentObject(chats).environmentObject(settings).environmentObject(groups)
-                .overlay { ToastHost() }
-                .preferredColorScheme(settings.colorScheme)
-                .environment(\.locale, AppLanguage.locale(settings.language))
-                .environment(\.layoutDirection, AppLanguage.isRightToLeft(settings.language) ? .rightToLeft : .leftToRight)
+            ZStack {
+                // Every account's session runs all the time (Android: each account stays connected);
+                // only the one on screen has screens.
+                ForEach(accounts.all) { s in
+                    Color.clear.frame(width: 0, height: 0).modifier(SessionRunner())
+                        .environmentObject(s.account).environmentObject(s.chats).environmentObject(s.groups).environmentObject(s.settings)
+                }
+                ShownAccount(session: accounts.shown).id(accounts.shown.id)
+            }
         }
+    }
+}
+
+// The account on screen: its stores for every screen, its settings for every @AppStorage.
+private struct ShownAccount: View {
+    @ObservedObject var session: AccountSession
+    @ObservedObject private var settings: AppSettings
+    init(session: AccountSession) {
+        _session = ObservedObject(wrappedValue: session)
+        _settings = ObservedObject(wrappedValue: session.settings)
+    }
+    var body: some View {
+        ContentView().environmentObject(session.account).environmentObject(session.chats).environmentObject(settings).environmentObject(session.groups)
+            .defaultAppStorage(session.space.defaults)
+            .overlay { ToastHost() }
+            .preferredColorScheme(settings.colorScheme)
+            .environment(\.locale, AppLanguage.locale(settings.language))
+            .environment(\.layoutDirection, AppLanguage.isRightToLeft(settings.language) ? .rightToLeft : .leftToRight)
     }
 }

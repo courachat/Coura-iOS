@@ -76,7 +76,7 @@ final class AccountSpace: @unchecked Sendable, Identifiable {
 
     // Runs work for this account (its stores, settings and files).
     func run<T>(_ work: () throws -> T) rethrows -> T { try AccountSpace.$bound.withValue(self) { try work() } }
-    func perform<T>(_ work: () async throws -> T) async rethrows -> T { try await AccountSpace.$bound.withValue(self) { try await work() } }
+    @MainActor func perform<T>(_ work: @MainActor () async throws -> T) async rethrows -> T { try await AccountSpace.$bound.withValue(self) { try await work() } }
 
     // This account's Keychain names.
     func key(_ name: String) -> String { keyPrefix + name }

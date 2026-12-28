@@ -12,11 +12,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var openConversation: String?
     var appActive = true
     private var counts: [String: Int] = [:]
-    // The stores a reply or "Mark as read" from a notification acts on (registered by ContentView).
-    private weak var account: Account?
-    private weak var chats: ChatStore?
-    private weak var groups: GroupStore?
-    func register(account: Account, chats: ChatStore, groups: GroupStore) { self.account = account; self.chats = chats; self.groups = groups }
+    // With two accounts, which one a notification is for: its name after the title (Android
+    // accountLabel), and the account a tap opens.
+    private var accountTag: String { Accounts.shared.hasMultiple ? " · " + Accounts.shared.label(AccountSpace.current.id) : "" }
+    private func withSpace(_ info: [String: Any]) -> [String: Any] { info.merging(["space": AccountSpace.current.id]) { a, _ in a } }
 
     // Android's notification buttons: Reply and Mark as read on a message, Call back on a missed call.
     private func categories() {
@@ -58,11 +57,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool) {
         let d = AccountSpace.current.defaults
         guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
-              !(appActive && openConversation == conversation) else { return }
+              !(appActive && AccountSpace.current.isDisplayed && openConversation == conversation) else { return }
         let content = UNMutableNotificationContent()
         content.threadIdentifier = conversation
         content.sound = .default
-        content.userInfo = ["conversation": conversation]
+        content.userInfo = withSpace(["conversation": conversation])
         counts[conversation, default: 0] += 1
         let mode = d.string(forKey: "coura.pref.notifContent") ?? "full"
         if ChatLock.shared.isLocked(conversation) || mode == "none" {
@@ -82,6 +81,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if !ChatLock.shared.isLocked(conversation) && mode != "none" && ChannelStore.shared.channel(conversation) == nil {
             content.categoryIdentifier = "message"
         }
+        content.title += accountTag
         let req = UNNotificationRequest(identifier: conversation, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
     }
@@ -94,7 +94,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = name
         content.sound = .default
         content.categoryIdentifier = "missed"
-        content.userInfo = ["conversation": peer, "callType": video ? "video" : "audio"]
+        content.userInfo = withSpace(["conversation": peer, "callType": video ? "video" : "audio"])
+        content.title += accountTag
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + peer, content: content, trigger: nil))
     }
 
@@ -108,7 +109,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
         content.sound = .default
         content.interruptionLevel = .timeSensitive
-        content.userInfo = ["conversation": gid]
+        content.userInfo = withSpace(["conversation": gid])
+        content.title += accountTag
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "gcall-" + gid, content: content, trigger: nil))
     }
 
@@ -121,20 +123,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func lockedNotice(_ id: String) {
         guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "New notification", bundle: AppLanguage.bundle)
+        content.title = String(localized: "New notification", bundle: AppLanguage.bundle) + accountTag
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "locked-" + id, content: content, trigger: nil))
     }
 
-    // Something new for the account put away (AccountVault.watchOthers): its name, nothing else.
-    func otherAccount(id: String, name: String) {
-        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }
+    // A call for the account not on screen (Android rings for every account): its tap shows that
+    // account, whose call screen then takes the call.
+    func incomingCallOther(peer: String, name: String, video: Bool) {
+        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
-        content.threadIdentifier = "account-" + id
+        content.title = (video ? String(localized: "Incoming video call", bundle: AppLanguage.bundle)
+            : String(localized: "Incoming voice call", bundle: AppLanguage.bundle)) + accountTag
+        content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
         content.sound = .default
-        content.title = name
-        content.body = String(localized: "New notification", bundle: AppLanguage.bundle)
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "account-" + id, content: content, trigger: nil))
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = withSpace(["conversation": peer, "call": true])
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "call-" + peer, content: content, trigger: nil))
     }
 
     // Shown as a banner while COURA is open too (another conversation than the one on screen).
@@ -151,38 +156,45 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         let callType = info["callType"] as? String ?? "audio"
+        let spaceId = info["space"] as? String
+        let isCall = info["call"] != nil
         Task { @MainActor in
             guard let conv else { completionHandler(); return }
+            let s = Accounts.shared.session(spaceId ?? Accounts.shared.shown.id)
             switch action {
-            case "read": self.markRead(conv)
-            case "reply": if let t = typed { await self.reply(conv, text: t) }
-            case "callback": CallSession.shared.start(peer: conv, type: callType)
-            default: CallLinkSignals.shared.openChat = conv
+            case "read": s.space.run { self.markRead(conv, s) }
+            case "reply": if let t = typed { await s.space.perform { await self.reply(conv, text: t, s) } }
+            default:
+                // Another account's notification: that account first.
+                if s.id != Accounts.shared.shown.id { Accounts.shared.switchTo(s.id); try? await Task.sleep(nanoseconds: 400_000_000) }
+                if action == "callback" { CallSession.shared.start(peer: conv, type: callType) }
+                else if !isCall { CallLinkSignals.shared.openChat = conv }
             }
             completionHandler()
         }
     }
 
-    private func markRead(_ conv: String) {
-        if conv.hasPrefix("GRP-") { groups?.markRead(conv) }
+    private func markRead(_ conv: String, _ s: AccountSession) {
+        if conv.hasPrefix("GRP-") { s.groups.markRead(conv) }
         else if ChannelStore.shared.channel(conv) != nil { ChannelStore.shared.markRead(conv) }
-        else { chats?.markRead(conv) }
+        else { s.chats.markRead(conv) }
         clear(conv)
     }
 
     // A reply typed in the notification: sent like one typed in the conversation.
-    private func reply(_ conv: String, text: String) async {
+    private func reply(_ conv: String, text: String, _ s: AccountSession) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let account, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+        let account = s.account, groups = s.groups, chats = s.chats
+        guard !t.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let mid = UUID().uuidString.lowercased(), ts = Int64(Date().timeIntervalSince1970 * 1000)
-        markRead(conv)
-        if conv.hasPrefix("GRP-"), let groups, let g = groups.group(conv) {
+        markRead(conv, s)
+        if conv.hasPrefix("GRP-"), let g = groups.group(conv) {
             groups.add(.init(id: mid, senderId: id, text: t, ts: ts, sent: true, status: "sending", expiresAt: g.ttl.map { ts + $0 * 1000 }), group: conv)
             let ok = await GroupMessenger.sendText(t, groupId: conv, members: g.members, messageId: mid, ts: ts,
                                                    me: GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store),
                                                    relays: RelayPool(), ttl: g.ttl)
             groups.setStatus(ok ? "sent" : "error", message: mid, group: conv)
-        } else if let chats {
+        } else {
             let ttl = chats.effectiveTtl(conv)
             _ = chats.add(.init(id: mid, text: t, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }), peer: conv)
             do {

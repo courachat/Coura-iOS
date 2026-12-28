@@ -29,7 +29,7 @@ struct SettingsView: View {
          .init(id: "privacy", label: "Privacy", icon: "ic_set_privacy"),
          .init(id: "chats", label: "Chats", icon: "ic_set_chats")],
         [.init(id: "network", label: "Network and servers", icon: "ic_set_network"),
-         .init(id: "account", label: AccountVault.stored.isEmpty ? "Add an account" : "Switch account", icon: "ic_set_account"),
+         .init(id: "account", label: Accounts.shared.hasMultiple ? "Switch account" : "Add an account", icon: "ic_set_account"),
          .init(id: "recovery", label: "Backup and recovery", icon: "ic_set_recovery")],
         [.init(id: "invite", label: "Invite a friend", icon: "ic_set_invite"),
          .init(id: "help", label: "Help", icon: "ic_set_help")],

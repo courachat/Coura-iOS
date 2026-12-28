@@ -4,8 +4,6 @@ import SwiftUI
 // recovery; then home.
 struct ContentView: View {
     @EnvironmentObject var account: Account
-    // A new account being made: its code, shown with its ID before home.
-    @State private var newCode: String?
     @State private var showNamePrompt = false
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var disguise = Disguise.shared
@@ -24,9 +22,16 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if account.hasAccount && newCode == nil && !account.showRegeneratedCode && !showNamePrompt {
+        if account.hasAccount && account.onboardingCode == nil && !account.showRegeneratedCode && !showNamePrompt {
             // The app lock covers everything while locked (Android LockScreen).
-            MainView().modifier(SessionRunner())
+            MainView()
+                .overlay(alignment: .topLeading) {
+                    // For the UI tests: the account's ID and the publishing result, not shown.
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement().accessibilityIdentifier("publishStatus").accessibilityLabel(account.publishStatus)
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement().accessibilityIdentifier("homeId").accessibilityLabel(account.couraId ?? "")
+                }
                 .overlay { CallOverlay() }
                 .overlay(alignment: .top) { GroupRingBanner() }
                 .overlay { GroupCallOverlay() }
@@ -54,15 +59,30 @@ struct ContentView: View {
         } else if account.hasAccount {
             // A new account (then its name), or a new ID after "Generate a new ID" (no name asked).
             IdentityView(id: account.couraId, code: account.recoveryCode, isRegeneration: account.showRegeneratedCode) {
-                if account.showRegeneratedCode { account.showRegeneratedCode = false } else { newCode = nil; showNamePrompt = true }
+                if account.showRegeneratedCode { account.showRegeneratedCode = false } else { account.onboardingCode = nil; showNamePrompt = true }
             }
         } else {
             // The code shows at once; the ID fills in once derived (Argon2id, about a second).
             WelcomeView(onNewUser: { code in
-                newCode = code
+                account.onboardingCode = code
                 Task { try? await account.open(withCode: code) }
             })
-            .overlay { if let newCode { IdentityView(id: nil, code: newCode, onConfirm: {}) } }
+            .overlay { if let code = account.onboardingCode { IdentityView(id: nil, code: code, onConfirm: {}) } }
+            // Adding a second account: back to the other one.
+            .overlay(alignment: .topLeading) {
+                if Accounts.shared.ids.contains(where: { $0 != account.space.id }) {
+                    Button {
+                        let other = Accounts.shared.ids.first { $0 != account.space.id } ?? "primary"
+                        let me = account.space.id
+                        Accounts.shared.switchTo(other)
+                        Accounts.shared.removed(me)
+                    } label: {
+                        Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                    .accessibilityIdentifier("cancelAddAccount")
+                    .padding(.leading, 4)
+                }
+            }
         }
     }
 }
@@ -74,7 +94,7 @@ struct SessionRunner: ViewModifier {
     @EnvironmentObject var chats: ChatStore
     @EnvironmentObject var groups: GroupStore
     @StateObject private var inbox = Inbox()
-    @State private var publishStatus = "Publishing…"
+    @ObservedObject private var accounts = Accounts.shared
     @State private var pendingControls: [(Inbox.Control, Int)] = []
 
     // Android's rules (CouraInitializer special messages): a deletion or an edit only touches a
@@ -180,43 +200,31 @@ struct SessionRunner: ViewModifier {
         content
             // Back online: pending sends go at once (Android NetworkStatus subscribers).
             .onReceive(NotificationCenter.default.publisher(for: NetworkStatus.restored)) { _ in
-                Outbox.retry(account: account, chats: chats, groups: groups)
+                account.space.run { Outbox.retry(account: account, chats: chats, groups: groups) }
             }
-            .overlay(alignment: .topLeading) {
-                // For the UI tests: the account's ID and the publishing result, not shown.
-                Color.clear.frame(width: 1, height: 1)
-                    .accessibilityElement().accessibilityIdentifier("publishStatus").accessibilityLabel(publishStatus)
-                Color.clear.frame(width: 1, height: 1)
-                    .accessibilityElement().accessibilityIdentifier("homeId").accessibilityLabel(account.couraId ?? "")
+            // This account now on screen: the call screens answer as it, and a call that rang for it
+            // meanwhile reaches them.
+            .onChange(of: accounts.shown.id) { _, shownId in
+                guard shownId == account.space.id, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
+                account.space.run { configureEngines(id: id, pub: pub, sk: sk) }
+                accounts.replayCallSignals(for: shownId)
             }
-            // Again with a new identity (Generate a new ID).
-            .task(id: account.couraId) {
+            // Again with a new identity (Generate a new ID). Bound to this account's space: what it
+            // reads and keeps is its own, whichever account is on screen.
+            .task(id: account.couraId) { await account.space.perform {
                 guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
                 do {
                     let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
                                                                 store: account.store, relays: RelayPool())
-                    publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
+                    account.publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
                 } catch let e {
-                    publishStatus = "Publishing failed: \(e)"
+                    account.publishStatus = "Publishing failed: \(e)"
                 }
-                CallEngine.shared.identity = (id, pub, sk, account.store)
-                CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
                 LinkEngine.shared.store = account.store
                 GroupJoin.shared.groups = groups
                 GroupJoin.shared.account = account
                 Notifier.shared.requestPermission()
-                GroupCallEngine.shared.identity = (id, pub, sk)
-                GroupCallEngine.shared.store = account.store
-                GroupCallEngine.shared.isContact = CallEngine.shared.isContact
-                GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
-                GroupCallEngine.shared.groupName = { [groups] gid in groups.group(gid)?.name }
-                GroupCallEngine.shared.onLockedCall = { [groups] gid in
-                    groups.addNotice(String(localized: "Missed group call", bundle: AppLanguage.bundle), group: gid)
-                    Notifier.shared.lockedNotice("gcall-" + gid)
-                }
-                GroupCallEngine.shared.members = { [groups] gid in
-                    groups.group(gid)?.members ?? CallLinks.shared.link(gid).map { $0.members ?? [$0.hostId ?? id] } ?? []
-                }
+                if account.space.isDisplayed { configureEngines(id: id, pub: pub, sk: sk) }
                 while !Task.isCancelled {
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
@@ -235,7 +243,7 @@ struct SessionRunner: ViewModifier {
                         chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : c.declaredName)
                         // "🔗 Connected with …" (Android link_connected_with).
                         let who = c.declaredName.isEmpty ? String(localized: "a new contact", bundle: AppLanguage.bundle) : c.declaredName
-                        Toast.shared.show(String(format: String(localized: "🔗 Connected with %@", bundle: AppLanguage.bundle), who))
+                        if account.space.isDisplayed { Toast.shared.show(String(format: String(localized: "🔗 Connected with %@", bundle: AppLanguage.bundle), who)) }
                     }
                     for m in inbox.messages {
                         // Privacy → Messages, only for the first message of someone with no conversation
@@ -350,7 +358,6 @@ struct SessionRunner: ViewModifier {
                         let name = chats.conversation(peer).map { $0.name } ?? peer
                         chats.addNotice(String(format: String(localized: "Your security code with %@ has changed. This happens after a reinstall or an account recovery. If in doubt, verify it again with them.", bundle: AppLanguage.bundle), name), peer: peer)
                     }
-                    Notifier.shared.register(account: account, chats: chats, groups: groups)
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
@@ -412,6 +419,8 @@ struct SessionRunner: ViewModifier {
                     }
                     // Call signals; during a call the relays are read more often.
                     for s in inbox.takeCallSignals() {
+                        // The account not on screen: "Incoming call" names it; its call waits for the switch.
+                        guard account.space.isDisplayed else { accounts.backgroundCallSignal(account.space, from: s.from, payload: s.payload); continue }
                         let t = s.payload["type"] as? String ?? ""
                         if t.hasPrefix("group-") { GroupCallEngine.shared.handle(from: s.from, payload: s.payload) }
                         else if t.hasPrefix("call-link-") { CallLinkSignals.shared.handle(from: s.from, payload: s.payload) }
@@ -425,7 +434,6 @@ struct SessionRunner: ViewModifier {
                         await ProfilePhotos.shared.retryPending(account: account, chats: chats, groups: groups)
                     }
                     if Int(Date().timeIntervalSince1970) % 60 < 6 {
-                        await AccountVault.watchOthers()
                         ChannelStore.shared.sweepRooms()
                         for c in ChannelStore.shared.channels {
                             // My own channels: the readers who joined get their welcome; a room's
@@ -436,6 +444,25 @@ struct SessionRunner: ViewModifier {
                     }
                     try? await Task.sleep(nanoseconds: CallSession.shared.active || GroupCallEngine.shared.active ? 1_500_000_000 : 5_000_000_000)
                 }
-            }
+            } }
+    }
+
+    // The call screens (one for the phone) work for the account on screen.
+    private func configureEngines(id: String, pub: String, sk: Data) {
+        CallEngine.shared.identity = (id, pub, sk, account.store)
+        CallEngine.shared.isContact = { [chats] peer in chats.conversation(peer).map { $0.name != $0.id } ?? false }
+        GroupCallEngine.shared.identity = (id, pub, sk)
+        GroupCallEngine.shared.store = account.store
+        GroupCallEngine.shared.isContact = CallEngine.shared.isContact
+        GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
+        GroupCallEngine.shared.groupName = { [groups] gid in groups.group(gid)?.name }
+        GroupCallEngine.shared.onLockedCall = { [groups] gid in
+            groups.addNotice(String(localized: "Missed group call", bundle: AppLanguage.bundle), group: gid)
+            Notifier.shared.lockedNotice("gcall-" + gid)
+        }
+        let links = CallLinks.shared
+        GroupCallEngine.shared.members = { [groups] gid in
+            groups.group(gid)?.members ?? links.link(gid).map { $0.members ?? [$0.hostId ?? id] } ?? []
+        }
     }
 }

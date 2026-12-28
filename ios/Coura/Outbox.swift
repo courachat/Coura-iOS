@@ -7,8 +7,9 @@ import Foundation
 // One pass at a time, at most every 30 s, and only while something can go out.
 @MainActor
 enum Outbox {
-    private static var running = false
-    private static var lastPass = Date.distantPast
+    // Per account: each one's pass runs on its own.
+    private static var running = Set<String>()
+    private static var lastPass: [String: Date] = [:]
 
     // Failed, or still "sending" two minutes on (the app was closed mid-send): a text goes in seconds.
     private static func stuck(_ status: String, _ ts: Int64, _ now: Int64) -> Bool {
@@ -16,7 +17,8 @@ enum Outbox {
     }
 
     static func retry(account: Account, chats: ChatStore, groups: GroupStore) {
-        guard !running, !Net.blocked, Date().timeIntervalSince(lastPass) > 30,
+        let sid = account.space.id
+        guard !running.contains(sid), !Net.blocked, Date().timeIntervalSince(lastPass[sid] ?? .distantPast) > 30,
               let myId = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let failed = chats.conversations.flatMap { c in
@@ -28,11 +30,11 @@ enum Outbox {
         }
         let hasPending = !pending.isEmpty
         guard !failed.isEmpty || !failedGroup.isEmpty || hasPending else { return }
-        running = true
-        lastPass = Date()
+        running.insert(sid)
+        lastPass[sid] = Date()
         let store = account.store
         Task {
-            defer { running = false }
+            defer { running.remove(sid) }
             await flush(account: account)
             clog("RETRY", "\(failed.count) failed message(s), \(failedGroup.count) in groups")
             for (peer, m) in failed.sorted(by: { $0.1.ts < $1.1.ts }) {
