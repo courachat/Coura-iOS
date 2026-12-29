@@ -37,7 +37,7 @@ final class RelayPool {
                           let m2 = try? JSONSerialization.data(withJSONObject: ["EVENT", again]), let t2 = String(data: m2, encoding: .utf8) else { return false }
                     var unused: Int?
                     let ok = await self.publishOne(relay: relay, text: t2, eventId: againId, timeout: timeout * 3, powAsked: &unused)
-                    clog("RELAY", "sent again with proof of work ((bits) bits): (ok)")
+                    clog("RELAY", "sent again with proof of work (\(bits) bits): \(ok)")
                     return ok
                 }
             }

@@ -606,11 +606,11 @@ struct MediaGridBubble: View {
                 HStack(spacing: 8) {
                     if running.isEmpty {
                         Image("mi_download").renderingMode(.template).resizable().frame(width: 20, height: 20)
-                        Text("(pending.count) · " + formatSize(total)).font(roboto(13, .semibold))
+                        Text("\(pending.count) · " + formatSize(total)).font(roboto(13, .semibold))
                     } else {
                         ProgressView().tint(.white).scaleEffect(0.7)
                         let done = pending.reduce(0.0) { $0 + Double(downloads.percent[$1.id] ?? 0) / 100 * Double($1.file?.size ?? 0) }
-                        Text("(total > 0 ? Int(done * 100 / Double(total)) : 0)%").font(roboto(13, .semibold))
+                        Text("\(total > 0 ? Int(done * 100 / Double(total)) : 0)%").font(roboto(13, .semibold))
                     }
                 }
                 .foregroundStyle(.white)
