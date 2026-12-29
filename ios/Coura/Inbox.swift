@@ -136,7 +136,7 @@ final class Inbox: ObservableObject {
         var fresh = 0, unopened = 0
         defer {
             // Per account (first characters of its space): what was read, what was new, what could not be opened.
-            if fresh > 0 || events.isEmpty { clog("INBOX", "\(AccountSpace.current.id.prefix(4)): \(events.count) read, \(fresh) new, \(unopened) unopened") }
+            if fresh > 0 { clog("INBOX", "\(AccountSpace.current.id.prefix(4)): \(events.count) read, \(fresh) new, \(unopened) unopened") }
         }
         for e in sorted {
             guard let id = e["id"] as? String, !handled.contains(id) else { continue }
