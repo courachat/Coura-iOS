@@ -75,6 +75,9 @@ final class MediaDownloads: ObservableObject {
         default: wanted = on("autoDlDocs", false)
         }
         guard wanted else { return }
+        // A server the sender chose (not built-in, not mine) would see who fetches and when: a tap first
+        // (Android isAutoDownloadHost).
+        if let u = f.url, !FileTransfer.isAutoDownloadHost(u) { return }
         // "Use mobile data" off: on mobile data the file waits for Wi-Fi (Android WAIT_WIFI), in
         // the account it came for.
         if !on("autoDlMobile", true) && NetworkStatus.shared.expensive {

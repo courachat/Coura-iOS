@@ -155,7 +155,9 @@ struct LinkPreviewCard: View {
         .contentShape(Rectangle())
         .onTapGesture { if let u = URL(string: preview.url) { openURL(u) } }
         .task(id: preview.imageUrl) {
-            guard image == nil, let iu = preview.imageUrl else { return }
+            // Its image only from a known file server (Android isAutoDownloadHost): another one would see
+            // who reads the chat and when. The title and text still show.
+            guard image == nil, let iu = preview.imageUrl, FileTransfer.isAutoDownloadHost(iu) else { return }
             let cache = FileTransfer.mediaDir.appendingPathComponent("lp_" + SHA256.hash(data: Data(iu.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined())
             if let d = try? Data(contentsOf: cache), let img = UIImage(data: d) { image = img; return }
             if let d = await FileTransfer.download(iu), let img = UIImage(data: d) {
