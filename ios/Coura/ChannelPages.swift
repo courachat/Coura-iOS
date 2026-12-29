@@ -16,7 +16,7 @@ extension ChannelCreator {
     }
 
     // A post's new text (§5.2b): its author only, within its retention.
-    static func editPost(_ id: String, postId: String, text: String) async -> Bool {
+    static func editPost(_ id: String, postId: String, text: String, lang: String? = nil, langs: [String: String]? = nil) async -> Bool {
         // In a room, anyone edits their own messages.
         guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }), isStaff(c) || c.isRoom else { return false }
         let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4096))
@@ -24,16 +24,21 @@ extension ChannelCreator {
         let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)
         var item: [String: Any] = ["t": "edit", "target": postId, "text": clean]
         if !c.posts[i].files.isEmpty { item["files"] = c.posts[i].files.map(fileRef) }
+        let versions = langs.map { $0.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.mapValues { String($0.prefix(20000)) } }
+        if let versions { item["langs"] = versions }
+        if let lang, lang.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil { item["lang"] = lang }
         if c.isRoom {
             guard await publishRoomItem(c, item: item, at: t) else { return false }
             c = ChannelStore.shared.channel(id) ?? c
             guard let j = c.posts.firstIndex(where: { $0.id == postId }) else { return true }
             c.posts[j].text = clean; c.posts[j].editedAt = t
+            if let versions { c.posts[j].langs = versions; c.posts[j].lang = item["lang"] as? String ?? c.posts[j].lang }
             ChannelStore.shared.upsert(c)
             return true
         }
         guard let w = staffWrap(c, content: jsonString(item), at: t, expiration: c.endsAt ?? (c.posts[i].ts + (retentionSecs(c.retention) ?? keepLongest))) else { return false }
         c.posts[i].text = clean; c.posts[i].editedAt = t
+        if let versions { c.posts[i].langs = versions; c.posts[i].lang = item["lang"] as? String ?? c.posts[i].lang }
         ChannelStore.shared.upsert(c)
         return await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(w.outer)) > 0
     }

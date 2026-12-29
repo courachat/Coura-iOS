@@ -264,8 +264,13 @@ struct RoomView: View {
         let blocked = Set(store.channel(channelId)?.blocked ?? [])
         let reactions = social.reactions(channelId, post: p.id).filter { !blocked.contains($0.key) }.mapValues { ChatStore.Reaction(e: $0.e, at: $0.at) }
         VStack(spacing: 0) {
+            // Shown on screen: its "seen" goes in the next receipt (§15).
+            Color.clear.frame(height: 0).onAppear { if !mine { ChannelViews.markSeen(channelId, post: p.id) } }
             SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
-                MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine, status: "sent",
+                // Ticks on my own, as in a group: sent, received by at least one participant, seen by one (§15, §5.9).
+                MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine,
+                                                         status: p.status == "sending" ? "sending" : p.status == "failed" ? "error"
+                                                             : (p.seenCount ?? 0) > 0 ? "seen" : (p.recvCount ?? 0) > 0 ? "delivered" : "sent",
                                                          editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 || !album(p).isEmpty ? p.files[0] : nil, poll: p.poll,
                                                          preview: p.preview, opened: p.files.first?.opened),
                               senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),

@@ -387,9 +387,15 @@ enum ChannelCreator {
         var post = ChannelPost(id: w.inner.id, text: body, files: files, ts: t, author: w.inner.pubkey, poll: poll?.json)
         post.replyTo = replyTo
         post.preview = lp
+        post.status = "sending"
         c.posts.append(post)
         ChannelStore.shared.upsert(c)
-        return await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0
+        let ok = await pool(c).publish(Publisher.eventJson(w.outer), remake: remake) > 0
+        if var now = ChannelStore.shared.channel(id), let i = now.posts.firstIndex(where: { $0.id == post.id }) {
+            now.posts[i].status = ok ? nil : "failed"
+            ChannelStore.shared.upsert(now)
+        }
+        return ok
     }
 
     // Any other item of mine in a room (a poll edited or closed): the same wrapping as a message.

@@ -33,6 +33,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var replyTo: String? = nil
     // The link preview its author made (Android "lp"); its image only from a file server.
     var preview: LinkPreview? = nil
+    // One of mine in a room still going out ("sending"), or that did not ("failed").
+    var status: String? = nil
     var shownText: String { shown(nil).text }
     // Every version, the main one first: (language code, text); the main one's code may be empty.
     var versions: [(code: String, text: String)] {
@@ -329,7 +331,8 @@ enum ChannelEngine {
         await syncPosts(id)
         await ChannelSocial.sync(id)
         await ChannelViews.send(id)
-        if let c = ChannelStore.shared.channel(id), c.iAmAdmin { await ChannelViews.count(id) }
+        // In a room every participant holds the staff key: each author sees its own ticks (§15).
+        if let c = ChannelStore.shared.channel(id), c.iAmAdmin || c.isRoom { await ChannelViews.count(id) }
         if let c = ChannelStore.shared.channel(id), let pic = c.picture, pic.localURL == nil { ChannelPictures.fetch(id, pic) }
     }
 
@@ -855,6 +858,18 @@ struct ChannelView: View {
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
         .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $postLang, versions: $postLangs) }
+        // Editing a post: its text and, in a multilingual channel, its other-language versions (Android EditPostDialog).
+        .sheet(item: Binding(get: { editingPost.flatMap { PollSpec.parse(json: $0.poll) == nil ? $0 : nil } }, set: { if $0 == nil { editingPost = nil } })) { p in
+            EditPostSheet(post: p, multiLang: store.channel(channelId)?.multiLang == true || !(p.langs ?? [:]).isEmpty) { text, lang, langs in
+                // Too big: the sheet stays open with the changes.
+                if ChannelLong.tooLarge(text: text, lang: lang, langs: langs, files: p.files.count) {
+                    Toast.shared.show(String(localized: "This post is too long. Shorten the text or remove a language.", bundle: AppLanguage.bundle)); return false
+                }
+                editingPost = nil
+                Task { if !(await ChannelCreator.editPost(channelId, postId: p.id, text: text, lang: lang, langs: langs)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                return true
+            }
+        }
         .navigationDestination(item: $page) { p in
             if p == "stats" { ChannelStatsView(channelId: channelId) } else { ChannelFingerprintView(channelId: channelId) }
         }
@@ -1022,12 +1037,7 @@ struct ChannelView: View {
                 Task { await ChannelCreator.deletePost(channelId, postId: pid) }
             }
         }
-        if let p = editingPost, PollSpec.parse(json: p.poll) == nil {
-            GroupTextDialog(title: "Edit", hint: "Post…", initial: p.text, maxLength: 4096, multiline: true, onCancel: { editingPost = nil }) { value in
-                editingPost = nil
-                Task { _ = await ChannelCreator.editPost(channelId, postId: p.id, text: value) }
-            }
-        }
+
         if confirmLeave {
             DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
                 confirmLeave = false
@@ -1185,6 +1195,10 @@ struct ChannelView: View {
         draft = ""
         let langs = postLangs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let lang = store.channel(channelId)?.multiLang == true ? postLang : nil
+        if ChannelLong.tooLarge(text: text, lang: lang, langs: langs) {
+            draft = text
+            Toast.shared.show(String(localized: "This post is too long. Shorten the text or remove a language.", bundle: AppLanguage.bundle)); return
+        }
         postLangs = [:]
         Task { if !(await ChannelCreator.publishItem(channelId, text: text, lang: lang, langs: langs)) { Toast.shared.show("⚠ Unstable connection — try again") } }
     }
@@ -1308,5 +1322,63 @@ struct LanguageChip: View {
         guard !code.isEmpty else { return "?" }
         let l = Locale(identifier: code)
         return (l.localizedString(forLanguageCode: code) ?? code).capitalized(with: l)
+    }
+}
+
+// Editing a post (Android EditPostDialog): its main text and every other-language version, which can
+// be changed, added or removed; empty ones are dropped. onSave false: kept open (too big).
+struct EditPostSheet: View {
+    let post: ChannelPost
+    let multiLang: Bool
+    let onSave: (String, String?, [String: String]) -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var lang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
+    @State private var langs: [String: String] = [:]
+    @State private var langsSheet = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextEditor(text: $text).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                    .scrollContentBackground(.hidden)
+                    .padding(8).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                    .accessibilityIdentifier("editPostText")
+                if multiLang {
+                    Button { langsSheet = true } label: {
+                        HStack {
+                            Text("Other languages").font(roboto(15, .medium))
+                            Spacer()
+                            Text(lang.uppercased() + (langs.isEmpty ? "" : " + " + langs.keys.sorted().map { $0.uppercased() }.joined(separator: ", ")))
+                                .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                        }
+                        .foregroundStyle(Palette.appAccent)
+                        .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+            .background(Palette.bgDark.ignoresSafeArea())
+            .navigationTitle(Text("Edit post"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        let kept = langs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        if onSave(clean, multiLang ? lang : nil, kept) { dismiss() }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $lang, versions: $langs) }
+        .onAppear {
+            text = post.text
+            if let l = post.lang, !l.isEmpty { lang = l }
+            langs = post.langs ?? [:]
+        }
     }
 }

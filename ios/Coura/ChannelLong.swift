@@ -16,6 +16,24 @@ enum ChannelLong {
         return jsonString(o)
     }
 
+    // Whether a post can't go out at all (Android postTooLarge): even moved to a file server, its
+    // beginning, link preview and file references, inside the event's encryption layers, must stay
+    // under the 64 KB a relay message holds.
+    nonisolated static func tooLarge(text: String, lang: String?, langs: [String: String], files: Int = 0, lp: [String: Any]? = nil) -> Bool {
+        var item: [String: Any] = ["t": "post", "text": text]
+        if let lp { item["lp"] = lp }
+        let kept = langs.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !kept.isEmpty { item["langs"] = kept; if let lang { item["lang"] = lang } }
+        if body(item).utf8.count > thresholdBytes {
+            item["text"] = text.count <= previewChars ? text : String(text.prefix(previewChars)) + "…"
+            item["langs"] = nil
+            item["long"] = ["u": String(repeating: "x", count: 200), "k": String(repeating: "x", count: 44), "iv": String(repeating: "x", count: 16)]
+        }
+        let quoted = jsonString(["v": jsonString(item)]).utf8.count
+        let reserve = 3_000 + (0..<max(files, 0)).reduce(0) { $0 + ($1 < 4 ? 3_000 : 1_000) }
+        return quoted + reserve > 65_535
+    }
+
     // The key that signs the upload: the account's (the channel's own files use the same servers).
     static func uploadKey(_ c: ChannelRec) -> Data? { AccountSpace.current.privateKey() }
 
