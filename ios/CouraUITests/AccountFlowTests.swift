@@ -49,7 +49,7 @@ final class AccountFlowTests: XCTestCase {
         let field = app.textFields["codeField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText(code)
+        field.typeCode(code)
         shot("recovery")
         app.buttons["restore"].tap()
         // The backup offer shown right after a recovery (Android BackupOfferScreen).

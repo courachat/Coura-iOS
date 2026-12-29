@@ -40,7 +40,7 @@ final class ScreensTests: XCTestCase {
         let field = app.textFields["codeField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText(PublishTests.testCode)
+        field.typeCode(PublishTests.testCode)
         app.buttons["restore"].tap()
         if app.buttons["backupOfferSkip"].waitForExistence(timeout: 30) { app.buttons["backupOfferSkip"].tap() }
         XCTAssertTrue(app.buttons["menu"].waitForExistence(timeout: 20))

@@ -19,7 +19,7 @@ final class SendTests: XCTestCase {
         let field = app.textFields["codeField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText(PublishTests.testCode)
+        field.typeCode(PublishTests.testCode)
         app.buttons["restore"].tap()
         // The backup offer shown right after a recovery (Android BackupOfferScreen).
         if app.buttons["backupOfferSkip"].waitForExistence(timeout: 30) { app.buttons["backupOfferSkip"].tap() }
