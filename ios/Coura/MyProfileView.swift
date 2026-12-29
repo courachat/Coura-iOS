@@ -137,6 +137,8 @@ struct MyProfileView: View {
         for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count))
         }
+        // The exact key next to the ID, checked and kept before anything is looked up.
+        if Messenger.pinFromCode(text) == false { Toast.shared.show("⚠ Invalid QR code"); return }
         let id = (text.split(separator: "/").first.map(String.init) ?? "").uppercased()
         guard id.range(of: "^[A-Z0-9]{3}-[A-Z0-9]{3}(-[A-Z0-9]{3})?$", options: .regularExpression) != nil else {
             Toast.shared.show("⚠ Invalid QR code"); return

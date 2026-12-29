@@ -70,6 +70,7 @@ final class CallLinkSignals: ObservableObject {
     func open(_ raw: String) {
         if let code = CouraLink.strip(raw, type: "add") {
             let id = code.split(separator: "/").first.map(String.init)?.uppercased() ?? ""
+            if Messenger.pinFromCode(code) == false { Toast.shared.show("⚠ Invalid link"); return }
             if !id.isEmpty { openChat = id }
             return
         }

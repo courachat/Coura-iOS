@@ -1007,7 +1007,7 @@ struct MessageBubble: View {
             }
             }
             // My file going out: how far its upload is; failed: a tap sends it again.
-            if message.sent && (message.status == "sending" || message.status == "error") {
+            if album.count < 2 && message.sent && (message.status == "sending" || message.status == "error") {
                 UploadStateLine(messageId: message.id, failed: message.status == "error", sent: message.sent)
             }
         }

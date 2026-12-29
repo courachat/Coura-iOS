@@ -27,7 +27,23 @@ enum Messenger {
     // to this ID (same checks as NostrMessageManager.resolveAliasFromRelays).
     // strict: several distinct authenticated keys for the ID are refused instead of taking the
     // newest (Android AliasCollisionException), when a conversation is about to start with it.
+    // The exact key a QR code or link carries next to the ID ("<ID>/<key>", Android pinPubkey):
+    // checked against the ID, kept, and used for that ID from then on instead of the directory, so
+    // another key claiming the same ID is never reached. nil without a key; false when it does not
+    // match the ID.
+    static func pinFromCode(_ code: String) -> Bool? {
+        let parts = code.trimmingCharacters(in: .whitespaces).split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let key = parts[1].lowercased()
+        guard key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil, let bytes = Data(hexString: key),
+              let derived = try? couraGenerateCouraId(pubkeyXOnly: bytes),
+              derived.caseInsensitiveCompare(parts[0]) == .orderedSame else { return false }
+        AccountSpace.current.defaults.set(key, forKey: "coura.pin." + derived.uppercased())
+        return true
+    }
+
     static func resolve(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> String {
+        if let pinned = AccountSpace.current.defaults.string(forKey: "coura.pin." + alias.uppercased()) { return pinned }
         let filter: [String: Any] = ["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5]
         var r = await relays.queryCounted(filter)
         // Nothing while some relays refused or stayed silent (rate limits right after the app

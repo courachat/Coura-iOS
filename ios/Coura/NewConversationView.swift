@@ -129,6 +129,8 @@ struct NewConversationView: View {
         for prefix in ["https://link.courachat.org/add/", "https://link.coura-app.org/add/", "coura://add/"] where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count))
         }
+        // The exact key next to the ID, checked and kept before anything is looked up.
+        if Messenger.pinFromCode(text) == false { Toast.shared.show("⚠ Invalid QR code"); return }
         let id = (text.split(separator: "/").first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces).uppercased()
         guard !id.isEmpty, id.count <= 64, id.allSatisfy({ ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }) else {
             Toast.shared.show("⚠ Invalid QR code"); return

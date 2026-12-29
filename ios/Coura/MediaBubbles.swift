@@ -640,12 +640,53 @@ struct MediaGridBubble: View {
                 }
             }
             .overlay { downloadAll }
+            .overlay { sendStatus }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             if showMeta && !caption.isEmpty {
                 Text(caption).font(roboto(14)).foregroundStyle(last.sent ? .white : Palette.textWhite).padding(.horizontal, 8).padding(.vertical, 6)
             }
         }
         .frame(width: w)
+    }
+
+    // My album going out (Android GridSendStatus): files sent / total with a ring for the bytes, the
+    // cross stopping what has not gone yet; once nothing is sending and some failed, one tap sends
+    // them again.
+    @ObservedObject private var uploads = UploadProgress.shared
+    @ViewBuilder private var sendStatus: some View {
+        let mine = msgs.allSatisfy(\.sent)
+        let sending = msgs.filter { $0.status == "sending" }
+        let failed = msgs.filter { $0.status == "error" }
+        if mine && !sending.isEmpty {
+            let done = msgs.count - sending.count - failed.count
+            let bytes = msgs.reduce(0.0) { acc, m in acc + (m.status == "sending" ? (uploads.value[m.id] ?? 0) : m.status == "error" ? 0 : 1) }
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.3), lineWidth: 3)
+                    Circle().trim(from: 0, to: bytes / Double(max(msgs.count, 1))).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                    Button { for m in sending { uploads.cancel(m.id) } } label: {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("Cancel upload"))
+                }
+                .frame(width: 28, height: 28)
+                Text("\(done)/\(msgs.count)").font(roboto(13, .semibold)).foregroundStyle(.white)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Capsule().fill(Color.black.opacity(0.6)))
+        } else if mine && !failed.isEmpty {
+            Button { for m in failed { onOpen(m) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
+                    Text("Retry upload").font(roboto(13, .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     // Several still to fetch (or one hidden behind "+N"): one button for all, "3 · 12 MB", then the
