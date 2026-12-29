@@ -123,6 +123,10 @@ struct MainView: View {
             // Leaving the locked chats screen (or the app) hides them again.
             .onChange(of: path) { _, p in if !p.contains(.lockedChats) { lock.revealed = false } }
             // An "add" link opens that ID's conversation.
+            // "Write to the team" from the website: the private conversation with the official channel.
+            .fullScreenCover(isPresented: $linkSignals.openTeam) {
+                NavigationStack { TeamChatView() }
+            }
             // A channel link: its join screen first (CHANNELS §6), then the channel.
             .fullScreenCover(isPresented: Binding(get: { linkSignals.pendingChannel != nil }, set: { if !$0 { linkSignals.pendingChannel = nil } })) {
                 if let link = linkSignals.pendingChannel {

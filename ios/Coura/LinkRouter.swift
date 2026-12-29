@@ -63,11 +63,19 @@ final class CallLinkSignals: ObservableObject {
     @Published var pendingInvite: String?
     // A channel link waiting for its join screen.
     @Published var pendingChannel: String?
+    // "Write to the team" from outside the app (the website's contact page, Android handleLink).
+    @Published var openTeam = false
     private var pendingHosts: [String: String] = [:]
 
     func open(_ url: URL) { open(url.absoluteString) }
 
     func open(_ raw: String) {
+        // https://link.courachat.org/team, or coura://team from its fallback page.
+        let low = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        if low == "coura://team" || low.hasPrefix("coura://team/") || low.hasPrefix("coura://team?")
+            || ["https://link.courachat.org/team", "http://link.courachat.org/team"].contains(where: { low == $0 || low.hasPrefix($0 + "/") || low.hasPrefix($0 + "?") }) {
+            openTeam = true; return
+        }
         if let code = CouraLink.strip(raw, type: "add") {
             let id = code.split(separator: "/").first.map(String.init)?.uppercased() ?? ""
             if Messenger.pinFromCode(code) == false { Toast.shared.show("⚠ Invalid link"); return }
