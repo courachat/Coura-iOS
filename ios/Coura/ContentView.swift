@@ -2,6 +2,9 @@ import SwiftUI
 
 // The account screens (OnboardingViews.swift): welcome, the new account's identity and name, or
 // recovery; then home.
+// Groups already answered "left" this session (a group I left, added to again).
+@MainActor var leftRejected = Set<String>()
+
 struct ContentView: View {
     @EnvironmentObject var account: Account
     @State private var showNamePrompt = false
@@ -333,7 +336,17 @@ struct SessionRunner: ViewModifier {
                         let isRejoin = rejoined.contains { $0.id == g.id }
                         let asked = GroupJoin.shared.pending.contains(g.id)
                         if asked || isRejoin { groups.unGone(g.id) }
-                        if groups.isGone(g.id) { continue }
+                        if groups.isGone(g.id) {
+                            // A group I left, added to again: refused, so its administrator takes me off
+                            // the roster (Android TYPE_LEFT_GROUP_REJECTED). Once per group and session.
+                            if leftRejected.insert(account.space.id + "|" + g.id).inserted {
+                                let reply: [String: Any] = ["type": "group-left-rejected", "from": id, "to": g.from, "groupId": g.id,
+                                                            "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased()]
+                                let to = g.from
+                                Task { _ = try? await Messenger.sendPayload(reply, to: to, myPubkeyHex: pub, privkey: sk, relays: RelayPool()) }
+                            }
+                            continue
+                        }
                         guard isRejoin || asked || groups.group(g.id) != nil || {
                             switch PrivacyPrefs.groupPrivacy {
                             case "everyone": return true

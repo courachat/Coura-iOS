@@ -184,6 +184,14 @@ final class GroupRecovery: ObservableObject {
             shared.refused = Refused(member: from, groupId: gid)
         case "group-accepted":
             groups.setPending([from], false, group: gid)
+        // Someone I added back had left this group: their phone refuses it (Android
+        // TYPE_LEFT_GROUP_REJECTED); off the roster, and an invitation link is the way back.
+        case "group-left-rejected":
+            guard g.members.contains(from) else { return true }
+            groups.upsert(id: gid, name: g.name, adminId: g.adminId, members: g.members.filter { $0 != from }, description: g.description)
+            groups.setPending([from], false, group: gid)
+            let name = chats.conversation(from).map { $0.name } ?? from
+            Toast.shared.show(String(format: String(localized: "⚠ %@ left this group — send them an invitation link so they can rejoin themselves", bundle: AppLanguage.bundle), name))
         // "Clear for everyone" from the group info, administrators only.
         case "group-cleared":
             guard g.isAdmin(from) else { return true }

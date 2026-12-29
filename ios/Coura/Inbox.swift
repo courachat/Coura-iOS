@@ -238,7 +238,8 @@ final class Inbox: ObservableObject {
                 controls.append(Control(from: env.from, type: "conversation-ttl-update", body: env.payload, ts: ts))
             case "group-settings-update", "group-deleted", "group-kicked", "group-member-removed",
                  "group-join-request", "group-join-approved", "group-join-denied", "group-join-cancel",
-                 "group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared":
+                 "group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared",
+                 "group-left-rejected":
                 groupCommands.append((env.payload["type"] as? String ?? "", env.from, env.payload))
             case "group-member-left":
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
