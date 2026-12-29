@@ -143,7 +143,7 @@ enum Messenger {
     // many relays took it.
     @discardableResult
     static func sendPayload(_ payload: [String: Any], to alias: String, myPubkeyHex: String, privkey: Data,
-                            relays: RelayPool) async throws -> Int {
+                            relays: RelayPool, caller: String = #fileID, line: Int = #line) async throws -> Int {
         // A link conversation: the payload (a call signal, an instruction) as the message's text.
         if LinkEngine.isLink(alias) {
             guard await LinkEngine.shared.sendText(alias, text: jsonString(payload), id: UUID().uuidString.lowercased(),
@@ -153,7 +153,7 @@ enum Messenger {
         let p = try await peer(alias, relays: relays)
         let wrap = try giftWrap(jsonString(payload), senderPrivkey: privkey, senderPubkeyHex: myPubkeyHex,
                                 recipientPubkeyHex: p.pubkeyHex, recipientKem: p.envKem)
-        let sent = await relays.publish(Publisher.eventJson(wrap))
+        let sent = await relays.publish(Publisher.eventJson(wrap), caller: caller, line: line)
         if sent == 0 { throw Failure.notPublished }
         return sent
     }
@@ -165,7 +165,7 @@ enum Messenger {
                          messageId: String = UUID().uuidString.lowercased(), ts: Int64? = nil,
                          replyTo: String? = nil, ttl: Int64? = nil, poll: [String: Any]? = nil,
                          preview: LinkPreview? = nil, isKeyed: Bool = false,
-                         keyedFileUrl: String? = nil) async throws -> Int {
+                         keyedFileUrl: String? = nil, caller: String = #fileID, line: Int = #line) async throws -> Int {
         // Too large for the relays: uploaded, a marker goes instead (LongText).
         guard let text = isKeyed ? text : await LongText.prepare(text, accountSk: privkey) else { throw Failure.notPublished }
         // A link conversation: on its own channel (LinkMessenger.send).
@@ -186,7 +186,7 @@ enum Messenger {
         if let preview { for (k, v) in preview.fields { payload[k] = v } }
         if isKeyed { payload["isKeyedText"] = true }
         if let keyedFileUrl { payload["keyedFile"] = true; payload["keyedFileUrl"] = keyedFileUrl }
-        return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays)
+        return try await sendPayload(payload, to: alias, myPubkeyHex: myPubkeyHex, privkey: privkey, relays: relays, caller: caller, line: line)
     }
 
     // NIP-59 gift wrap, as NostrCrypto.wrapEvent on Android.

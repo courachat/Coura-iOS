@@ -23,7 +23,8 @@ final class RelayPool {
     // seconds per relay. One short-lived connection per relay for now.
     // remake: makes the event again with NIP-13 work when a flooded relay asks for it ("pow: N",
     // CHANNELS §7.5); it then goes to that relay only, with nothing for the user to do.
-    func publish(_ eventJson: [String: Any], timeout: TimeInterval = 10, remake: (@Sendable (UInt8) -> [String: Any]?)? = nil) async -> Int {
+    func publish(_ eventJson: [String: Any], timeout: TimeInterval = 10, remake: (@Sendable (UInt8) -> [String: Any]?)? = nil,
+                 caller: String = #fileID, line: Int = #line) async -> Int {
         guard let eventId = eventJson["id"] as? String,
               let message = try? JSONSerialization.data(withJSONObject: ["EVENT", eventJson]),
               let text = String(data: message, encoding: .utf8) else { return 0 }
@@ -43,7 +44,9 @@ final class RelayPool {
             }
             var ok = 0
             for await accepted in group where accepted { ok += 1 }
-            clog("RELAY", "published on \(ok)/\(self.targets.count) relays")
+            // What went out, to find what floods when relays time out: its kind and tag names.
+            let tagNames = ((eventJson["tags"] as? [[String]]) ?? []).compactMap(\.first).joined(separator: ",")
+            clog("RELAY", "published on \(ok)/\(self.targets.count) relays (kind \(eventJson["kind"] ?? "?"), \(tagNames)) from \(caller):\(line)")
             return ok
         }
     }
