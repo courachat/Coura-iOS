@@ -363,9 +363,15 @@ final class Inbox: ObservableObject {
         guard let encrypted = payload["encrypted"] as? String else { return nil }
         let parts = encrypted.split(separator: ".", maxSplits: 2).map(String.init)
         guard parts.count == 3, parts[0] == "SIG3", let type = Int(parts[1]), type == 3 || type == 1,
-              let body = Data(base64Encoded: parts[2]),
-              let plain = try? couraLsDecrypt(store: store, ns: Publisher.ns, local: myId, peer: from, prekey: type == 3, body: body)
-        else { return nil }
+              let body = Data(base64Encoded: parts[2]) else { return nil }
+        let plain: Data
+        do {
+            plain = try couraLsDecrypt(store: store, ns: Publisher.ns, local: myId, peer: from, prekey: type == 3, body: body)
+        } catch {
+            // Why a session setup failed (a key not found here, an identity not trusted…): one line.
+            if type == 3 { clog("SIGNAL", "session setup not opened: \(error)") }
+            return nil
+        }
         if type == 3 { SafetyPin.check(from, store: store) }
         return String(data: plain, encoding: .utf8)
     }
