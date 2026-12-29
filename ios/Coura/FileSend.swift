@@ -33,7 +33,21 @@ extension Messenger {
 enum FileSender {
     // A picked file as an attachment, its local copy kept under the message id: kind, size and,
     // for a photo or a video, its dimensions (and a video's or an audio file's duration).
-    static func prepare(_ data: Data, name: String, mime: String, id: String, voiceSeconds: Int? = nil) async -> Attachment? {
+    // Settings → Chats → Media quality (Android MediaQuality): Standard (default) or High quality
+    // makes photos and videos lighter; Original sends them as they are, as does keeping their metadata
+    // (a smaller copy would not be the original that setting is for) and a file picked through "Files".
+    struct Quality { let side: CGFloat; let jpeg: CGFloat; let maxBytes: Int; let shortSide: CGFloat; let bitrate: Float; let preset: String }
+    static func quality(original: Bool) -> Quality? {
+        let d = AccountSpace.current.defaults
+        guard !original, d.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true else { return nil }
+        switch d.string(forKey: ChatPrefs.qualityKey) ?? "standard" {
+        case "original": return nil
+        case "high", "hd": return Quality(side: 2560, jpeg: 0.85, maxBytes: 1_500_000, shortSide: 1080, bitrate: 5_000_000, preset: AVAssetExportPreset1920x1080)
+        default: return Quality(side: 1600, jpeg: 0.80, maxBytes: 500_000, shortSide: 720, bitrate: 2_000_000, preset: AVAssetExportPreset1280x720)
+        }
+    }
+
+    static func prepare(_ data: Data, name: String, mime: String, id: String, voiceSeconds: Int? = nil, original: Bool = false) async -> Attachment? {
         // The kept copy and the encrypted one coexist while it goes out (Android
         // hasEnoughDiskSpaceForSend): checked first, to fail cleanly rather than mid-write.
         if let free = try? FileTransfer.mediaDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
@@ -44,10 +58,11 @@ enum FileSender {
         // Privacy → Remove metadata: location, date, phone model go before anything leaves.
         var data = data, name = name, mime = mime
         if voiceSeconds == nil, AccountSpace.current.defaults.object(forKey: "coura.pref.stripMetadata") as? Bool ?? true {
-            if mime.hasPrefix("image/"), mime != "image/gif", let clean = stripImage(data) {
+            let q = quality(original: original)
+            if mime.hasPrefix("image/"), mime != "image/gif", let clean = stripImage(data, quality: q) {
                 data = clean; mime = "image/jpeg"
                 name = ((name as NSString).deletingPathExtension) + ".jpg"
-            } else if mime.hasPrefix("video/"), let clean = await stripVideo(data) {
+            } else if mime.hasPrefix("video/"), let clean = await stripVideo(data, quality: q) {
                 data = clean; mime = "video/mp4"
                 name = ((name as NSString).deletingPathExtension) + ".mp4"
             }
@@ -82,23 +97,39 @@ enum FileSender {
     }
 
     // The photo redrawn: only its pixels remain (no EXIF, GPS or maker notes), orientation applied.
-    static func stripImage(_ data: Data) -> Data? {
+    // Redrawn without its metadata; lighter at the chosen quality unless already small enough.
+    static func stripImage(_ data: Data, quality q: Quality? = nil) -> Data? {
         guard let img = UIImage(data: data) else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let size = CGSize(width: img.size.width * img.scale, height: img.size.height * img.scale)
+        let full = CGSize(width: img.size.width * img.scale, height: img.size.height * img.scale)
+        var size = full
+        var jpeg: CGFloat = 0.92
+        if let q, max(full.width, full.height) > q.side || data.count > q.maxBytes {
+            let s = min(1, q.side / max(full.width, full.height))
+            size = CGSize(width: max(1, (full.width * s).rounded()), height: max(1, (full.height * s).rounded()))
+            jpeg = q.jpeg
+        }
         let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        return drawn.jpegData(compressionQuality: 0.92)
+        return drawn.jpegData(compressionQuality: jpeg)
     }
 
     // The video re-wrapped without its metadata (location, device, dates), streams untouched.
-    static func stripVideo(_ data: Data) async -> Data? {
+    static func stripVideo(_ data: Data, quality q: Quality? = nil) async -> Data? {
         let dir = FileManager.default.temporaryDirectory
         let inURL = dir.appendingPathComponent("strip_in_" + UUID().uuidString + ".mov")
         let outURL = dir.appendingPathComponent("strip_out_" + UUID().uuidString + ".mp4")
         defer { try? FileManager.default.removeItem(at: inURL); try? FileManager.default.removeItem(at: outURL) }
-        guard (try? data.write(to: inURL)) != nil,
-              let export = AVAssetExportSession(asset: AVURLAsset(url: inURL), presetName: AVAssetExportPresetPassthrough) else { return nil }
+        guard (try? data.write(to: inURL)) != nil else { return nil }
+        let asset = AVURLAsset(url: inURL)
+        // Re-encoded at the chosen quality when larger or heavier than it; otherwise the streams stay untouched.
+        var preset = AVAssetExportPresetPassthrough
+        if let q, let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let size = try? await track.load(.naturalSize), let rate = try? await track.load(.estimatedDataRate),
+           min(abs(size.width), abs(size.height)) > q.shortSide || rate > q.bitrate * 1.25 {
+            preset = q.preset
+        }
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
         export.outputURL = outURL
         export.outputFileType = .mp4
         export.metadata = []

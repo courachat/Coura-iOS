@@ -523,7 +523,7 @@ struct ForwardView: View {
     private func forwardFile(_ f: Attachment, at fileURL: URL? = nil, caption: String, to target: String, mid: String, ts: Int64,
                              myId: String, pub: String, sk: Data, store: FileKeyValueStore) async {
         guard let url = fileURL ?? f.localURL, let data = try? Data(contentsOf: url),
-              var local = await FileSender.prepare(data, name: f.name, mime: f.mime, id: mid, voiceSeconds: f.isVoice ? (f.duration ?? 0) : nil)
+              var local = await FileSender.prepare(data, name: f.name, mime: f.mime, id: mid, voiceSeconds: f.isVoice ? (f.duration ?? 0) : nil, original: true)
         else { Toast.shared.show("Couldn't open the file"); return }
         local.viewOnce = nil
         if target.hasPrefix("GRP-"), let g = groups.group(target) {

@@ -355,7 +355,7 @@ struct ChannelDmChat: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
+                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
@@ -508,13 +508,13 @@ struct ChannelDmChat: View {
         Task { if !(await ChannelDmKit.edit(cid, dm: t, text: text)) { Toast.shared.show("⚠ Unstable connection — try again") } }
     }
 
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, original: Bool = false) {
         let cid = channelId, m = member
         let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if voiceSeconds == nil && !caption.isEmpty { draft = "" }
         let sk = account.privateKey()
         Task {
-            guard let a = await FileSender.prepare(data, name: name, mime: mime, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds) else {
+            guard let a = await FileSender.prepare(data, name: name, mime: mime, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds, original: original) else {
                 Toast.shared.show("Couldn't open the file"); return
             }
             if !(await ChannelDmKit.send(cid, member: m, text: voiceSeconds == nil ? caption : "", file: a, accountSk: sk)) {

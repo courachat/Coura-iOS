@@ -256,7 +256,7 @@ struct ChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
+                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
@@ -584,7 +584,7 @@ struct ChatView: View {
 
     // A file or a voice message: shown at once from its local copy, then encrypted, uploaded
     // and sent (Android sendMsg with attachments / sendVoiceMessage).
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         // A voice message: disguised first when asked; if that fails nothing is sent (Android sendDisguised).
         if let secs = voiceSeconds, VoiceDisguise.mode(for: peerId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
@@ -617,7 +617,7 @@ struct ChatView: View {
         let once = viewOnceMode
         viewOnceMode = false
         Task {
-            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds, original: original) else { return }
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             if let grid, local.kind == "image" || local.kind == "video" { local.gridId = grid.0; local.gridIndex = grid.1; local.gridTotal = grid.2 }
             chats.add(.init(id: msgId, text: caption, ts: ts, sent: true, status: "sending", replyTo: replyTo,

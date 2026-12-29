@@ -327,7 +327,7 @@ struct GroupChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url)) }
+                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
@@ -674,7 +674,7 @@ struct GroupChatView: View {
     }
 
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         if let secs = voiceSeconds, VoiceDisguise.mode(for: groupId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
             let mode = VoiceDisguise.mode(for: groupId)
@@ -698,7 +698,7 @@ struct GroupChatView: View {
         let once = viewOnceMode
         viewOnceMode = false
         Task {
-            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds) else { return }
+            guard var local = await FileSender.prepare(data, name: name, mime: mime, id: msgId, voiceSeconds: voiceSeconds, original: original) else { return }
             if let grid, local.kind == "image" || local.kind == "video" { local.gridId = grid.0; local.gridIndex = grid.1; local.gridTotal = grid.2 }
             if once && ViewOnce.kinds.contains(local.kind) { local.viewOnce = true }
             groups.add(.init(id: msgId, senderId: id, text: caption, ts: ts, sent: true, status: "sending", file: local,

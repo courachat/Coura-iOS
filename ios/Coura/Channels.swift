@@ -1258,7 +1258,7 @@ struct ChannelView: View {
                 let scoped = u.startAccessingSecurityScopedResource()
                 defer { if scoped { u.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: u),
-                      let a = await FileSender.prepare(data, name: u.lastPathComponent, mime: FileSender.mime(for: u), id: UUID().uuidString.lowercased()),
+                      let a = await FileSender.prepare(data, name: u.lastPathComponent, mime: FileSender.mime(for: u), id: UUID().uuidString.lowercased(), original: true),
                       let up = await FileSender.upload(a, accountSk: sk) else { continue }
                 files.append(up)
             }
