@@ -378,7 +378,12 @@ struct ChatView: View {
         let receipt = jsonString(["isReadReceipt": true, "messageIds": ids])
         let store = account.store, peer = peerId
         // Offline: kept and sent at the next pass (Android queued receipts).
-        Task { if (try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) == nil { Outbox.queue(receipt, to: peer) } }
+        Task {
+            await ReceiptGate.shared.enter()
+            let ok = (try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil
+            await ReceiptGate.shared.leave()
+            if !ok { Outbox.queue(receipt, to: peer) }
+        }
     }
 
     // A file: fetched first; then shown here, inside COURA, whatever its type (FileViewer).

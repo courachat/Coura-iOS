@@ -4,6 +4,8 @@ import SwiftUI
 // recovery; then home.
 // Groups already answered "left" this session (a group I left, added to again).
 @MainActor var leftRejected = Set<String>()
+// When each account last tried to publish its keys again (a failure is retried 10 min later).
+@MainActor var prekeysTriedAt: [String: Date] = [:]
 
 struct ContentView: View {
     @EnvironmentObject var account: Account
@@ -244,9 +246,12 @@ struct SessionRunner: ViewModifier {
                     // My keys expire after 24 h on relays (Android refreshPrekeysIfStale): out again once
                     // older than 12 h, also after days suspended in the background.
                     if TrustedClock.now - account.space.defaults.double(forKey: "coura.prekeysAt") > 12 * 3600,
-                       let r = try? await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool()),
-                       r.prekeys > 0 {
-                        account.space.defaults.set(TrustedClock.now, forKey: "coura.prekeysAt")
+                       Date().timeIntervalSince(prekeysTriedAt[account.space.id] ?? .distantPast) > 600 {
+                        prekeysTriedAt[account.space.id] = Date()
+                        if let r = try? await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool()),
+                           r.prekeys > 0 {
+                            account.space.defaults.set(TrustedClock.now, forKey: "coura.prekeysAt")
+                        }
                     }
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
@@ -294,7 +299,12 @@ struct SessionRunner: ViewModifier {
                             let store = account.store
                             // Offline: kept and sent at the next pass (Android queued receipts).
                             let to = m.from
-                            Task { if (try? await Messenger.sendText(receipt, to: to, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) == nil { Outbox.queue(receipt, to: to) } }
+                            Task { @MainActor in
+                                await ReceiptGate.shared.enter()
+                                let ok = (try? await Messenger.sendText(receipt, to: to, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) != nil
+                                await ReceiptGate.shared.leave()
+                                if !ok { Outbox.queue(receipt, to: to) }
+                            }
                         }
                     }
                     // Lost sessions: ask for a new one, or start one when asked.
@@ -423,7 +433,7 @@ struct SessionRunner: ViewModifier {
                             MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
                         }
                         let members = g.members
-                        Task { await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()) }
+                        Task { await ReceiptGate.shared.enter(); await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()); await ReceiptGate.shared.leave() }
                     }
                     for (gid, mid) in inbox.takeGroupDelivered() where groups.group(gid)?.messages.contains(where: { $0.id == mid && $0.sent && $0.status != "seen" }) == true {
                         groups.setStatus("delivered", message: mid, group: gid)

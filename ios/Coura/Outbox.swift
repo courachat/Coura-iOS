@@ -141,3 +141,20 @@ extension Outbox {
         pending = pending.filter { !done.contains($0.to + "\u{1}" + $0.text + "\u{1}" + String($0.at)) }
     }
 }
+
+// Receipts go out a few at a time (Android queues and paces them): after a backlog, hundreds at once
+// opened thousands of connections, every relay timed out, and nothing else got through — not even the
+// user's own messages or another account's reception.
+actor ReceiptGate {
+    static let shared = ReceiptGate()
+    private let limit = 3
+    private var running = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func enter() async {
+        if running < limit { running += 1; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func leave() {
+        if waiters.isEmpty { running -= 1 } else { waiters.removeFirst().resume() }
+    }
+}
