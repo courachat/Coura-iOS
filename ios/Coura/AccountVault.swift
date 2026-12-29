@@ -408,6 +408,8 @@ struct AccountsView: View {
                     return
                 }
                 s.space.defaults.set(true, forKey: "coura.backup.offer")
+                // This device becomes the account's only one (the marker goes out at the next check).
+                ActiveDevice.claim(s.space.defaults)
                 s.space.run { GroupRecovery.markRestored() }
                 accounts.switchTo(s.id)
                 let rid = s.account.couraId ?? ""

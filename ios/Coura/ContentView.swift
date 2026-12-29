@@ -228,6 +228,7 @@ struct SessionRunner: ViewModifier {
                     let r = try await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk,
                                                                 store: account.store, relays: RelayPool())
                     account.publishStatus = "Directory: \(r.directory) relays · Keys: \(r.prekeys) relays"
+                    if r.prekeys > 0 { account.space.defaults.set(TrustedClock.now, forKey: "coura.prekeysAt") }
                 } catch let e {
                     account.publishStatus = "Publishing failed: \(e)"
                 }
@@ -237,6 +238,13 @@ struct SessionRunner: ViewModifier {
                 Notifier.shared.requestPermission()
                 if account.space.isDisplayed { configureEngines(id: id, pub: pub, sk: sk) }
                 while !Task.isCancelled {
+                    // My keys expire after 24 h on relays (Android refreshPrekeysIfStale): out again once
+                    // older than 12 h, also after days suspended in the background.
+                    if TrustedClock.now - account.space.defaults.double(forKey: "coura.prekeysAt") > 12 * 3600,
+                       let r = try? await Publisher.publishIdentity(couraId: id, pubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool()),
+                       r.prekeys > 0 {
+                        account.space.defaults.set(TrustedClock.now, forKey: "coura.prekeysAt")
+                    }
                     inbox.groupMembers = groups.memberSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
@@ -302,6 +310,8 @@ struct SessionRunner: ViewModifier {
                         wipeEverything(account: account, chats: chats, groups: groups)
                         return
                     }
+                    // Recovered on another device since it came here: it leaves this one.
+                    if await ActiveDevice.sync(account: account, chats: chats, groups: groups, floor: floor) { return }
                     // Instructions; one whose message is not here yet waits for it (this side was
                     // offline), a few rounds at most.
                     pendingControls = (pendingControls + inbox.takeControls().map { ($0, 0) }).compactMap { c, tries in

@@ -121,10 +121,7 @@ enum Messenger {
     private static let peerCache = PeerCache()
 
     static func peer(_ alias: String, relays: RelayPool) async throws -> Peer {
-        if let p = await peerCache.get(alias) { return p }
-        let p = try await fetchPeer(alias, relays: relays)
-        await peerCache.set(alias, p)
-        return p
+        try await peerCache.lookup(alias) { try await fetchPeer(alias, relays: relays) }
     }
 
     // A text encrypted for an ID by its Signal session: "SIG3.<3|1>.<base64>" (3 carries the
@@ -237,6 +234,31 @@ extension Data {
 
 actor PeerCache {
     private var peers: [String: Messenger.Peer] = [:]
+    private var inflight: [String: Task<Messenger.Peer, Error>] = [:]
+    private var failed: [String: (at: Date, error: Error)] = [:]
     func get(_ alias: String) -> Messenger.Peer? { peers[alias.uppercased()] }
     func set(_ alias: String, _ peer: Messenger.Peer) { peers[alias.uppercased()] = peer }
+
+    // One lookup per ID at a time: what asks meanwhile (a burst of receipts after a backlog) waits for
+    // it instead of opening its own connections; an ID just failed is not asked again for 15 s. Without
+    // this, each failure brought more lookups, until the relays refused the device altogether.
+    func lookup(_ alias: String, _ fetch: @escaping @Sendable () async throws -> Messenger.Peer) async throws -> Messenger.Peer {
+        let k = alias.uppercased()
+        if let p = peers[k] { return p }
+        if let f = failed[k], Date().timeIntervalSince(f.at) < 15 { throw f.error }
+        if let t = inflight[k] { return try await t.value }
+        let t = Task { try await fetch() }
+        inflight[k] = t
+        do {
+            let p = try await t.value
+            inflight[k] = nil
+            peers[k] = p
+            failed[k] = nil
+            return p
+        } catch {
+            inflight[k] = nil
+            failed[k] = (Date(), error)
+            throw error
+        }
+    }
 }

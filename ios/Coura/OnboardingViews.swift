@@ -229,6 +229,8 @@ struct RecoveryInputView: View {
             do {
                 // The next screen offers the conversation backup of this account.
                 AccountSpace.current.defaults.set(true, forKey: "coura.backup.offer")
+                // This device becomes the account's only one (the marker goes out at the next check).
+                ActiveDevice.claim(AccountSpace.current.defaults)
                 GroupRecovery.markRestored()
                 try await account.open(withCode: typed)
                 // Once the main screen is in place (Android account_recovered).
