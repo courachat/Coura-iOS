@@ -22,6 +22,7 @@ struct ChatView: View {
     @State private var forwardTexts: [ForwardItem]?
     @State private var savingFiles: [Attachment]?
     @State private var shareText: String?
+    @State private var shareItems: [Any]?
     @State private var highlight: String?
     @State private var searching = false
     @State private var query = ""
@@ -32,7 +33,7 @@ struct ChatView: View {
     @State private var jumpTo: String?
     // A message about to be pinned: its duration is asked first.
     @State private var pinAsk: String?
-    @State private var viewing: Attachment?
+    @State private var viewer: ViewerState?
     @State private var viewOnceMode = false
     @State private var viewOnceOpen: (ChatStore.Message, URL)?
     @State private var showCallMenu = false
@@ -278,6 +279,9 @@ struct ChatView: View {
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
+            if let shareItems { ActivityView(items: shareItems).presentationDetents([.medium, .large]) }
+        }
         .sheet(isPresented: Binding(get: { sharingFile != nil }, set: { if !$0 { sharingFile = nil } })) {
             if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
         }
@@ -289,8 +293,11 @@ struct ChatView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        .fullScreenCover(item: $viewer) { v in
+            FileViewer(items: v.items, index: v.index,
+                       onForward: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { forwardTexts = [ForwardItem(text: m.text, file: m.file)] } },
+                       onDelete: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { selected = [m.id]; deleting = true } },
+                       onClose: { viewer = nil })
         }
     }
 
@@ -396,8 +403,10 @@ struct ChatView: View {
         }
         // A .coura: straight to its key, then shown here (Android).
         if f.name.lowercased().hasSuffix(".coura") { decrypting = url; return }
-        if f.kind == "image" || f.kind == "video" { viewing = f }
-        else if f.kind != "audio" { sharingFile = url }
+        if f.kind == "audio" { return }
+        // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
+        let album = f.kind == "image" || f.kind == "video" ? albumOf(m, in: chats.conversation(peerId)?.messages ?? []).filter { $0.file?.viewOnce != true } : []
+        viewer = ViewerState(items: album.isEmpty ? [m] : album, index: album.firstIndex { $0.id == m.id } ?? 0)
     }
 
     // Android's rules for the bar: Copy for texts, Share and Forward too; Edit for one recent text
@@ -417,11 +426,11 @@ struct ChatView: View {
                 selected = []
             },
             .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) {
-                shareText = texts.joined(separator: "\n")
+                shareItems = SelectionExport.shareable(sorted.map { ($0.text, $0.file) })
                 selected = []
             },
             .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) {
-                forwardTexts = sorted.map { ForwardItem(text: $0.text, file: $0.file) }
+                forwardTexts = SelectionExport.forwardable(sorted.map { ($0.text, $0.file) })
                 selected = []
             },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },

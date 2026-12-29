@@ -18,6 +18,7 @@ struct GroupChatView: View {
     @State private var forwardTexts: [ForwardItem]?
     @State private var savingFiles: [Attachment]?
     @State private var shareText: String?
+    @State private var shareItems: [Any]?
     @State private var highlight: String?
     @State private var showMenu = false
     @State private var showClear = false
@@ -39,7 +40,7 @@ struct GroupChatView: View {
     @State private var previewLoading = false
     @State private var dismissedPreviewUrl: String?
     @State private var galleryItems: [PhotosPickerItem] = []
-    @State private var viewing: Attachment?
+    @State private var viewer: ViewerState?
     @State private var viewOnceOpen: (GroupStore.Message, URL)?
     @State private var viewOnceMode = false
     @State private var sharingFile: URL?
@@ -351,8 +352,11 @@ struct GroupChatView: View {
         .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0 { discardViewOnce() } })) {
             if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") { discardViewOnce() } }
         }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        .fullScreenCover(item: $viewer) { v in
+            FileViewer(items: v.items, index: v.index,
+                       onForward: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { forwardTexts = [ForwardItem(text: m.text, file: m.file)] } },
+                       onDelete: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { selected = [m.id]; deleting = true } },
+                       onClose: { viewer = nil })
         }
         .fullScreenCover(isPresented: $choosing) {
             GroupCallSelectView(members: (group?.members ?? []).filter { $0 != account.couraId }, nameOf: displayName,
@@ -363,6 +367,9 @@ struct GroupChatView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(items: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+        }
+        .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
+            if let shareItems { ActivityView(items: shareItems).presentationDetents([.medium, .large]) }
         }
         .sheet(isPresented: Binding(get: { shareText != nil }, set: { if !$0 { shareText = nil } })) {
             ActivityView(items: [shareText ?? ""]).presentationDetents([.medium, .large])
@@ -415,8 +422,12 @@ struct GroupChatView: View {
                 if files.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = files }
                 selected = []
             },
-            .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) { shareText = texts.joined(separator: "\n"); selected = [] },
-            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = msgs.sorted { $0.ts < $1.ts }.map { ForwardItem(text: $0.text, file: $0.file) }; selected = [] },
+            .init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) {
+                shareItems = SelectionExport.shareable(msgs.sorted { $0.ts < $1.ts }.map { ($0.text, $0.file) }); selected = []
+            },
+            .init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) {
+                forwardTexts = SelectionExport.forwardable(msgs.sorted { $0.ts < $1.ts }.map { ($0.text, $0.file) }); selected = []
+            },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
         // Administrators only (checked on every phone too).
@@ -646,7 +657,12 @@ struct GroupChatView: View {
             return
         }
         if f.name.lowercased().hasSuffix(".coura") { decrypting = url; return }
-        if f.kind == "image" || f.kind == "video" { viewing = f } else if f.kind != "audio" { sharingFile = url }
+        if f.kind == "audio" { return }
+        // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
+        let msgs = group?.messages ?? []
+        let albumMsgs = f.kind == "image" || f.kind == "video" ? album(m, msgs).filter { $0.file?.viewOnce != true } : []
+        let list = (albumMsgs.isEmpty ? [m] : albumMsgs).map(chatMessage)
+        viewer = ViewerState(items: list, index: list.firstIndex { $0.id == m.id } ?? 0)
     }
 
     private func discardViewOnce() {

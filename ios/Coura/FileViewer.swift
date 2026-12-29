@@ -1,0 +1,224 @@
+import SwiftUI
+import AVKit
+import QuickLook
+
+// What the viewer opens on: its pages and the one shown first.
+struct ViewerState: Identifiable {
+    let id = UUID()
+    let items: [ChatStore.Message]
+    let index: Int
+}
+
+// A file of a conversation, full screen inside COURA (Android FileViewer / CouraFileViewer /
+// VideoPlayerScreen): photos zoom, videos play, documents (PDF, Word, Excel, text, audio) show in the
+// system's preview embedded here, without its own share button. The header gives the name and the
+// date, and its ⋮ menu Save, Share, Forward and Delete; the photos and videos of an album are swiped
+// through (Android's carousel). canExport false (a protected channel, a room): nothing leaves.
+struct FileViewer: View {
+    let items: [ChatStore.Message]
+    @State var index: Int
+    var canExport = true
+    var onForward: ((ChatStore.Message) -> Void)? = nil
+    var onDelete: ((ChatStore.Message) -> Void)? = nil
+    let onClose: () -> Void
+    @State private var menu = false
+    @State private var saving: [Attachment]?
+    @State private var sharing: URL?
+
+    private var current: ChatStore.Message? { items.indices.contains(index) ? items[index] : items.first }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            TabView(selection: $index) {
+                ForEach(items.indices, id: \.self) { i in
+                    page(items[i]).tag(i)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
+            .ignoresSafeArea(edges: .bottom)
+            header
+            if menu, let m = current {
+                DropdownMenuView(items: menuItems(m), top: 56, danger: ["delete"], onClose: { menu = false }) { id in
+                    menu = false
+                    act(id, m)
+                }
+            }
+            if let files = saving { SaveFilesSheet(files: files) { saving = nil } }
+        }
+        .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
+            if let sharing { ActivityView(items: [sharing]).presentationDetents([.medium, .large]) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Button(action: onClose) {
+                Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 48, height: 48)
+            }
+            .accessibilityIdentifier("viewerClose")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(current?.file?.name ?? "").font(roboto(16, .semibold)).foregroundStyle(.white).lineLimit(1)
+                if let m = current {
+                    Text(dayLabelText(m.ts) + " · " + timeText(m.ts)).font(roboto(12)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let m = current, !menuItems(m).isEmpty {
+                Button { menu = true } label: {
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("viewerMenu")
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    private func timeText(_ ms: Int64) -> String {
+        let f = DateFormatter()
+        f.locale = AppLanguage.locale
+        f.timeStyle = .short; f.dateStyle = .none
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+    }
+
+    private func menuItems(_ m: ChatStore.Message) -> [(id: String, label: String)] {
+        var out: [(id: String, label: String)] = []
+        let exportable = canExport && m.file?.viewOnce != true && m.file?.isVoice != true
+        if exportable { out += [("save", "Save"), ("share", "Share")] }
+        if exportable && onForward != nil { out.append(("forward", "Forward")) }
+        if onDelete != nil { out.append(("delete", "Delete")) }
+        return out
+    }
+
+    private func act(_ id: String, _ m: ChatStore.Message) {
+        guard let f = m.file else { return }
+        switch id {
+        case "save": saving = [f]
+        case "share": if let u = f.localURL { sharing = Self.namedCopy(u, name: f.name) }
+        case "forward": onForward?(m)
+        case "delete": onDelete?(m)
+        default: break
+        }
+    }
+
+    @ViewBuilder private func page(_ m: ChatStore.Message) -> some View {
+        if let f = m.file, let url = f.localURL, FileManager.default.fileExists(atPath: url.path) {
+            switch f.kind {
+            case "image": ZoomableImage(url: url)
+            case "video": VideoPage(url: url)
+            default: QuickLookPage(url: Self.namedCopy(url, name: f.name))
+            }
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "doc").font(.system(size: 40)).foregroundStyle(.white.opacity(0.6))
+                Text("File not available").font(roboto(15)).foregroundStyle(.white.opacity(0.8))
+            }
+        }
+    }
+
+    // The file under its own name (the system preview and other apps read the type from it), in the
+    // temporary folder cleared with the opened copies.
+    static func namedCopy(_ url: URL, name: String) -> URL {
+        let clean = name.replacingOccurrences(of: "/", with: "_")
+        guard !clean.isEmpty, clean != url.lastPathComponent else { return url }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("opened").appendingPathComponent("named-" + String(url.path.hashValue, radix: 16))
+        let out = dir.appendingPathComponent(clean)
+        if FileManager.default.fileExists(atPath: out.path) { return out }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (try? FileManager.default.copyItem(at: url, to: out)) != nil ? out : url
+    }
+}
+
+// A photo that zooms with two fingers and a double tap.
+private struct ZoomableImage: View {
+    let url: URL
+    @State private var image: UIImage?
+    @State private var zoom: CGFloat = 1
+    @State private var last: CGFloat = 1
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().scaleEffect(zoom)
+                    .gesture(MagnificationGesture()
+                        .onChanged { zoom = max(1, last * $0) }
+                        .onEnded { _ in last = zoom; if zoom < 1.05 { withAnimation { zoom = 1; last = 1 } } })
+                    .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5; last = zoom } }
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: url) {
+            image = await Task.detached { UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value
+        }
+    }
+}
+
+// A video, paused when swiped away.
+private struct VideoPage: View {
+    let url: URL
+    @State private var player: AVPlayer?
+    var body: some View {
+        Group {
+            if let player { VideoPlayer(player: player) } else { Color.black }
+        }
+        .onAppear { if player == nil { player = AVPlayer(url: url) } }
+        .onDisappear { player?.pause() }
+    }
+}
+
+// The system preview (QLPreviewController) as a plain child view: without a navigation bar of its
+// own there is no share button, the file stays inside COURA.
+private struct QuickLookPage: UIViewControllerRepresentable {
+    let url: URL
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeUIViewController(context: Context) -> UIViewController {
+        let host = UIViewController()
+        let ql = QLPreviewController()
+        ql.dataSource = context.coordinator
+        host.addChild(ql)
+        ql.view.frame = host.view.bounds
+        ql.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.view.addSubview(ql.view)
+        ql.didMove(toParent: host)
+        host.view.backgroundColor = .black
+        return host
+    }
+    func updateUIViewController(_ vc: UIViewController, context: Context) {
+        guard context.coordinator.url != url, let ql = vc.children.first as? QLPreviewController else { return }
+        context.coordinator.url = url
+        ql.reloadData()
+    }
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+    }
+}
+
+// What Share and Forward of a selection take (Android ChatScreen onShare / onForward): a view-once
+// message never leaves (a toast says so); Share sends the downloaded files, voice messages excepted,
+// else the texts.
+@MainActor
+enum SelectionExport {
+    static func shareable(_ msgs: [(text: String, file: Attachment?)]) -> [Any]? {
+        if msgs.contains(where: { $0.file?.viewOnce == true }) { Toast.shared.show("⚠ View-once messages can't be shared") }
+        let kept = msgs.filter { $0.file?.viewOnce != true }
+        let files: [Any] = kept.compactMap { m in
+            guard let f = m.file, !f.isVoice, let u = f.localURL, FileManager.default.fileExists(atPath: u.path) else { return nil }
+            return FileViewer.namedCopy(u, name: f.name)
+        }
+        if !files.isEmpty { return files }
+        let text = kept.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
+        return text.isEmpty ? nil : [text]
+    }
+
+    static func forwardable(_ msgs: [(text: String, file: Attachment?)]) -> [ForwardItem]? {
+        if msgs.contains(where: { $0.file?.viewOnce == true }) { Toast.shared.show("⚠ View-once messages can't be forwarded") }
+        let items = msgs.filter { $0.file?.viewOnce != true }.map { ForwardItem(text: $0.text, file: $0.file) }
+        return items.isEmpty ? nil : items
+    }
+}

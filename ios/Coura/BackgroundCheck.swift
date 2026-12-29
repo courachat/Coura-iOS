@@ -11,6 +11,8 @@ enum BackgroundCheck {
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
             schedule()
+            // Disappearing messages already past their end leave the notification center first.
+            Task { @MainActor in Notifier.shared.expire() }
             // The sessions run on their own; they get about 25 s, then the task ends.
             let end = DispatchWorkItem { task.setTaskCompleted(success: true) }
             task.expirationHandler = { end.cancel(); task.setTaskCompleted(success: false) }

@@ -685,7 +685,7 @@ struct ChannelView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var menu = false
     @State private var confirmLeave = false
-    @State private var viewing: Attachment?
+    @State private var viewer: ViewerState?
     @State private var draft = ""
     @State private var sharing: String?
     @State private var postMenu: ChannelPost?
@@ -726,8 +726,9 @@ struct ChannelView: View {
     var body: some View {
         decorated(main)
             .overlay { overlays }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        .fullScreenCover(item: $viewer) { v in
+            // A protected channel: nothing leaves, except for its creator.
+            FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, onClose: { viewer = nil })
         }
     }
 
@@ -1259,7 +1260,7 @@ struct ChannelView: View {
         if ChannelViewOnce.open(channelId, post: p, index: i, mine: mine, show: { viewOnceOpen = ChannelViewOnce.Shown(post: p.id, index: i, url: $0, kind: $1) }) { return }
         let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
-            if f.kind == "image" || f.kind == "video" { viewing = f }
+            if f.kind != "audio" { viewer = viewerFor(p, i) }
             return
         }
         let cid = channelId
@@ -1267,8 +1268,17 @@ struct ChannelView: View {
             guard var c = ChannelStore.shared.channel(cid), let pi = c.posts.firstIndex(where: { $0.id == p.id }), i < c.posts[pi].files.count else { return }
             c.posts[pi].files[i] = done
             ChannelStore.shared.upsert(c)
-            if done.kind == "image" || done.kind == "video" { viewing = done }
+            if done.kind == "image" || done.kind == "video", let np = c.posts.first(where: { $0.id == p.id }) { viewer = viewerFor(np, i) }
         }
+    }
+
+    // The files of a post as the viewer's pages: its photos and videos together, any other alone.
+    private func viewerFor(_ p: ChannelPost, _ i: Int) -> ViewerState {
+        let page = { (k: Int) in ChatStore.Message(id: p.id + "-\(k)", text: "", ts: p.ts * 1000, sent: mine, status: "sent", file: p.files[k]) }
+        let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
+        guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
+        let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
+        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0)
     }
 }
 

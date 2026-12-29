@@ -54,36 +54,119 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return photos ?? videos ?? f.notifText
     }
 
-    func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool) {
+    // One conversation's notification holds its messages one per line (Android pendingMessages),
+    // newest last; each line keeps its message id and its end for a disappearing message, also inside
+    // the notification (userInfo), so a line can leave it after a relaunch too.
+    private struct Line { let id: String; let text: String; let end: Int64? }
+    private var lines: [String: [Line]] = [:]
+    private static let maxLines = 7
+    private func nid(_ conversation: String, space: String? = nil) -> String { (space ?? AccountSpace.current.id) + "|" + conversation }
+
+    func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool,
+                 messageId: String? = nil, expiresAt: Int64? = nil) {
         let d = AccountSpace.current.defaults
         guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
               !(appActive && AccountSpace.current.isDisplayed && openConversation == conversation) else { return }
+        let key = nid(conversation)
         let content = UNMutableNotificationContent()
-        content.threadIdentifier = conversation
+        content.threadIdentifier = key
         content.sound = .default
-        content.userInfo = withSpace(["conversation": conversation])
-        counts[conversation, default: 0] += 1
+        counts[key, default: 0] += 1
         let mode = d.string(forKey: "coura.pref.notifContent") ?? "full"
-        if ChatLock.shared.isLocked(conversation) || mode == "none" {
+        let shownMode = ChatLock.shared.isLocked(conversation) ? "none" : mode
+        var ls = lines[key] ?? []
+        ls.append(Line(id: messageId ?? UUID().uuidString, text: groupName != nil ? "\(sender): \(text)" : text, end: expiresAt))
+        if ls.count > Self.maxLines { ls.removeFirst(ls.count - Self.maxLines) }
+        lines[key] = ls
+        if shownMode == "none" {
             // A locked chat, or "neither name nor content": the bare line.
             content.title = String(localized: "New notification", bundle: AppLanguage.bundle)
-        } else if mode == "name_only" {
-            content.title = groupName ?? sender
-            let n = counts[conversation] ?? 1
-            content.body = n == 1 ? String(localized: "New message", bundle: AppLanguage.bundle)
-                : String(format: String(localized: "%lld new messages", bundle: AppLanguage.bundle), n)
         } else {
             content.title = groupName ?? sender
-            content.body = groupName != nil ? "\(sender): \(text)" : text
         }
+        content.body = Self.body(mode: shownMode, lines: ls.map(\.text), count: counts[key] ?? ls.count)
+        content.userInfo = withSpace(["conversation": conversation, "mode": shownMode, "count": counts[key] ?? ls.count,
+                                      "ids": ls.map(\.id), "lines": shownMode == "full" ? ls.map(\.text) : [], "ends": ls.map { $0.end ?? -1 }])
         // Reply and Mark as read, except for a locked chat or when nothing of it shows.
         // Not for a channel: one does not reply to a channel from its notification.
-        if !ChatLock.shared.isLocked(conversation) && mode != "none" && ChannelStore.shared.channel(conversation) == nil {
+        if shownMode != "none" && ChannelStore.shared.channel(conversation) == nil {
             content.categoryIdentifier = "message"
         }
         content.title += accountTag
-        let req = UNNotificationRequest(identifier: conversation, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [conversation])
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+    }
+
+    nonisolated private static func body(mode: String, lines: [String], count: Int) -> String {
+        switch mode {
+        case "none": return ""
+        case "name_only":
+            return count == 1 ? String(localized: "New message", bundle: AppLanguage.bundle)
+                : String(format: String(localized: "%lld new messages", bundle: AppLanguage.bundle), count)
+        default: return lines.joined(separator: "\n")
+        }
+    }
+
+    // Messages gone from a conversation (deleted for everyone, deleted here): their lines leave its
+    // notification, which goes once none is left (Android clearMessagesOf / expireLines).
+    func forget(_ conversation: String, ids: Set<String>, space: String? = nil) {
+        guard !ids.isEmpty else { return }
+        rewrite(only: nid(conversation, space: space)) { id, _ in !ids.contains(id) }
+    }
+
+    // Disappearing messages past their end: their lines go, from every account's notifications.
+    func expire() {
+        let now = Int64(TrustedClock.now * 1000)
+        rewrite(only: nil) { _, end in end == nil || end! > now }
+    }
+
+    // An account destroyed: nothing of it stays in the notification center.
+    func removeAccount(_ space: String) {
+        for k in lines.keys where k.hasPrefix(space + "|") { lines[k] = nil; counts[k] = nil }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { ds in
+            let ids = ds.filter { $0.request.content.userInfo["space"] as? String == space }.map(\.request.identifier)
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+        center.getPendingNotificationRequests { rs in
+            center.removePendingNotificationRequests(withIdentifiers: rs.filter { $0.content.userInfo["space"] as? String == space }.map(\.identifier))
+        }
+    }
+
+    // Keeps the lines that pass, posted again without a sound; a notification with none left goes.
+    private func rewrite(only key: String?, keep: @escaping (String, Int64?) -> Bool) {
+        for (k, ls) in lines where key == nil || k == key {
+            let kept = ls.filter { keep($0.id, $0.end) }
+            if kept.count != ls.count { lines[k] = kept.isEmpty ? nil : kept; if kept.isEmpty { counts[k] = nil } }
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { ds in
+            var gone: [String] = []
+            var again: [UNNotificationRequest] = []
+            for n in ds where key == nil || n.request.identifier == key {
+                let info = n.request.content.userInfo
+                guard let ids = info["ids"] as? [String] else { continue }
+                let ends = (info["ends"] as? [NSNumber])?.map(\.int64Value) ?? Array(repeating: -1, count: ids.count)
+                let texts = info["lines"] as? [String] ?? []
+                let keepIdx = ids.indices.filter { i in keep(ids[i], i < ends.count && ends[i] >= 0 ? ends[i] : nil) }
+                if keepIdx.count == ids.count { continue }
+                if keepIdx.isEmpty { gone.append(n.request.identifier); continue }
+                guard let content = n.request.content.mutableCopy() as? UNMutableNotificationContent else { continue }
+                let mode = info["mode"] as? String ?? "full"
+                let keptTexts = keepIdx.compactMap { $0 < texts.count ? texts[$0] : nil }
+                content.body = Self.body(mode: mode, lines: keptTexts, count: keepIdx.count)
+                var newInfo = info
+                newInfo["ids"] = keepIdx.map { ids[$0] }
+                newInfo["ends"] = keepIdx.map { $0 < ends.count ? ends[$0] : -1 }
+                newInfo["lines"] = keptTexts
+                newInfo["count"] = keepIdx.count
+                content.userInfo = newInfo
+                content.sound = nil
+                again.append(UNNotificationRequest(identifier: n.request.identifier, content: content, trigger: nil))
+            }
+            center.removeDeliveredNotifications(withIdentifiers: gone)
+            for r in again { center.add(r) }
+        }
     }
 
     // A call nobody answered (Android notif_call_missed), with Call back.
@@ -206,8 +289,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     // The conversation was read: its notification and count go.
-    func clear(_ conversation: String) {
-        counts[conversation] = nil
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [conversation])
+    func clear(_ conversation: String, space: String? = nil) {
+        let key = nid(conversation, space: space)
+        counts[key] = nil
+        lines[key] = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [conversation, key])
     }
 }

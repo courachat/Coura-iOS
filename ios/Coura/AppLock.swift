@@ -123,6 +123,7 @@ func wipeAllAccounts() {
 
 @MainActor
 private func wipeAccount(account: Account, chats: ChatStore, groups: GroupStore) {
+    Notifier.shared.removeAccount(account.space.id)
     account.store.eraseAll()
     FileTransfer.clearOpened()
     try? FileManager.default.removeItem(at: account.space.dir.appendingPathComponent("media"))

@@ -31,7 +31,7 @@ extension GroupStore {
             groups[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
             changed = true
         }
-        if changed { save() }
+        if changed { save(); Notifier.shared.expire() }
     }
 }
 

@@ -88,6 +88,8 @@ final class ChatStore: ObservableObject {
 
     @Published private(set) var conversations: [Conversation] = []
     private let url: URL
+    // This account's id: its notifications are told what leaves.
+    private let spaceId = AccountSpace.current.id
 
     init() {
         let dir = AccountSpace.current.dir
@@ -151,12 +153,14 @@ final class ChatStore: ObservableObject {
         conversations[i].messages[j] = Message(id: "deleted-" + id, text: "", ts: old.ts, sent: false, status: "delivered",
                                                expiresAt: old.expiresAt, trace: true)
         save()
+        Notifier.shared.forget(peer, ids: [id], space: spaceId)
     }
 
     func deleteMessages(_ ids: Set<String>, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
         conversations[i].messages.removeAll { ids.contains($0.id) }
         save()
+        Notifier.shared.forget(peer, ids: ids, space: spaceId)
     }
 
     // A new text for a message (mine when I edit it, theirs when its author did). False when it
@@ -274,7 +278,7 @@ final class ChatStore: ObservableObject {
             conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
             changed = true
         }
-        if changed { save() }
+        if changed { save(); Notifier.shared.expire() }
         return changed
     }
 
@@ -307,12 +311,14 @@ final class ChatStore: ObservableObject {
         conversations[i].messages = []
         conversations[i].unread = 0
         save()
+        Notifier.shared.clear(peer, space: spaceId)
     }
 
     // The conversation leaves the list with its history (Android deleteConversation); a saved
     // contact stays a contact.
     func delete(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        Notifier.shared.clear(peer, space: spaceId)
         if conversations[i].name != peer {
             conversations[i].messages = []
             conversations[i].unread = 0

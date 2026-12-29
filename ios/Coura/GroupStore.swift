@@ -61,6 +61,9 @@ final class GroupStore: ObservableObject {
     @Published var groups: [Group] = []
     private let url: URL
 
+    // This account's id: its notifications are told what leaves.
+    private let spaceId = AccountSpace.current.id
+
     init() {
         let dir = AccountSpace.current.dir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -127,6 +130,7 @@ final class GroupStore: ObservableObject {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].messages.removeAll { ids.contains($0.id) }
         save()
+        Notifier.shared.forget(id, ids: ids, space: spaceId)
     }
 
     @discardableResult
@@ -228,6 +232,7 @@ final class GroupStore: ObservableObject {
         groups[i].messages = []
         groups[i].unread = 0
         save()
+        Notifier.shared.clear(id, space: spaceId)
     }
 
     // A member left: off the roster (Android handles "group-member-left" the same way).
@@ -280,6 +285,7 @@ final class GroupStore: ObservableObject {
 
     func delete(_ id: String) {
         groups.removeAll { $0.id == id }
+        Notifier.shared.clear(id, space: spaceId)
         var gone = AccountSpace.current.defaults.stringArray(forKey: Self.goneKey) ?? []
         if !gone.contains(id) { gone.append(id); AccountSpace.current.defaults.set(Array(gone.suffix(500)), forKey: Self.goneKey) }
         save()

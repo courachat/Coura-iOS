@@ -73,7 +73,7 @@ struct RoomView: View {
     @State private var pickingDocs = false
     @State private var attaching = false
     @State private var showCamera = false
-    @State private var viewing: Attachment?
+    @State private var viewer: ViewerState?
     @State private var viewOnceMode = false
     @State private var viewOnceOpen: ChannelViewOnce.Shown?
     @EnvironmentObject var account: Account
@@ -167,8 +167,9 @@ struct RoomView: View {
         .fileImporter(isPresented: $pickingDocs, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { sendDocuments(urls) }
         }
-        .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
-            if let url = viewing?.localURL { MediaViewer(url: url, isVideo: viewing?.kind == "video", onClose: { viewing = nil }) }
+        .fullScreenCover(item: $viewer) { v in
+            // Nothing leaves a room (§15): no save, share or forward.
+            FileViewer(items: v.items, index: v.index, canExport: false, onClose: { viewer = nil })
         }
         .fullScreenCover(item: $viewOnceOpen) { s in
             ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
@@ -312,7 +313,7 @@ struct RoomView: View {
         if ChannelViewOnce.open(channelId, post: p, index: i, mine: author(p) == me, show: { viewOnceOpen = ChannelViewOnce.Shown(post: p.id, index: i, url: $0, kind: $1) }) { return }
         let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
-            if f.kind == "image" || f.kind == "video" { viewing = f }
+            if f.kind != "audio" { viewer = viewerFor(p, i) }
             return
         }
         let cid = channelId
@@ -321,6 +322,15 @@ struct RoomView: View {
             c.posts[pi].files[i] = done
             ChannelStore.shared.upsert(c)
         }
+    }
+
+    // The files of a post as the viewer's pages: its photos and videos together, any other alone.
+    private func viewerFor(_ p: ChannelPost, _ i: Int) -> ViewerState {
+        let page = { (k: Int) in ChatStore.Message(id: p.id + "-\(k)", text: "", ts: p.ts * 1000, sent: author(p) == me, status: "sent", file: p.files[k]) }
+        let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
+        guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
+        let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
+        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0)
     }
 
     // Several photos or videos of one message: its album (Android's grid), each with its own id.
