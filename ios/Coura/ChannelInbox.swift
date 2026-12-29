@@ -36,6 +36,7 @@ enum ChannelInbox {
             own.noteLeft(j.memberPkHex, at: Int64(j.ts)); own.members.remove(at: m); leftAny = true
         }
         if leftAny { ChannelCreator.save(id, own) }
+        var arrived: Set<String> = []
         for e in await pool(c).query(["kinds": [1059], "#h": inboxTags, "limit": 500]) {
             guard let content = e["content"] as? String, let from = e["pubkey"] as? String,
                   let opened = try? couraNip44Decrypt(ciphertextB64: content, recipientPrivkeyHex: hex(own.channelSk), senderPubkeyHex: from),
@@ -45,35 +46,19 @@ enum ChannelInbox {
                   let ev = try? couraEventFromJson(json: jsonString(w)), let inner = try? couraChannelUnwrap(outer: ev, convKey: member.pq),
                   inner.pubkey == memberPk,
                   let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
-                  item["t"] as? String == "dm", !ChannelDms.list(id).contains(where: { $0.id == inner.id }),
+                  let t = item["t"] as? String, ["dm", "dm_ack", "dm_delete", "dm_edit", "dm_pin"].contains(t),
                   !(own.dmBlocked ?? []).contains(memberPk) else { continue }
-            let text = String((item["text"] as? String ?? "").prefix(4000))
-            let names = ((item["files"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-            let shown = names.isEmpty ? text : (["📎 " + names.joined(separator: ", ")] + (text.isEmpty ? [] : [text])).joined(separator: "\n")
-            guard !shown.isEmpty else { continue }
-            var dm = ChannelDm(id: inner.id, text: shown, fromCreator: false, ts: Int64(inner.createdAt), status: "received")
-            dm.member = memberPk
-            ChannelDms.add(id, dm)
-            Notifier.shared.message(conversation: id, sender: channelPseudonym(memberPk, channelId: id), text: shown, muted: c.muted)
+            if ChannelDmKit.apply(id, member: memberPk, fromCreator: false, innerId: inner.id, createdAt: Int64(inner.createdAt), item: item) {
+                arrived.insert(memberPk)
+            }
         }
+        // What arrived gets its "recv" receipt.
+        for m in arrived { await ChannelDmKit.sendReceipts(id, member: m) }
     }
 
     // The creator's answer to one member.
     static func reply(_ id: String, member: String, text: String) async -> Bool {
-        guard let c = ChannelStore.shared.channel(id), let o = ChannelCreator.own(id), let m = o.members.first(where: { $0.pk == member }),
-              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: member) else { return false }
-        let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
-        guard !body.isEmpty else { return false }
-        let t = UInt64(ChannelEngine.now())
-        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: t)),
-              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(["t": "dm", "text": body]), createdAt: t, publishedAt: t,
-                                            convKey: m.pq, tag: tag, expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
-        var dm = ChannelDm(id: w.inner.id, text: body, fromCreator: true, ts: Int64(t), status: "sending")
-        dm.member = member
-        ChannelDms.add(id, dm)
-        let ok = await pool(c).publish(Publisher.eventJson(w.outer)) > 0
-        ChannelDms.setStatus(id, w.inner.id, ok ? "sent" : "failed")
-        return ok
+        await ChannelDmKit.send(id, member: member, text: text)
     }
 }
 
@@ -85,7 +70,7 @@ struct ChannelInboxView: View {
     @State private var open: String?
 
     var body: some View {
-        let byMember = Dictionary(grouping: dms.filter { $0.member != nil }, by: { $0.member! })
+        let byMember = Dictionary(grouping: dms.filter { $0.member != nil && $0.deleted != true && $0.isSystem != true }, by: { $0.member! })
         let members = byMember.keys.sorted { (byMember[$0]?.map(\.ts).max() ?? 0) > (byMember[$1]?.map(\.ts).max() ?? 0) }
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -111,10 +96,17 @@ struct ChannelInboxView: View {
                             ProfileAvatar(id: m, name: channelPseudonym(m, channelId: channelId), size: 44, fontSize: 15)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(channelPseudonym(m, channelId: channelId)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
-                                Text(last?.text ?? "").font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                                Text(last.map { $0.trace == true ? String(localized: "This message was deleted", bundle: AppLanguage.bundle) : $0.text.isEmpty ? ($0.files?.first.map { Notifier.shared.fileText($0) } ?? "") : $0.text } ?? "").font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
                             Spacer()
-                            if let last { Text(formatTimestamp(last.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textMuted) }
+                            VStack(alignment: .trailing, spacing: 4) {
+                                if let last { Text(formatTimestamp(last.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textMuted) }
+                                let unread = (byMember[m] ?? []).filter { !$0.fromCreator && $0.read == false }.count
+                                if unread > 0 {
+                                    Text("\(unread)").font(roboto(11, .bold)).foregroundStyle(.white).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                                        .background(Capsule().fill(Palette.accentBlue))
+                                }
+                            }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
                         .onTapGesture { open = m }
@@ -170,35 +162,7 @@ struct CreatorDmView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2)
             Divider().overlay(Palette.border)
-            ScrollView {
-                VStack(spacing: 6) {
-                    if dms.isEmpty {
-                        Text("No messages yet.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 40)
-                    }
-                    ForEach(dms) { d in
-                        HStack {
-                            if d.fromCreator { Spacer(minLength: 60) }
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(d.text).font(roboto(16)).foregroundStyle(d.fromCreator ? .white : Palette.textWhite)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                HStack(spacing: 4) {
-                                    Text(formatTimestamp(d.ts * 1000)).font(roboto(11))
-                                    if d.fromCreator { Tick(status: d.status == "failed" ? "error" : d.status == "sending" ? "sending" : "sent") }
-                                }
-                                .foregroundStyle((d.fromCreator ? .white : Palette.textWhite).opacity(0.6))
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(d.fromCreator ? Palette.bubbleSent : Palette.bubbleReceived))
-                            .fixedSize(horizontal: false, vertical: true)
-                            if !d.fromCreator { Spacer(minLength: 60) }
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                }
-                .padding(.vertical, 8)
-            }
-            .background(ChatBackground().ignoresSafeArea())
-            InputBar(text: $draft, onSend: send)
+            ChannelDmChat(channelId: channelId, member: member)
         }
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
@@ -242,16 +206,6 @@ struct CreatorDmView: View {
     }
 
     private func load() { dms = ChannelDms.list(channelId).filter { $0.member == member } }
-
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        Task {
-            if !(await ChannelInbox.reply(channelId, member: member, text: text)) { Toast.shared.show("⚠ Unstable connection — try again") }
-            load()
-        }
-    }
 }
 
 // The creator's waiting requests (approval, §6): a banner over the posts, opening the list.

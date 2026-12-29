@@ -9,9 +9,26 @@ struct ChannelDm: Codable, Identifiable, Equatable {
     var text: String
     let fromCreator: Bool
     let ts: Int64
-    var status: String     // sending, sent, failed; received
+    var status: String     // sending, sent, delivered, seen, failed (mine); received
     // On the creator's side: the member this message is with.
     var member: String? = nil
+    // One file per message (§5.8), voice messages too.
+    var files: [Attachment]? = nil
+    // The message this one answers (its id).
+    var replyTo: String? = nil
+    var editedAt: Int64? = nil
+    // Deleted (here, or by its author before it arrived): kept empty so a sync does not bring it back.
+    var deleted: Bool? = nil
+    // Deleted for everyone by its author, shown as a trace (Chats → Keep a trace).
+    var trace: Bool? = nil
+    // A neutral line ("You pinned a message").
+    var isSystem: Bool? = nil
+    // Received: shown on screen; its receipts sent.
+    var read: Bool? = nil
+    var ackedRecv: Bool? = nil
+    var ackedSeen: Bool? = nil
+    // When it arrived here (ms): the edit window is also counted from it.
+    var receivedAt: Int64? = nil
 }
 
 enum OfficialChannel {
@@ -37,44 +54,51 @@ enum ChannelDms {
         save(id, l)
     }
 
-    private static func inboxTag(_ tagKey: Data, epoch: UInt64) -> String {
-        var data = Data("COURA-CHANNEL-INBOX-V1".utf8)
-        withUnsafeBytes(of: epoch.bigEndian) { data.append(contentsOf: $0) }
-        return HMACHex.of(key: tagKey, data: data)
-    }
 
     // Member → creator: wrapped with the pseudonym and the hybrid key, sealed to the channel from a
     // throwaway key, under the week's inbox tag.
     // files: file references (type, url, key, name, mime, size) sent with the message (§5.8).
     static func send(_ id: String, text: String, files: [[String: Any]] = []) async -> Bool {
-        guard let c = ChannelStore.shared.channel(id), c.joinState == "member",
-              let pq = AccountSpace.current.defaults.data(forKey: "coura.channelPq." + id),
-              let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key) else { return false }
+        guard let c = ChannelStore.shared.channel(id), c.joinState == "member" else { return false }
         let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         let t = UInt64(ChannelEngine.now())
         var item: [String: Any] = ["t": "dm"]
         if !body.isEmpty || files.isEmpty { item["text"] = body }
         if !files.isEmpty { item["files"] = files }
-        let names = files.compactMap { $0["name"] as? String }.joined(separator: ", ")
-        let shown = files.isEmpty ? body : (["📎 " + names] + (body.isEmpty ? [] : [body])).joined(separator: "\n")
-        guard let w = try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: t, publishedAt: t,
-                                            convKey: pq, tag: "dm", expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { return false }
-        add(id, ChannelDm(id: w.inner.id, text: shown, fromCreator: false, ts: Int64(t), status: "sending"))
-        let throwaway = couraChannelRandomKeypair()
-        let envelope = jsonString(["m": c.memberPk, "w": Publisher.eventJson(w.outer)])
-        guard let sealed = try? couraNip44Encrypt(plaintext: envelope, senderPrivkeyHex: throwaway.secret.map { String(format: "%02x", $0) }.joined(),
-                                                  recipientPubkeyHex: id),
-              let ev = try? couraSignEvent(pubkeyHex: throwaway.publicHex, createdAt: t, kind: 1059,
-                                           tags: [["h", inboxTag(ck.tagKey, epoch: couraChannelEpoch(timeSecs: t))], ["expiration", String(t + UInt64(ChannelEngine.metaTtl))]],
-                                           content: sealed, privkey: throwaway.secret) else { setStatus(id, w.inner.id, "failed"); return false }
-        let ok = await RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays).publish(Publisher.eventJson(ev)) > 0
-        setStatus(id, w.inner.id, ok ? "sent" : "failed")
-        return ok
+        let local = "local-" + UUID().uuidString.lowercased()
+        var dm = ChannelDm(id: local, text: body, fromCreator: false, ts: Int64(t), status: "sending")
+        dm.files = files.compactMap(ChannelEngine.attachment).nilIfEmpty
+        dm.read = true
+        add(id, dm)
+        guard let r = await ChannelDmKit.publish(id, member: c.memberPk, item: item, t: t), r.1 else { setStatus(id, local, "failed"); return false }
+        replace(id, local) { d in
+            var n = ChannelDm(id: r.0, text: d.text, fromCreator: false, ts: d.ts, status: "sent")
+            n.files = d.files; n.read = true
+            return n
+        }
+        return true
     }
 
     static func setStatus(_ id: String, _ dm: String, _ status: String) {
         var l = list(id)
         if let i = l.firstIndex(where: { $0.id == dm }) { l[i].status = status; save(id, l) }
+    }
+
+    static func update(_ id: String, _ dm: String, _ change: (inout ChannelDm) -> Void) {
+        var l = list(id)
+        guard let i = l.firstIndex(where: { $0.id == dm }) else { return }
+        change(&l[i])
+        save(id, l)
+    }
+
+    // The local copy becomes the sent one in one write (never shown twice or missing).
+    static func replace(_ id: String, _ dm: String, _ make: (ChannelDm) -> ChannelDm) {
+        var l = list(id)
+        guard let i = l.firstIndex(where: { $0.id == dm }) else { return }
+        let n = make(l[i])
+        l.remove(at: i)
+        if !l.contains(where: { $0.id == n.id }) { l.append(n); l.sort { $0.ts < $1.ts } }
+        save(id, l)
     }
 }
 
@@ -132,46 +156,23 @@ struct TeamChatView: View {
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
-            ScrollView {
-                VStack(spacing: 6) {
-                    Text(LocalizedStringKey(isChannelDm ? "The channel's creator only sees your pseudonym for this channel, never your ID." : "The team only sees your pseudonym for this channel, never your ID."))
-                        .font(roboto(13)).foregroundStyle(.white).multilineTextAlignment(.center)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.appAccent.opacity(0.25)))
-                        .padding(.horizontal, 32).padding(.vertical, 8)
-                    if state == "failed" {
-                        Text("Can't reach the team right now. Check your connection and try again.").font(roboto(14))
-                            .foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(24)
-                    }
-                    ForEach(dms) { d in
-                        HStack {
-                            if !d.fromCreator { Spacer(minLength: 60) }
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(d.text).font(roboto(16)).foregroundStyle(d.fromCreator ? Palette.textWhite : .white)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                HStack(spacing: 4) {
-                                    Text(formatTimestamp(d.ts * 1000)).font(roboto(11))
-                                    if !d.fromCreator { Tick(status: d.status == "failed" ? "error" : d.status == "sending" ? "sending" : "sent") }
-                                }
-                                .foregroundStyle((d.fromCreator ? Palette.textWhite : .white).opacity(0.6))
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(d.fromCreator ? Palette.bubbleReceived : Palette.bubbleSent))
-                            .fixedSize(horizontal: false, vertical: true)
-                            if d.fromCreator { Spacer(minLength: 60) }
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                }
-            }
-            .background(ChatBackground().ignoresSafeArea())
-            if state == "loading" { ProgressView().tint(Palette.accentBlue).padding(8) }
-            // The creator stopped taking subscribers' messages: closed, as on Android.
-            if isChannelDm && channel?.allowDm == false {
-                Text("Private messages are closed.").font(roboto(13)).foregroundStyle(Palette.textMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Palette.bgDark2)
+            // Who sees what, at the top (Android's line in place of the empty-conversation text).
+            Text(LocalizedStringKey(isChannelDm ? "The channel's creator only sees your pseudonym for this channel, never your ID." : "The team only sees your pseudonym for this channel, never your ID."))
+                .font(roboto(13)).foregroundStyle(.white).multilineTextAlignment(.center)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(Palette.appAccent.opacity(0.25))
+            if state == "failed" {
+                Text("Can't reach the team right now. Check your connection and try again.").font(roboto(14))
+                    .foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(24)
+                Spacer()
+            } else if let id = resolved, let c = channel {
+                // The creator stopped taking subscribers' messages: closed, as on Android.
+                ChannelDmChat(channelId: id, member: c.memberPk, closed: isChannelDm && c.allowDm == false, prefill: prefill)
             } else {
-                InputBar(text: $draft, onSend: send)
+                Spacer()
+                ProgressView().tint(Palette.accentBlue).padding(8)
+                Spacer()
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -197,7 +198,6 @@ struct TeamChatView: View {
     }
 
     private func setUp() async {
-        if let prefill, draft.isEmpty { draft = prefill }
         if let channelId { resolved = channelId; dms = ChannelDms.list(channelId); state = "ready"; await ChannelEngine.sync(channelId); return }
         guard let id = OfficialChannel.channelId, let sk = account.privateKey() else { state = "failed"; return }
         if ChannelStore.shared.channel(id) == nil {
@@ -209,16 +209,8 @@ struct TeamChatView: View {
         await ChannelEngine.sync(id)
         dms = ChannelDms.list(id)
     }
+}
 
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let id = resolved else { return }
-        draft = ""
-        Task {
-            if !(await ChannelDms.send(id, text: text)) {
-                Toast.shared.show(String(localized: "Can't reach the team right now. Check your connection and try again.", bundle: AppLanguage.bundle))
-            }
-            dms = ChannelDms.list(id)
-        }
-    }
+extension Array {
+    var nilIfEmpty: [Element]? { isEmpty ? nil : self }
 }

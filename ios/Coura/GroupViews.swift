@@ -659,7 +659,7 @@ struct GroupChatView: View {
         if f.name.lowercased().hasSuffix(".coura") { decrypting = url; return }
         if f.kind == "audio" { return }
         // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
-        let msgs = group?.messages ?? []
+        let msgs = groups.group(groupId)?.messages ?? []
         let albumMsgs = f.kind == "image" || f.kind == "video" ? album(m, msgs).filter { $0.file?.viewOnce != true } : []
         let list = (albumMsgs.isEmpty ? [m] : albumMsgs).map(chatMessage)
         viewer = ViewerState(items: list, index: list.firstIndex { $0.id == m.id } ?? 0)
