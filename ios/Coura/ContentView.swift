@@ -349,7 +349,10 @@ struct SessionRunner: ViewModifier {
                         if groups.isGone(g.id) {
                             // A group I left, added to again: refused, so its administrator takes me off
                             // the roster (Android TYPE_LEFT_GROUP_REJECTED). Once per group and session.
-                            if leftRejected.insert(account.space.id + "|" + g.id).inserted {
+                            let leftKey = "coura.leftAnswered"
+                            let answered = account.space.defaults.stringArray(forKey: leftKey) ?? []
+                            if !answered.contains(g.id + "|" + g.from), leftRejected.insert(account.space.id + "|" + g.id).inserted {
+                                account.space.defaults.set(Array((answered + [g.id + "|" + g.from]).suffix(2000)), forKey: leftKey)
                                 let reply: [String: Any] = ["type": "group-left-rejected", "from": id, "to": g.from, "groupId": g.id,
                                                             "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased()]
                                 let to = g.from

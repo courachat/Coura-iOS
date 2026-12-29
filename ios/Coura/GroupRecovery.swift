@@ -46,6 +46,26 @@ final class GroupRecovery: ObservableObject {
         return (try? await Messenger.sendPayload(p, to: to, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: RelayPool())) != nil
     }
 
+    // An answer that needs going out only once (a refusal, an acceptance, "not a member"): the app
+    // reads the last days of envelopes again at each start, and answered each old invitation again
+    // every time — thousands of sends at launch on an account invited often, until every relay timed
+    // out. Kept per account; one that could not go out is tried at a later start.
+    private static let answeredKey = "coura.groupAnswered"
+    private static func answerOnce(_ fields: [String: Any], to: String, me: GroupMessenger.Identity) {
+        let k = (fields["type"] as? String ?? "") + "|" + (fields["groupId"] as? String ?? "") + "|" + to
+        let d = AccountSpace.current.defaults
+        var done = d.stringArray(forKey: answeredKey) ?? []
+        guard !done.contains(k) else { return }
+        done.append(k)
+        d.set(Array(done.suffix(3000)), forKey: answeredKey)
+        let space = AccountSpace.current
+        Task {
+            if !(await send(fields, to: to, me: me)) {
+                space.defaults.set((space.defaults.stringArray(forKey: answeredKey) ?? []).filter { $0 != k }, forKey: answeredKey)
+            }
+        }
+    }
+
     // At most once a minute per request; only one that went out counts.
     private func ask(_ key: String, _ fields: [String: Any], to: String, me: GroupMessenger.Identity) {
         if let last = lastAsked[key], Date().timeIntervalSince(last) < 60 { return }
@@ -105,7 +125,7 @@ final class GroupRecovery: ObservableObject {
         }
         requested.remove(g.id)
         for to in Set([g.adminId, g.from]) where !to.isEmpty && to != me.id {
-            Task { _ = await Self.send(["type": "group-add-rejected", "groupId": g.id], to: to, me: me) }
+            Self.answerOnce(["type": "group-add-rejected", "groupId": g.id], to: to, me: me)
         }
     }
 
@@ -126,7 +146,7 @@ final class GroupRecovery: ObservableObject {
     // The new member tells the administrator the group was taken.
     static func accepted(_ g: Inbox.GroupInvite, me: GroupMessenger.Identity) {
         guard !g.adminId.isEmpty, g.adminId != me.id else { return }
-        Task { _ = await send(["type": "group-accepted", "groupId": g.id], to: g.adminId, me: me) }
+        Self.answerOnce(["type": "group-accepted", "groupId": g.id], to: g.adminId, me: me)
     }
 
     // A member left (Android handleMemberLeftNotif): off the roster, their key for this group
@@ -171,7 +191,7 @@ final class GroupRecovery: ObservableObject {
             if g.members.contains(from) {
                 Task { await GroupMessenger.sendInfo(g, to: from, me: me) }
             } else if g.isAdmin(me.id) {
-                Task { _ = await send(["type": "group-not-member", "groupId": gid], to: from, me: me) }
+                answerOnce(["type": "group-not-member", "groupId": gid], to: from, me: me)
             }
         case "group-not-member":
             guard g.isAdmin(from) else { return true }
