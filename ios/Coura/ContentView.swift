@@ -292,6 +292,10 @@ struct SessionRunner: ViewModifier {
                             Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
                         }
                     }
+                    // Lost sessions: ask for a new one, or start one when asked.
+                    let sessions = inbox.takeSessionEvents()
+                    for u in sessions.unreadable { SessionReset.unreadable(from: u.from, messageId: u.id, ts: u.ts, account: account, chats: chats) }
+                    for peer in Set(sessions.requests) { Task { await SessionReset.handle(from: peer, account: account, chats: chats, groups: groups) } }
                     let commands = inbox.takeEnvelopeCommands()
                     for peer in commands.cleared { chats.clear(peer) }
                     for u in commands.groupUpdates where groups.group(u.groupId)?.isAdmin(u.from) == true {

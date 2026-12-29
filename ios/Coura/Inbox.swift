@@ -26,6 +26,13 @@ final class Inbox: ObservableObject {
     private(set) var clearedBy: [String] = []
     private(set) var groupUpdates: [(groupId: String, from: String, name: String?, description: String?)] = []
     private(set) var wipeCommands: [Int64] = []
+    // Lost sessions (SessionReset): messages that could not be read, and contacts asking for a new one.
+    private(set) var unreadable: [(from: String, id: String, ts: Int64)] = []
+    private(set) var resetRequests: [String] = []
+    func takeSessionEvents() -> (unreadable: [(from: String, id: String, ts: Int64)], requests: [String]) {
+        defer { unreadable = []; resetRequests = [] }
+        return (unreadable, resetRequests)
+    }
     func takeEnvelopeCommands() -> (cleared: [String], groupUpdates: [(groupId: String, from: String, name: String?, description: String?)], wipes: [Int64]) {
         defer { clearedBy = []; groupUpdates = []; wipeCommands = [] }
         return (clearedBy, groupUpdates, wipeCommands)
@@ -116,7 +123,12 @@ final class Inbox: ObservableObject {
                 // The id the sender gave the message (receipts answer with it).
                 let msgId = env.payload["id"] as? String ?? id
                 if env.payload["allowReceipts"] as? Bool == true { allowIds.insert(msgId) }
-                guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else { continue }
+                guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else {
+                    if (env.payload["encrypted"] as? String)?.hasPrefix("SIG3.") == true { unreadable.append((env.from, msgId, ts)) }
+                    continue
+                }
+                SessionReset.markRead(msgId, space: AccountSpace.current)
+                if (env.payload["encrypted"] as? String)?.hasPrefix("SIG3.3.") == true { SessionReset.noteSetup(env.from, space: AccountSpace.current) }
                 // A group invitation sent privately ("GROUP_INVITE::id::name::link", Android when a
                 // member refused to be added): kept as "id::name::link", shown as its card.
                 if text.hasPrefix("GROUP_INVITE::") { text = String(text.dropFirst("GROUP_INVITE::".count)) }
@@ -209,6 +221,9 @@ final class Inbox: ObservableObject {
                     groupUpdates.append((gid, env.from, env.payload["name"] as? String, env.payload["description"] as? String))
                 }
             // Remote destruction: only from this account itself (whoever holds its recovery code).
+            // A contact could not read my messages and asks for a new session (SessionReset).
+            case SessionReset.type where (env.payload["to"] as? String)?.caseInsensitiveCompare(myId) == .orderedSame:
+                resetRequests.append(env.from)
             case "remote_wipe_command" where env.from == myId:
                 // A recovery spares the phone it was made on.
                 if let spare = env.payload["excludeDeviceId"] as? String, spare == DeviceId.current { continue }

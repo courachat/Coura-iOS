@@ -14,6 +14,12 @@ enum GroupMessenger {
         try couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid)
     }
 
+    // My sender key again to one member (their session with me was reset).
+    static func shareKey(groupId gid: String, to member: String, me: Identity) async -> Bool {
+        guard let dist = try? distribution(gid, me: me) else { return false }
+        return await sendKey(dist, groupId: gid, to: member, me: me, relays: RelayPool())
+    }
+
     // Announces the group and hands my sender key to every other member. Returns the members that
     // could not be reached yet.
     static func announce(groupId gid: String, name: String, adminId: String, members: [String], description: String,

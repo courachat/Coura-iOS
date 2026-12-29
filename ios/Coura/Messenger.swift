@@ -120,6 +120,9 @@ enum Messenger {
     // directory and keys of each are not fetched again for every message.
     private static let peerCache = PeerCache()
 
+    // A contact's keys looked up again next time (their session was reset).
+    static func forget(_ alias: String) async { await peerCache.forget(alias) }
+
     static func peer(_ alias: String, relays: RelayPool) async throws -> Peer {
         try await peerCache.lookup(alias) { try await fetchPeer(alias, relays: relays) }
     }
@@ -238,6 +241,7 @@ actor PeerCache {
     private var failed: [String: (at: Date, error: Error)] = [:]
     func get(_ alias: String) -> Messenger.Peer? { peers[alias.uppercased()] }
     func set(_ alias: String, _ peer: Messenger.Peer) { peers[alias.uppercased()] = peer }
+    func forget(_ alias: String) { peers[alias.uppercased()] = nil; failed[alias.uppercased()] = nil }
 
     // One lookup per ID at a time: what asks meanwhile (a burst of receipts after a backlog) waits for
     // it instead of opening its own connections; an ID just failed is not asked again for 15 s. Without
