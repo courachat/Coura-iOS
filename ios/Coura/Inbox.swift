@@ -82,6 +82,26 @@ final class Inbox: ObservableObject {
     func takeMembersLeft() -> [(String, String)] { defer { membersLeft = [] }; return membersLeft }
     // Wraps already opened: a Signal message can be decrypted only once.
     private var handled = Set<String>()
+    // Kept across starts (Android's persisted unwrap cache): each start reads the last days again,
+    // and every old envelope was handled again — receipts, answers and requests sent anew each time.
+    // Group envelopes are left out: a group message may wait for its sender key, and is read again.
+    // Saved one round later, once what they brought is in the conversations.
+    private static let handledKey = "coura.inboxHandled"
+    private var handledLoaded = false
+    private var handledOrder: [String] = []
+    private var toKeep: [String] = []
+    private func loadHandled() {
+        guard !handledLoaded else { return }
+        handledLoaded = true
+        handledOrder = AccountSpace.current.defaults.stringArray(forKey: Self.handledKey) ?? []
+        handled.formUnion(handledOrder)
+    }
+    private func keepHandled() {
+        guard !toKeep.isEmpty else { return }
+        handledOrder = Array((handledOrder + toKeep).suffix(6000))
+        toKeep = []
+        AccountSpace.current.defaults.set(handledOrder, forKey: Self.handledKey)
+    }
     // Group messages that arrived before their sender's key (Android parks them the same way):
     // tried again after each new key.
     private var parked: [(groupId: String, sender: String, body: Data, id: String, ts: Int64)] = []
@@ -106,6 +126,8 @@ final class Inbox: ObservableObject {
     // Reads the gift wraps addressed to this account and opens the new ones. Gift wraps carry a
     // time shifted up to 48 h into the past, so the window starts further back.
     func refresh(myId: String, myPubkeyHex: String, privkey: Data, store: FileKeyValueStore, relays: RelayPool) async {
+        loadHandled()
+        keepHandled()
         let since = Int(TrustedClock.now) - 3 * 24 * 3600
         let events = await relays.query(["kinds": [Publisher.kindMessage], "#p": [myPubkeyHex], "since": since], timeout: 6)
         // Oldest first: a sender key comes before the messages it opens.
@@ -114,7 +136,8 @@ final class Inbox: ObservableObject {
         for e in sorted {
             guard let id = e["id"] as? String, !handled.contains(id) else { continue }
             handled.insert(id)
-            guard let env = Inbox.open(e, privkey: privkey) else { continue }
+            guard let env = Inbox.open(e, privkey: privkey) else { toKeep.append(id); continue }
+            if env.payload["groupId"] == nil && !((env.payload["type"] as? String) ?? "").hasPrefix("group") { toKeep.append(id) }
             // Blocked contact: everything from them is ignored, before any routing.
             if blocked.contains(env.from) { continue }
             let ts = (env.payload["ts"] as? NSNumber)?.int64Value ?? 0
