@@ -155,9 +155,9 @@ struct ChatView: View {
         // Read receipts while the conversation is on screen (Android ChatScreen unreadIds).
         .modifier(SeenAndReceipts(conv: peerId, count: chats.conversation(peerId)?.messages.count ?? 0, send: sendReadReceipts))
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
+        .onAppear { VoicePlayer.shared.sequence = { [chats, peerId] in chats.conversation(peerId)?.messages ?? [] }; chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
         // Keyed texts are read again only with the key, once the conversation is left.
-        .onDisappear { if editTarget == nil { Drafts.shared.set(draft, for: peerId) }; keyMode.decrypted = [:]; if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
+        .onDisappear { ExpandedTexts.shared.forget(); if editTarget == nil { Drafts.shared.set(draft, for: peerId) }; keyMode.decrypted = [:]; if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
         // A link typed or pasted: its preview, once the text rests a moment.
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)
@@ -926,10 +926,10 @@ struct MessageBubble: View {
                     InviteLinkCard(link: l.link, sent: message.sent, senderName: senderName ?? peerFallback,
                                    showValidity: l.type == "invite").padding(.vertical, 4)
                 } else {
-                    Text(linkified(message.text, sent: message.sent))
-                        .font(roboto(MessageFontSize.size(settings.messageFontSize)))
-                        .foregroundStyle(message.sent ? .white : Palette.textWhite)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // On my own (blue) bubble "See more" is white and bold: the blue would not show.
+                    FoldedText(text: linkified(message.text, sent: message.sent), key: message.text,
+                               font: roboto(MessageFontSize.size(settings.messageFontSize)),
+                               color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue)
                     // The rest of a long text, from a server the sender chose: on a tap.
                     if message.longRef != nil {
                         Button { LongTexts.shared.resolve(message.id, tapped: true) } label: {

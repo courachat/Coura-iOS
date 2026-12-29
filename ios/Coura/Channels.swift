@@ -943,6 +943,7 @@ struct ChannelView: View {
             sendDocuments(urls)
         }
         .onDisappear {
+            ExpandedTexts.shared.forget()
             if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil }
             // What was seen here goes in the next receipt (§5.9).
             let id = channelId
@@ -1070,7 +1071,7 @@ struct ChannelView: View {
                         .buttonStyle(.plain)
                     }
                     if !p.text.isEmpty {
-                        Text(linkified(p.shown(c.preferredLang).text, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        FoldedText(text: linkified(p.shown(c.preferredLang).text, sent: false), key: p.shown(c.preferredLang).text, font: roboto(16), color: Palette.textWhite)
                             .padding(.horizontal, 12).padding(.top, 8)
                         if let lp = p.preview { LinkPreviewCard(preview: lp).padding(.horizontal, 12).padding(.top, 4) }
                         // The rest of a long post, from a server its author chose: on a tap.

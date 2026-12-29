@@ -132,6 +132,9 @@ final class MediaDownloads: ObservableObject {
 }
 
 // The voice messages' player (Android VoicePlayerState): one at a time, its progress published.
+// The speed chosen stays for the next ones (a phone-wide preference); a voice left halfway picks up
+// where it stopped while the app is open; at its end, the next message plays when it is a voice
+// message too (Android chains), whoever sent it. A received voice once played is "listened".
 @MainActor
 final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     static let shared = VoicePlayer()
@@ -139,12 +142,30 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var isPlaying = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var current: Int = 0
-    @Published var speed: Float = 1
+    @Published var speed: Float = UserDefaults.standard.object(forKey: VoicePlayer.speedKey) as? Float ?? 1
+    @Published private(set) var listenedTick = 0
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    private static let speedKey = "coura.voiceSpeed"
+    // Where each voice was left (seconds), while the app is open: not kept on disk (one trace less).
+    private var positions: [String: TimeInterval] = [:]
+    // The conversation on screen, in order: where the next voice message is found.
+    var sequence: (() -> [ChatStore.Message])?
 
-    func toggle(_ id: String, url: URL) {
+    // Received voices already played, per account (Android voiceListened).
+    private static let listenedKey = "coura.voice.listened"
+    func isListened(_ id: String) -> Bool { (AccountSpace.current.defaults.stringArray(forKey: Self.listenedKey) ?? []).contains(id) }
+    private func markListened(_ id: String) {
+        var l = AccountSpace.current.defaults.stringArray(forKey: Self.listenedKey) ?? []
+        guard !l.contains(id) else { return }
+        l.append(id)
+        AccountSpace.current.defaults.set(Array(l.suffix(3000)), forKey: Self.listenedKey)
+        listenedTick += 1
+    }
+
+    func toggle(_ id: String, url: URL, received: Bool = false, at fraction: Double? = nil) {
         if playingId == id, let p = player {
+            if let fraction { p.currentTime = fraction * p.duration; progress = fraction; return }
             if p.isPlaying { p.pause(); isPlaying = false } else { p.play(); isPlaying = true }
             return
         }
@@ -155,10 +176,17 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         p.delegate = self
         p.enableRate = true
         p.rate = speed
+        // A tap on its waveform starts it there; otherwise where it was left.
+        let start = fraction.map { $0 * p.duration } ?? positions[id].flatMap { $0 < p.duration - 0.5 ? $0 : nil } ?? 0
+        positions[id] = nil
+        if start > 0 { p.currentTime = start }
         p.play()
         player = p
         playingId = id
         isPlaying = true
+        progress = p.duration > 0 ? start / p.duration : 0
+        current = Int(start)
+        if received { markListened(id) }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let p = self.player, p.duration > 0 else { return }
@@ -168,26 +196,50 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    func seek(_ id: String, fraction: Double) {
-        guard playingId == id, let p = player else { return }
-        p.currentTime = fraction * p.duration
-        progress = fraction
+    // A tap or drag on a waveform: the one playing jumps there, another starts there.
+    func seek(_ id: String, fraction: Double, url: URL?, received: Bool) {
+        if playingId == id, let p = player {
+            p.currentTime = fraction * p.duration
+            progress = fraction
+        } else if let url {
+            toggle(id, url: url, received: received, at: fraction)
+        }
     }
 
-    // 1× → 1.5× → 2× (Android cycleSpeed).
+    // 1× → 1.5× → 2× (Android cycleSpeed), kept for the next ones.
     func cycleSpeed() {
         speed = speed == 1 ? 1.5 : speed == 1.5 ? 2 : 1
+        UserDefaults.standard.set(speed, forKey: Self.speedKey)
         player?.rate = speed
     }
 
     func stop() {
+        if let id = playingId, let p = player {
+            if p.currentTime > 0 && p.currentTime < p.duration - 0.5 { positions[id] = p.currentTime } else { positions[id] = nil }
+        }
         player?.stop(); player = nil
         timer?.invalidate(); timer = nil
         playingId = nil; isPlaying = false; progress = 0; current = 0
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.stop() }
+        Task { @MainActor in
+            let ended = self.playingId
+            self.positions[ended ?? ""] = nil
+            self.player = nil
+            self.stop()
+            guard let ended, let next = self.next(after: ended), let url = next.file?.localURL else { return }
+            self.toggle(next.id, url: url, received: !next.sent)
+        }
+    }
+
+    // The message right after: a voice message, not view-once, already downloaded; anything else in
+    // between stops the chain.
+    private func next(after id: String) -> ChatStore.Message? {
+        guard let list = sequence?(), let i = list.firstIndex(where: { $0.id == id }), i + 1 < list.count else { return nil }
+        let n = list[i + 1]
+        guard let f = n.file, f.isVoice, f.viewOnce != true, let u = f.localURL, FileManager.default.fileExists(atPath: u.path) else { return nil }
+        return n
     }
 }
 
@@ -231,12 +283,13 @@ struct VoiceBubble: View {
         let sent = message.sent
         let live = player.playingId == message.id
         let progress = live ? player.progress : 0
+        let listened = message.status == "listened" || (player.listenedTick >= 0 && player.isListened(message.id))
         let fg: Color = sent ? .white : Palette.textWhite
         ZStack(alignment: .bottom) {
             HStack(spacing: 8) {
                 if sent { avatarOrSpeed(live: live, fg: fg) }
                 Button {
-                    if let url = file.localURL { player.toggle(message.id, url: url) } else { onDownload() }
+                    if let url = file.localURL { player.toggle(message.id, url: url, received: !message.sent) } else { onDownload() }
                 } label: {
                     ZStack {
                         if downloads.running.contains(message.id) {
@@ -260,14 +313,14 @@ struct VoiceBubble: View {
                                 .frame(width: w, height: h)
                                 .offset(x: CGFloat(i) * unit)
                         }
-                        Circle().fill(sent ? .white : Color(hex: live || message.status == "listened" ? 0x2196f3 : 0x4caf50))
+                        Circle().fill(sent ? .white : Color(hex: live || listened ? 0x2196f3 : 0x4caf50))
                             .frame(width: 11, height: 11)
                             .offset(x: max(0, g.size.width * progress - 5.5))
                     }
                     .frame(height: g.size.height)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-                        player.seek(message.id, fraction: min(max(v.location.x / g.size.width, 0), 1))
+                        player.seek(message.id, fraction: min(max(v.location.x / g.size.width, 0), 1), url: file.localURL, received: !message.sent)
                     })
                 }
                 .frame(height: 32)
