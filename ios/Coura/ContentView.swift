@@ -289,7 +289,9 @@ struct SessionRunner: ViewModifier {
                             }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
-                            Task { _ = try? await Messenger.sendText(receipt, to: m.from, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+                            // Offline: kept and sent at the next pass (Android queued receipts).
+                            let to = m.from
+                            Task { if (try? await Messenger.sendText(receipt, to: to, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) == nil { Outbox.queue(receipt, to: to) } }
                         }
                     }
                     // Lost sessions: ask for a new one, or start one when asked.

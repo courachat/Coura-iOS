@@ -627,7 +627,7 @@ struct GroupChatView: View {
         }
     }
 
-    // A file: fetched first; then a photo or a video opens here, anything else in another app.
+    // A file: fetched first; then shown here, inside COURA, whatever its type (FileViewer).
     private func openFile(_ m: GroupStore.Message) {
         guard let f = m.file else { return }
         // My file that could not go out: a tap sends it again.

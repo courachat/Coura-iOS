@@ -377,11 +377,11 @@ struct ChatView: View {
         for mid in ids { chats.setStatus("read", message: mid, peer: peerId) }
         let receipt = jsonString(["isReadReceipt": true, "messageIds": ids])
         let store = account.store, peer = peerId
-        Task { _ = try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool()) }
+        // Offline: kept and sent at the next pass (Android queued receipts).
+        Task { if (try? await Messenger.sendText(receipt, to: peer, myId: id, myPubkeyHex: pub, privkey: sk, store: store, relays: RelayPool())) == nil { Outbox.queue(receipt, to: peer) } }
     }
 
-    // A file: fetched first; then a photo or a video opens here, anything else in another app
-    // (Android opens documents with the phone's viewer).
+    // A file: fetched first; then shown here, inside COURA, whatever its type (FileViewer).
     private func openFile(_ m: ChatStore.Message) {
         guard let f = m.file else { return }
         // My file that could not go out: a tap sends it again.
