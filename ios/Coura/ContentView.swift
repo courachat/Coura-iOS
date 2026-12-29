@@ -293,7 +293,7 @@ struct SessionRunner: ViewModifier {
                             if let c = chats.conversation(m.from) {
                                 let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
                                     : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { Notifier.shared.fileText($0) } ?? LongText.displayText(m.text)
-                                Notifier.shared.message(conversation: m.from, sender: c.name, text: LongText.displayText(body), muted: c.isMuted, messageId: m.id, expiresAt: deadline)
+                                Notifier.shared.message(conversation: m.from, sender: c.name, text: LongText.displayText(body), muted: c.isMuted, messageId: m.id, expiresAt: deadline, lineKey: m.file?.gridId)
                             }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
                             let store = account.store
@@ -427,7 +427,7 @@ struct SessionRunner: ViewModifier {
                         let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { Notifier.shared.fileText($0) } ?? LongText.displayText(m.text)
                         Notifier.shared.message(conversation: m.groupId, sender: sender,
                                                 text: mentionsMe ? "📣 " + String(localized: "New mention", bundle: AppLanguage.bundle) + "\n" + gBody : gBody,
-                                                groupName: g.name, muted: g.isMuted, messageId: m.id, expiresAt: m.expiresAt)
+                                                groupName: g.name, muted: g.isMuted, messageId: m.id, expiresAt: m.expiresAt, lineKey: m.file?.gridId)
                         if let f = m.file {
                             let mid = m.id, gid = m.groupId
                             MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }

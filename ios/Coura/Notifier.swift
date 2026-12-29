@@ -57,13 +57,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // One conversation's notification holds its messages one per line (Android pendingMessages),
     // newest last; each line keeps its message id and its end for a disappearing message, also inside
     // the notification (userInfo), so a line can leave it after a relaunch too.
-    private struct Line { let id: String; let text: String; let end: Int64? }
+    // key: an album's id, whose line is updated in place ("📷 5 photos" becoming "📷 20 photos").
+    private struct Line { let id: String; let text: String; let end: Int64?; var key: String? = nil }
     private var lines: [String: [Line]] = [:]
     private static let maxLines = 7
     private func nid(_ conversation: String, space: String? = nil) -> String { (space ?? AccountSpace.current.id) + "|" + conversation }
 
     func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool,
-                 messageId: String? = nil, expiresAt: Int64? = nil) {
+                 messageId: String? = nil, expiresAt: Int64? = nil, lineKey: String? = nil) {
         let d = AccountSpace.current.defaults
         guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
               !(appActive && AccountSpace.current.isDisplayed && openConversation == conversation) else { return }
@@ -75,7 +76,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let mode = d.string(forKey: "coura.pref.notifContent") ?? "full"
         let shownMode = ChatLock.shared.isLocked(conversation) ? "none" : mode
         var ls = lines[key] ?? []
-        ls.append(Line(id: messageId ?? UUID().uuidString, text: groupName != nil ? "\(sender): \(text)" : text, end: expiresAt))
+        let line = Line(id: messageId ?? UUID().uuidString, text: groupName != nil ? "\(sender): \(text)" : text, end: expiresAt, key: lineKey)
+        if let k = lineKey, let i = ls.firstIndex(where: { $0.key == k }) { ls[i] = line } else { ls.append(line) }
         if ls.count > Self.maxLines { ls.removeFirst(ls.count - Self.maxLines) }
         lines[key] = ls
         if shownMode == "none" {
