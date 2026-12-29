@@ -74,13 +74,23 @@ final class MediaDownloads: ObservableObject {
         case "video": wanted = on("autoDlVideos", false)
         default: wanted = on("autoDlDocs", false)
         }
-        guard wanted else { return }
+        // A voice message must play at once, a view-once one never sits behind a "download" bubble:
+        // both always come (Android AutoDownloadPolicy callers).
+        let always = f.isVoice || f.viewOnce == true
+        guard wanted || always else { return }
         // A server the sender chose (not built-in, not mine) would see who fetches and when: a tap first
         // (Android isAutoDownloadHost).
         if let u = f.url, !FileTransfer.isAutoDownloadHost(u) { return }
         // "Use mobile data" off: on mobile data the file waits for Wi-Fi (Android WAIT_WIFI), in
         // the account it came for.
-        if !on("autoDlMobile", true) && NetworkStatus.shared.expensive {
+        if !always {
+            // Below 500 MB free nothing comes by itself: a contact sending large files in a loop cannot
+            // fill the phone; the bubble stays one tap away (Android MIN_FREE_SPACE).
+            let free = (try? FileTransfer.mediaDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? .max
+            if free - max(f.size, 0) < 500 * 1024 * 1024 { return }
+        }
+        if !always && !on("autoDlMobile", true) && NetworkStatus.shared.expensive {
             let space = AccountSpace.current
             shared.waitingWifi.append((f, id, save, space))
             shared.watchWifi()
