@@ -133,10 +133,16 @@ final class Inbox: ObservableObject {
         // Oldest first: a sender key comes before the messages it opens.
         let sorted = events.sorted { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }
         var newKeys = false
+        var fresh = 0, unopened = 0
+        defer {
+            // Per account (first characters of its space): what was read, what was new, what could not be opened.
+            if fresh > 0 || events.isEmpty { clog("INBOX", "\(AccountSpace.current.id.prefix(4)): \(events.count) read, \(fresh) new, \(unopened) unopened") }
+        }
         for e in sorted {
             guard let id = e["id"] as? String, !handled.contains(id) else { continue }
             handled.insert(id)
-            guard let env = Inbox.open(e, privkey: privkey) else { toKeep.append(id); continue }
+            fresh += 1
+            guard let env = Inbox.open(e, privkey: privkey) else { toKeep.append(id); unopened += 1; continue }
             if env.payload["groupId"] == nil && !((env.payload["type"] as? String) ?? "").hasPrefix("group") { toKeep.append(id) }
             // Blocked contact: everything from them is ignored, before any routing.
             if blocked.contains(env.from) { continue }
@@ -147,6 +153,7 @@ final class Inbox: ObservableObject {
                 let msgId = env.payload["id"] as? String ?? id
                 if env.payload["allowReceipts"] as? Bool == true { allowIds.insert(msgId) }
                 guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else {
+                    clog("INBOX", "\(AccountSpace.current.id.prefix(4)): a message not decrypted (\((env.payload["encrypted"] as? String)?.prefix(7) ?? "none"))")
                     if (env.payload["encrypted"] as? String)?.hasPrefix("SIG3.") == true { unreadable.append((env.from, msgId, ts)) }
                     continue
                 }
