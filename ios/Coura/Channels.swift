@@ -716,6 +716,8 @@ struct ChannelView: View {
     private var staff: Bool { store.channel(channelId).map(ChannelCreator.isStaff) ?? false }
     @State private var showMembers = false
     @State private var showInfo = false
+    // Picked files waiting above the writing field (Android attachedUris).
+    @State private var pending: [PendingFile] = []
     @State private var postLang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
     @State private var postLangs: [String: String] = [:]
     @State private var langsSheet = false
@@ -843,6 +845,7 @@ struct ChannelView: View {
             if staff {
                 // As Android's ChatInputBar for the creator and administrators: files, camera, voice,
                 // view-once, polls (in the + sheet), and the post's language when multilingual.
+                if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
                 HStack(alignment: .bottom, spacing: 0) {
                     if c?.multiLang == true {
                         Button { langsSheet = true } label: {
@@ -852,7 +855,7 @@ struct ChannelView: View {
                         .padding(.leading, 4)
                     }
                     InputBar(text: $draft, onSend: postText, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                             onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, viewOnce: $viewOnceMode, placeholder: "Post…")
+                             onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, placeholder: "Post…")
                 }
             }
         }
@@ -909,13 +912,19 @@ struct ChannelView: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            sendFiles(items)
+            Task { for item in items { if let x = await loadPicked(item) { pending.append(PendingFile(data: x.0, name: x.1, mime: x.2)) } } }
         }
         .fileImporter(isPresented: $pickingDocs, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { sendDocuments(urls) }
+            if case .success(let urls) = result {
+                for u in urls {
+                    let scoped = u.startAccessingSecurityScopedResource()
+                    defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+                    if FileLimit.fits(u), let d = try? Data(contentsOf: u) { pending.append(PendingFile(data: d, name: u.lastPathComponent, mime: FileSender.mime(for: u), original: true)) }
+                }
+            }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onDone: { d, n, m in showCamera = false; sendLoaded([(d, n, m)], caption: "") }, onCancel: { showCamera = false })
+            CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false })
         }
         .fullScreenCover(item: $viewOnceOpen) { s in
             ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
@@ -1218,6 +1227,15 @@ struct ChannelView: View {
 
     // A text post, in its language and its other versions when the channel is multilingual.
     private func postText() {
+        // Waiting files: one post with them, the text as its caption (Android).
+        if !pending.isEmpty {
+            let files = pending
+            pending = []
+            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            sendLoaded(files.map { ($0.data, $0.name, $0.mime) }, caption: caption)
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""

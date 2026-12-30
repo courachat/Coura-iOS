@@ -44,6 +44,8 @@ struct ChatView: View {
     @State private var showGallery = false
     @State private var showFiles = false
     @State private var showCamera = false
+    // Picked files waiting above the writing field (Android attachedUris).
+    @State private var pending: [PendingFile] = []
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var newPoll = false
     @State private var editingPoll: ChatStore.Message?
@@ -145,9 +147,10 @@ struct ChatView: View {
                     }
                 }
                 if keyMode.enabled { KeyFieldRow() }
+                if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: keyMode.enabled ? nil : $viewOnceMode) }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: peerId,
+                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: peerId, hasAttachments: !pending.isEmpty,
                          viewOnce: keyMode.enabled ? nil : $viewOnceMode)
             }
         }
@@ -249,8 +252,7 @@ struct ChatView: View {
             Task {
                 var loaded: [(Data, String, String)] = []
                 for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
-                let gid = loaded.count > 1 ? UUID().uuidString.lowercased() : nil
-                for (i, x) in loaded.enumerated() { sendFile(x.0, name: x.1, mime: x.2, grid: gid.map { ($0, i, loaded.count) }) }
+                pending += loaded.map { PendingFile(data: $0.0, name: $0.1, mime: $0.2) }
             }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -258,7 +260,7 @@ struct ChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { pending.append(PendingFile(data: d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true)) }
             }
         }
         .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
@@ -274,7 +276,7 @@ struct ChatView: View {
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
+            CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false })
                 .ignoresSafeArea()
         }
         .fullScreenCover(isPresented: $showFingerprint) { FingerprintView(peerId: peerId, onDismiss: { showFingerprint = false }) }
@@ -712,6 +714,15 @@ struct ChatView: View {
     }
 
     private func send() {
+        // Waiting files go now, the typed text as the caption (Android sendMsg with attachments).
+        if !pending.isEmpty {
+            let files = pending
+            pending = []
+            // View-once for each of them when the switch is on (sendFile turns it off after one).
+            let once = viewOnceMode
+            AttachmentTray.dispatch(files) { f, grid in viewOnceMode = once; sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original) }
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         // Key mode with no key: nothing leaves (it would go out without the key's protection).
@@ -1075,6 +1086,8 @@ struct InputBar: View {
     var onVoice: (Data, Int) -> Void = { _, _ in }
     // Where a voice is disguised (its conversation): the mask, to leave it off for this message.
     var disguiseConv: String? = nil
+    // Files wait above: send instead of the microphone, the + in blue (Android).
+    var hasAttachments = false
     @State private var disguiseOff = false
     @State private var dragUp: CGFloat = 0
     private var disguised: Bool { disguiseConv != nil && VoiceDisguise.mode(for: disguiseConv) != VoiceDisguise.off }
@@ -1096,15 +1109,12 @@ struct InputBar: View {
 
     var body: some View {
         let dark = scheme == .dark
-        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachments
         HStack(alignment: .bottom, spacing: 6) {
             if recording || cancelAnim {
                 recordingBar.frame(maxWidth: .infinity)
             } else {
                 field(dark: dark, empty: empty)
-            }
-            if let viewOnce, !recording {
-                ViewOnceToggleBadge(isOn: viewOnce.wrappedValue) { viewOnce.wrappedValue.toggle() }.padding(.bottom, 11)
             }
             // Mic (hold to record) or send: blue in the light theme; in the dark theme the mic is light grey.
             Group {
@@ -1229,7 +1239,7 @@ struct InputBar: View {
             HStack(spacing: 4) {
                 Button(action: onAttach) {
                     Image("ic_add_attach").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                        .foregroundStyle(Palette.textWhite).frame(width: 36, height: 36)
+                        .foregroundStyle(hasAttachments ? Palette.accentBlue : Palette.textWhite).frame(width: 36, height: 36)
                 }
                 .accessibilityIdentifier("attachButton")
                 TextField("", text: $text, prompt: Text(LocalizedStringKey(placeholder)).font(roboto(15)).foregroundColor(Palette.textMuted.opacity(0.5)),

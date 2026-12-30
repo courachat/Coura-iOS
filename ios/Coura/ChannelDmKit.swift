@@ -279,6 +279,8 @@ struct ChannelDmChat: View {
     @State private var showGallery = false
     @State private var showFiles = false
     @State private var showCamera = false
+    // Picked files waiting above the writing field (Android attachedUris).
+    @State private var pending: [PendingFile] = []
     @State private var galleryItems: [PhotosPickerItem] = []
     @State private var highlight: String?
     @State private var pinned: [String] = []
@@ -323,9 +325,10 @@ struct ChannelDmChat: View {
             } else {
                 if let r = replyTarget { ReplyComposerBar(author: author(r), preview: preview(r)) { replyTarget = nil } }
                 if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
+                if !pending.isEmpty { AttachmentTray(files: $pending) }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : sendText() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                         onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId,
+                         onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty,
                          allowVoice: creatorSide || channel?.dmVoice == true)
             }
         }
@@ -354,18 +357,18 @@ struct ChannelDmChat: View {
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             galleryItems = []
-            Task { for item in items { if let x = await loadPicked(item) { sendFile(x.0, name: x.1, mime: x.2) } } }
+            Task { for item in items { if let x = await loadPicked(item) { pending.append(PendingFile(data: x.0, name: x.1, mime: x.2)) } } }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { pending.append(PendingFile(data: d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true)) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false }).ignoresSafeArea()
+            CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false }).ignoresSafeArea()
         }
         .fullScreenCover(item: $viewer) { v in
             FileViewer(items: v.items, index: v.index, title: v.title, onClose: { viewer = nil })
@@ -494,6 +497,12 @@ struct ChannelDmChat: View {
     }
 
     private func sendText() {
+        if !pending.isEmpty {
+            let files = pending
+            pending = []
+            for f in files { sendFile(f.data, name: f.name, mime: f.mime, original: f.original) }
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""

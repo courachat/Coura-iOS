@@ -51,6 +51,8 @@ struct RoomView: View {
     @State private var menu = false
     @State private var confirmDestroy = false
     @State private var showRoomInfo = false
+    // Picked files waiting above the writing field (Android attachedUris).
+    @State private var pending: [PendingFile] = []
     @State private var sharing: String?
     @State private var confirmLeave = false
     @State private var confirmClear = false
@@ -163,10 +165,16 @@ struct RoomView: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            sendPicked(items)
+            Task { for item in items { if let x = await loadPicked(item) { pending.append(PendingFile(data: x.0, name: x.1, mime: x.2)) } } }
         }
         .fileImporter(isPresented: $pickingDocs, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { sendDocuments(urls) }
+            if case .success(let urls) = result {
+                for u in urls {
+                    let scoped = u.startAccessingSecurityScopedResource()
+                    defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+                    if FileLimit.fits(u), let d = try? Data(contentsOf: u) { pending.append(PendingFile(data: d, name: u.lastPathComponent, mime: FileSender.mime(for: u), original: true)) }
+                }
+            }
         }
         .fullScreenCover(item: $viewer) { v in
             // Nothing leaves a room (§15): no save, share or forward.
@@ -176,7 +184,7 @@ struct RoomView: View {
             ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onDone: { d, n, m in showCamera = false; Task { await upload([(d, n, m)], caption: "") } }, onCancel: { showCamera = false })
+            CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false })
         }
         .fullScreenCover(isPresented: $newPoll) {
             // Names in a room's polls are pseudonyms already: whoever makes one may still hide them.
@@ -445,11 +453,20 @@ struct RoomView: View {
             ReplyComposerBar(author: String(localized: "Edit", bundle: AppLanguage.bundle), preview: t.text) { editTarget = nil; draft = "" }
         }
         // The group's writing bar: files, camera, voice when the room allows it (Android ChannelComposer).
+        if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
         InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                 onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
+                 onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
     }
 
     private func send() {
+        if !pending.isEmpty {
+            let files = pending
+            pending = []
+            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            Task { await upload(files.map { ($0.data, $0.name, $0.mime) }, caption: caption) }
+            return
+        }
         let text = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4096))
         guard !text.isEmpty else { return }
         draft = ""

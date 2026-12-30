@@ -23,6 +23,8 @@ struct GroupChatView: View {
     @State private var showMenu = false
     // The menu's "Add a member" (administrator): the adding screen over the chat (Android AddGroupMemberScreen).
     @State private var addingMembers = false
+    // Picked files waiting above the writing field (Android attachedUris).
+    @State private var pending: [PendingFile] = []
     @State private var callPulse = false
     @State private var showClear = false
     @State private var showLeave = false
@@ -219,9 +221,10 @@ struct GroupChatView: View {
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 14)
             } else {
             MentionSuggestions(text: $draft, members: mentionMembers)
+            if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: groupId,
+                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: groupId, hasAttachments: !pending.isEmpty,
                      viewOnce: $viewOnceMode)
             }
         }
@@ -330,8 +333,7 @@ struct GroupChatView: View {
             Task {
                 var loaded: [(Data, String, String)] = []
                 for item in items { if let x = await loadPicked(item) { loaded.append(x) } }
-                let gid = loaded.count > 1 ? UUID().uuidString.lowercased() : nil
-                for (i, x) in loaded.enumerated() { sendFile(x.0, name: x.1, mime: x.2, grid: gid.map { ($0, i, loaded.count) }) }
+                pending += loaded.map { PendingFile(data: $0.0, name: $0.1, mime: $0.2) }
             }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -339,11 +341,11 @@ struct GroupChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { pending.append(PendingFile(data: d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true)) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false })
+            CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false })
                 .ignoresSafeArea()
         }
         .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
@@ -751,6 +753,14 @@ struct GroupChatView: View {
     }
 
     private func send() {
+        if !pending.isEmpty {
+            let files = pending
+            pending = []
+            // View-once for each of them when the switch is on (sendFile turns it off after one).
+            let once = viewOnceMode
+            AttachmentTray.dispatch(files) { f, grid in viewOnceMode = once; sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original) }
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
               let sk = account.privateKey() else { return }
