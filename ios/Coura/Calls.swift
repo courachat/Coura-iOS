@@ -692,7 +692,7 @@ struct CallNameDialog: View {
                             .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
                     }
                     Button { onSave(text.trimmingCharacters(in: .whitespaces)) } label: {
-                        Text("Confirm").font(roboto(14, .semibold)).foregroundStyle(.white)
+                        Text("ctx.call.confirmLink").font(roboto(14, .semibold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue))
                     }
                 }

@@ -742,7 +742,7 @@ struct ChannelView: View {
         if mine || c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
         if staff { items.append(("file", "Files")) }
         if mine && c?.isRoom != true { items += [("inbox", "Messages"), ("members", "Members")] }
-        items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
+        items.append(("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute"))
         if mine && c?.isRoom != true { items.append(("comments", commentsOn ? "Close comments" : "Open comments")) }
         if mine { items.append(("approve", "Approve new subscribers")) }
         items += [("clear", "Clear content"), ("fingerprint", "Channel fingerprint")]
@@ -1026,7 +1026,7 @@ struct ChannelView: View {
             }
         }
         if let id = pinAsk {
-            PinDurationDialog(title: "How long should this post stay pinned?", onDismiss: { pinAsk = nil }) { dur in
+            PinDurationDialog(title: "How long should this post stay pinned?", note: "ctx.pin.notePost", onDismiss: { pinAsk = nil }) { dur in
                 pinAsk = nil
                 Task { await ChannelCreator.pinPost(channelId, postId: id, pinned: true, dur: dur) }
             }

@@ -63,7 +63,7 @@ enum HelpData {
                 HelpStep(text: "When you save a received file, you can pick \"Encrypted .coura\" instead of a normal save — it then stays unreadable outside COURA without the password you set (see .coura files).", highlights: ["\"Encrypted .coura\""]),
             ],
             tip: "All messages are encrypted with the Signal Protocol. Nobody, not even COURA, can read your messages.", tipIcon: "mi_lightbulb", tipColor: 0xfacc15, tipLinked: false),
-        "ttl": HelpTopic(icon: "mi_timer", color: 0xf97316, title: "Disappearing messages",
+        "ttl": HelpTopic(icon: "mi_timer", color: 0xf97316, title: "ctx.help.ttl",
             intro: "You can make your messages disappear automatically after a delay you choose: for all your chats, or for one conversation or group.",
             steps: [
                 HelpStep(text: "Go to Settings → Chats.", highlights: ["Settings → Chats"]),

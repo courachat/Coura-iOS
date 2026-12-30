@@ -664,6 +664,8 @@ struct PinnedBanner: View {
 // by default), 30 days, always.
 struct PinDurationDialog: View {
     var title: LocalizedStringKey = "How long should this message stay pinned?"
+    // A channel post's note says "la" in French (Android pin_duration_note_post).
+    var note: LocalizedStringKey = "You can unpin it at any time."
     let onDismiss: () -> Void
     let onPin: (Int64) -> Void
     @State private var chosen: Int64 = 604800
@@ -672,7 +674,7 @@ struct PinDurationDialog: View {
         MaterialAlert(title: title, confirm: "Pin", confirmColor: Palette.accentBlue,
                       background: Palette.dialogBg, titleSize: 18, onDismiss: onDismiss, onConfirm: { onPin(chosen) }) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("You can unpin it at any time.").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
+                Text(note).font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
                 ForEach(choices, id: \.0) { secs, label in
                     HStack(spacing: 12) {
                         PrivacyRadio(selected: chosen == secs)

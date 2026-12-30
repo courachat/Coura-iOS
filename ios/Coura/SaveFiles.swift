@@ -23,7 +23,7 @@ struct SaveFilesSheet: View {
                     .font(roboto(18, .semibold)).foregroundStyle(Palette.textWhite)
                 Text(files.count == 1 ? files[0].name : String(format: String(localized: "%lld files selected", bundle: AppLanguage.bundle), files.count))
                     .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
-                choice("Standard", "Saved on your device", icon: "square.and.arrow.down", on: !encrypted) { encrypted = false; save() }
+                choice("ctx.save.standard", "Saved on your device", icon: "square.and.arrow.down", on: !encrypted) { encrypted = false; save() }
                 choice("Encrypted .coura", "Saved on your device, readable only in COURA with your key", icon: "lock", on: encrypted) { encrypted = true }
                 if encrypted {
                     SecureField("", text: $key, prompt: Text("Encryption key").foregroundColor(Palette.textMuted))

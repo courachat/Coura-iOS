@@ -56,7 +56,7 @@ enum ChatLooks {
     static func wallpaperLabel(_ id: String) -> String {
         switch id {
         case "default": return "Plain"; case "slate": return "Slate"; case "sand": return "Sand"; case "sage": return "Sage"
-        case "mint": return "Mint"; case "lavender": return "Lavender"; case "peach": return "Peach"; case "rose": return "Rose"
+        case "mint": return "Mint"; case "lavender": return "Lavender"; case "peach": return "Peach"; case "rose": return "ctx.wallpaper.rose"
         case "sky": return "Sky"; case "forest": return "Forest"; case "dusk": return "Dusk"; case "midnight": return "Midnight"
         case "ocean": return "Ocean"; case "aurora": return "Aurora"; case "sunset": return "Sunset"; case "blush": return "Coral"
         default: return "Default"

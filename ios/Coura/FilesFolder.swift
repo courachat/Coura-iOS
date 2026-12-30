@@ -287,7 +287,7 @@ struct DestroyOriginal: View {
             case 2:
                 Text("Original destroyed.").font(roboto(14)).foregroundStyle(Palette.textWhite)
             case 1:
-                HStack(spacing: 10) { ProgressView().tint(Palette.appAccent); Text("Destroying…").font(roboto(14)).foregroundStyle(Palette.textWhite) }
+                HStack(spacing: 10) { ProgressView().tint(Palette.appAccent); Text("ctx.files.destroying").font(roboto(14)).foregroundStyle(Palette.textWhite) }
             default:
                 Button { confirm = true } label: {
                     Text("Destroy the original").font(roboto(15, .semibold)).foregroundStyle(saved ? Palette.danger : Palette.textMuted)

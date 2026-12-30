@@ -455,7 +455,7 @@ struct NewChannelView: View {
                     Spacer()
                     Button(action: create) {
                         HStack(spacing: 8) {
-                            if creating { ProgressView().tint(.white).scaleEffect(0.7); Text("Creating…") } else { Text("Create →") }
+                            if creating { ProgressView().tint(.white).scaleEffect(0.7); Text("ctx.channel.creating") } else { Text("Create →") }
                         }
                         .font(roboto(14, .semibold)).foregroundStyle(can || creating ? .white : Palette.textMuted)
                         .padding(.horizontal, 18).padding(.vertical, 10)

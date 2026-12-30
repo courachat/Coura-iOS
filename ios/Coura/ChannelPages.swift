@@ -182,7 +182,7 @@ struct ChannelInfoView: View {
                             row("coura_share", room ? "Share room" : "Share channel") { page = "share" }
                             divider
                         }
-                        row(c?.muted == true ? "ic_bell_off" : "ic_bell", c?.muted == true ? "Unmute" : "Mute") {
+                        row(c?.muted == true ? "ic_bell_off" : "ic_bell", c?.muted == true ? "ctx.channel.unmute" : "Mute") {
                             if var ch = c { ch.muted.toggle(); store.upsert(ch) }
                         }
                         divider

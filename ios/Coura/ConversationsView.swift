@@ -469,7 +469,7 @@ struct ConversationList: View {
                 // The chips only once there is something to sort: a group (Android hides the row otherwise).
                 if groupCount > 0 || channelCount > 0 || roomCount > 0 {
                     HStack(spacing: 8) {
-                        FilterChip(label: "All", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
+                        FilterChip(label: "ctx.chats.all", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
                         if groupCount > 0 {
                             FilterChip(label: "Groups", count: groupCount, selected: filter == "groups")
                                 .onTapGesture { filter = "groups" }

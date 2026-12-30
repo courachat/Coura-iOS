@@ -196,7 +196,7 @@ struct DisplayModePicker: View {
                     Text("Display mode").font(roboto(20, .bold)).foregroundStyle(Palette.textWhite)
                     Text("Compact shows only the icons at the bottom, and hides COURA at the top (your photo stays).")
                         .font(roboto(13.5)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.top, 6).padding(.bottom, 14)
-                    ForEach([(false, "Normal"), (true, "Compact")], id: \.0) { value, label in
+                    ForEach([(false, "ctx.display.normal"), (true, "Compact")], id: \.0) { value, label in
                         HStack(spacing: 16) {
                             ZStack {
                                 if compact == value {

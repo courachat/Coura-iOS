@@ -210,7 +210,7 @@
 "Route all app traffic through the Tor network to hide your IP address and strengthen your anonymity. Applies to every account on this phone." = "Faire passer tout le trafic de l'appli par le réseau Tor pour masquer votre adresse IP. S'applique à tous les comptes de ce téléphone.";
 "Status" = "État";
 "🧅 Starting Tor…" = "🧅 Démarrage de Tor…";
-"Connecting…" = "Connexion en cours…";
+"Connecting…" = "Connexion…";
 "🧅 Tor active — IP hidden" = "🧅 Tor actif — IP masquée";
 "⚠ Tor unavailable — %@" = "⚠ Tor indisponible — %1$@";
 "⚡ Direct connection" = "⚡ Connexion directe";
@@ -1061,7 +1061,7 @@
 "Delete this message?" = "Supprimer ce message ?";
 "Delete for everyone" = "Supprimer pour tout le monde";
 "Delete for me" = "Supprimer pour moi";
-"Failed" = "Échec";
+"Failed" = "Échoué";
 "Upload failed" = "Échec de l'envoi";
 "Uploading… %lld%%" = "Envoi… %1$lld%%";
 "Uploading… %@" = "Envoi… %1$@";
@@ -1966,3 +1966,23 @@
 "📷 %lld photo" = "📷 %lld photo";
 "🎥 %lld video" = "🎥 %lld vidéo";
 "Finish the call before switching accounts" = "Terminez l'appel avant de changer de compte";
+
+/* Same English, worded differently by screen (as Android): one key per context. */
+"ctx.call.confirmLink" = "Valider";
+"ctx.channel.unmute" = "Réactiver les notifications";
+"ctx.channel.official" = "Canal officiel de COURA";
+"ctx.channel.creating" = "Création…";
+"ctx.stats.all" = "Tout";
+"ctx.chats.all" = "Tous";
+"ctx.ttl.off" = "Désactivés";
+"ctx.files.destroying" = "Destruction…";
+"ctx.display.normal" = "Normal";
+"ctx.wallpaper.rose" = "Rose";
+"ctx.save.standard" = "Normal";
+"ctx.autodl.none" = "Aucun";
+"ctx.storage.clear" = "Vider";
+"ctx.help.ttl" = "Auto-destruction";
+"ctx.pin.notePost" = "Vous pouvez la désépingler à tout moment.";
+"Use this server" = "Utiliser ce serveur";
+"1 participant" = "1 participant";
+"1 vote" = "1 vote";

@@ -66,7 +66,7 @@ struct AppearanceView: View {
                     InfoCard {
                         AppearanceRow(title: "App icon", value: AppIcons.current.isDefault ? "Default" : AppIcons.current.label) { showIcons = true }
                             .accessibilityIdentifier("appearance-icon")
-                        AppearanceRow(title: "Display mode", value: compact ? "Compact" : "Normal") { picker = .displayMode }
+                        AppearanceRow(title: "Display mode", value: compact ? "Compact" : "ctx.display.normal") { picker = .displayMode }
                             .accessibilityIdentifier("appearance-display")
                     }
                 }

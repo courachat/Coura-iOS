@@ -7,7 +7,7 @@ enum ChatPrefs {
     static let ttlNever: Int64 = 3_153_600_000
     static let ttlKey = "coura.pref.messageTtl", qualityKey = "coura.pref.mediaQuality"
     static let ttlOptions: [(Int64, String)] = [
-        (ttlNever, "Off"), (300, "5 min"), (1800, "30 min"), (3600, "1 hour"), (21600, "6 hours"), (43200, "12 hours"),
+        (ttlNever, "ctx.ttl.off"), (300, "5 min"), (1800, "30 min"), (3600, "1 hour"), (21600, "6 hours"), (43200, "12 hours"),
         (86400, "24 hours"), (604800, "7 days"), (1_296_000, "15 days"), (2_592_000, "30 days"),
     ]
     // The delay messages leave with, nil when off (Android defaultConversationTtl).
@@ -15,7 +15,7 @@ enum ChatPrefs {
         let v = AccountSpace.current.defaults.object(forKey: ttlKey) as? Int64 ?? ttlNever
         return v >= 1 && v < ttlNever ? v : nil
     }
-    static func ttlLabel(_ v: Int64) -> String { ttlOptions.first { $0.0 == v }?.1 ?? "Off" }
+    static func ttlLabel(_ v: Int64) -> String { ttlOptions.first { $0.0 == v }?.1 ?? "ctx.ttl.off" }
     static let qualityOptions: [(String, String, String)] = [
         ("standard", "Standard", "Fast sending, light photos and videos"),
         ("high", "High quality", "Sharper, slower sending, more data"),
@@ -136,7 +136,7 @@ struct AutoDownloadView: View {
         let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
         let parts = [("Photos", on("autoDlPhotos", true)), ("Videos", on("autoDlVideos", false)), ("Documents and audio files", on("autoDlDocs", false))]
             .filter(\.1).map { String(localized: String.LocalizationValue($0.0), bundle: AppLanguage.bundle) }
-        return parts.isEmpty ? String(localized: "None", bundle: AppLanguage.bundle) : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "ctx.autodl.none", bundle: AppLanguage.bundle) : parts.joined(separator: " · ")
     }
 }
 
@@ -187,7 +187,7 @@ struct StorageView: View {
                                 refresh()
                                 Toast.shared.show("Temporary files cleared")
                             } label: {
-                                Text("Clear").font(roboto(15, .medium)).foregroundStyle((temp ?? 0) > 0 ? Palette.accentBlue : Palette.textMuted)
+                                Text("ctx.storage.clear").font(roboto(15, .medium)).foregroundStyle((temp ?? 0) > 0 ? Palette.accentBlue : Palette.textMuted)
                                     .padding(.horizontal, 12).frame(height: 40)
                             }
                             .disabled((temp ?? 0) == 0)

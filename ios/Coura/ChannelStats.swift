@@ -86,7 +86,7 @@ struct ChannelStatsView: View {
     @State private var export: ExportDoc?
     @State private var exportName = ""
     @State private var exportType: UTType = .pdf
-    private let periods: [(Int, String)] = [(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "All")]
+    private let periods: [(Int, String)] = [(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "ctx.stats.all")]
 
     var body: some View {
         VStack(spacing: 0) {

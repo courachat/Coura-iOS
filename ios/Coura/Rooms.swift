@@ -529,7 +529,7 @@ struct RoomView: View {
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
         var items: [(String, String)] = [("info", "Room info"), ("search", "Search")]
         if isCreator || c?.share == true { items.append(("share", "Share the link")) }
-        items.append(("mute", (c?.muted ?? false) ? "Unmute" : "Mute"))
+        items.append(("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute"))
         if isCreator { items.append(("approve", "Approve new participants")) }
         items.append(("clear", "Clear content"))
         items.append(isCreator ? ("destroy", "Destroy the room now") : ("leave", "Leave the room"))
@@ -653,7 +653,7 @@ struct NewRoomView: View {
                     Spacer()
                     Button(action: create) {
                         HStack(spacing: 8) {
-                            if creating { ProgressView().tint(.white).scaleEffect(0.7); Text("Creating…") } else { Text("Create →") }
+                            if creating { ProgressView().tint(.white).scaleEffect(0.7); Text("ctx.channel.creating") } else { Text("Create →") }
                         }
                         .font(roboto(14, .semibold)).foregroundStyle(can || creating ? .white : Palette.textMuted)
                         .padding(.horizontal, 18).padding(.vertical, 10)

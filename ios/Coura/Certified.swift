@@ -13,7 +13,7 @@ func isOfficialChannel(_ id: String) -> Bool { id == OfficialChannel.channelId }
 
 // What a channel is called under its name when no subscriber count shows (Android channelLabelOf).
 func channelLabel(_ id: String) -> String {
-    if isOfficialChannel(id) { return String(localized: "Official COURA channel", bundle: AppLanguage.bundle) }
+    if isOfficialChannel(id) { return String(localized: "ctx.channel.official", bundle: AppLanguage.bundle) }
     if isCertifiedChannel(id) { return String(localized: "Certified channel", bundle: AppLanguage.bundle) }
     return String(localized: "Channel", bundle: AppLanguage.bundle)
 }

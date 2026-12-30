@@ -1,1 +1,18 @@
 /* English: the keys themselves. */
+
+/* Same English, worded differently by screen (as Android): one key per context. */
+"ctx.call.confirmLink" = "Confirm";
+"ctx.channel.unmute" = "Unmute";
+"ctx.channel.official" = "Official COURA channel";
+"ctx.channel.creating" = "Creating…";
+"ctx.stats.all" = "All";
+"ctx.chats.all" = "All";
+"ctx.ttl.off" = "Off";
+"ctx.files.destroying" = "Destroying…";
+"ctx.display.normal" = "Normal";
+"ctx.wallpaper.rose" = "Rose";
+"ctx.save.standard" = "Standard";
+"ctx.autodl.none" = "None";
+"ctx.storage.clear" = "Clear";
+"ctx.help.ttl" = "Disappearing messages";
+"ctx.pin.notePost" = "You can unpin it at any time.";
