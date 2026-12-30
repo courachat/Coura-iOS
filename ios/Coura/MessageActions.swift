@@ -610,6 +610,25 @@ struct ChatDatePicker: View {
 }
 
 // Messages matching a search, the most recent first (as Android's searchMatches).
+// The text searched, marked in the bubbles while a conversation search is open (Android
+// ChatSearchHighlight); the bubbles redraw when it changes.
+@MainActor
+final class ChatSearchHighlight: ObservableObject {
+    static let shared = ChatSearchHighlight()
+    @Published var query = ""
+    nonisolated(unsafe) static var current = ""
+    func set(_ q: String) { if query != q { query = q; Self.current = q } }
+}
+
+// What a message offers to the search (Android chatSearchText): its text, a photo's or file's
+// caption, a document's or audio file's name; nothing for a view-once, a keyed or a poll message.
+func chatSearchText(text: String, file: Attachment?, poll: String?, keyed: Bool) -> String {
+    if keyed || file?.viewOnce == true || PollSpec.parse(json: poll) != nil { return "" }
+    guard let f = file else { return text }
+    if f.isVoice { return "" }
+    return [text, f.kind == "image" || f.kind == "video" ? "" : f.name].filter { !$0.isEmpty }.joined(separator: " ")
+}
+
 func searchMatches<M>(_ messages: [M], _ query: String, text: (M) -> String, id: (M) -> String) -> [String] {
     let q = query.trimmingCharacters(in: .whitespaces)
     guard !q.isEmpty else { return [] }

@@ -452,5 +452,14 @@ func linkified(_ text: String, sent: Bool) -> AttributedString {
             out[a].backgroundColor = Palette.accentBlue.opacity(0.22)
         }
     }
+    // The text searched in the conversation, marked (Android: a yellow background).
+    let searched = ChatSearchHighlight.current
+    if !searched.isEmpty {
+        var from = text.startIndex
+        while let r = text.range(of: searched, options: .caseInsensitive, range: from..<text.endIndex) {
+            if let a = Range(r, in: out) { out[a].backgroundColor = Color(red: 1, green: 0.835, blue: 0.31).opacity(0.4) }
+            from = r.upperBound
+        }
+    }
     return out
 }

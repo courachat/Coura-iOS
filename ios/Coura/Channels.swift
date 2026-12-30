@@ -734,6 +734,8 @@ struct ChannelView: View {
     @State private var viewOnceOpen: ChannelViewOnce.Shown?
     @State private var searching = false
     @State private var query = ""
+    @State private var channelMatch = 0
+    @ObservedObject private var searchMark = ChatSearchHighlight.shared
     @State private var editingPost: ChannelPost?
     @State private var page: String?
     @State private var confirmClear = false
@@ -854,19 +856,40 @@ struct ChannelView: View {
         return list
     }
 
+    // Android's two menus. Creator: search, info, statistics, share, mute, clear, fingerprint, delete.
+    // Reader or administrator: search, info, share (an administrator, or when subscribers may share),
+    // clear, mute, fingerprint, leave. Subscribers, approvals, comments and private messages are in
+    // the channel's info and its header.
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
-        let commentsOn = c?.commentsOpen ?? true
+        let mute = ("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute")
+        if mine {
+            return [("search", "Search"), ("info", "Channel info"), ("stats", "Statistics"), ("share", "Share the link"),
+                    mute, ("clear", "Clear content"), ("fingerprint", "Channel fingerprint"), ("delete", "Delete channel")]
+        }
         var items: [(String, String)] = [("search", "Search"), ("info", "Channel info")]
-        if mine { items.append(("stats", "Statistics")) }
-        if mine || c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
-        if staff { items.append(("file", "Files")) }
-        if mine && c?.isRoom != true { items += [("inbox", "Messages"), ("members", "Members")] }
-        items.append(("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute"))
-        if mine && c?.isRoom != true { items.append(("comments", commentsOn ? "Close comments" : "Open comments")) }
-        if mine { items.append(("approve", "Approve new subscribers")) }
-        items += [("clear", "Clear content"), ("fingerprint", "Channel fingerprint")]
-        items.append(mine ? ("delete", "Delete channel") : ("leave", "Leave channel"))
+        if c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
+        items += [("clear", "Clear content"), mute, ("fingerprint", "Channel fingerprint"), ("leave", "Leave channel")]
         return items
+    }
+
+    // The creator's private messages from subscribers not read yet (Android dmUnread).
+    private var dmUnread: Int { mine ? ChannelDms.unread(channelId) : 0 }
+
+    private func scrollToMatch(_ c: ChannelRec?, _ proxy: ScrollViewProxy) {
+        let hits = searchHits(c)
+        guard !hits.isEmpty else { return }
+        let id = hits[max(0, hits.count - 1 - min(channelMatch, hits.count - 1))]
+        withAnimation { proxy.scrollTo(id, anchor: .center) }
+    }
+
+    // Results in time order; channelMatch counts from the most recent (Android matches / matchPos).
+    private func searchHits(_ c: ChannelRec?) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        return (c?.posts ?? []).filter { p in
+            !p.deleted && (p.text.localizedCaseInsensitiveContains(q) || (p.langs ?? [:]).values.contains { $0.localizedCaseInsensitiveContains(q) }
+                || p.files.contains { $0.name.localizedCaseInsensitiveContains(q) })
+        }.map(\.id)
     }
 
     private var main: some View {
@@ -874,6 +897,33 @@ struct ChannelView: View {
         return VStack(spacing: 0) {
             if !selected.isEmpty {
                 MessageSelectionBar(count: selected.count, actions: postActions(c), onClose: { selected = [] })
+            } else if searching {
+                // Android's channel search: in the header, "n/m", up for older, down for more recent.
+                let hits = searchHits(c)
+                HStack(spacing: 0) {
+                    Button { searching = false; query = ""; channelMatch = 0 } label: {
+                        Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                    TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
+                        .font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        .onChange(of: query) { _, _ in channelMatch = 0 }
+                    if !query.isEmpty {
+                        (hits.isEmpty ? Text("No results") : Text("\(channelMatch + 1)/\(hits.count)")).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            .padding(.horizontal, 6)
+                    }
+                    Button { if channelMatch < hits.count - 1 { channelMatch += 1 } } label: {
+                        Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(channelMatch < hits.count - 1 ? Palette.textWhite : Palette.textMuted).frame(width: 40, height: 40)
+                    }
+                    .disabled(channelMatch >= hits.count - 1)
+                    Button { if channelMatch > 0 { channelMatch -= 1 } } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(channelMatch > 0 ? Palette.textWhite : Palette.textMuted).frame(width: 40, height: 40)
+                    }
+                    .disabled(channelMatch <= 0)
+                }
+                .padding(.horizontal, 4).padding(.vertical, 10)
+                .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
@@ -886,6 +936,10 @@ struct ChannelView: View {
                     ChannelTitle(id: channelId, name: c?.name ?? "")
                     if c?.joinState == "pending" {
                         Text("Waiting for approval…").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    } else if mine, let n = ChannelCreator.own(channelId)?.members.count {
+                        // The creator always sees the count (Android).
+                        Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
+                            .font(roboto(12)).foregroundStyle(Palette.textMuted)
                     } else if c?.showSubs == true, let n = c?.subscribers {
                         Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
                             .font(roboto(12)).foregroundStyle(Palette.textMuted)
@@ -900,6 +954,26 @@ struct ChannelView: View {
                 .onTapGesture { showInfo = true }
                 .accessibilityIdentifier("channelTitle")
                 Spacer()
+                // Creator: the subscribers' private messages, with their unread count (Android MailOutline).
+                if mine && c?.isRoom != true && (c?.allowDm == true || !ChannelDms.list(channelId).isEmpty) {
+                    Button { showInbox = true } label: {
+                        Image(systemName: "envelope").font(.system(size: 19)).foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
+                            .overlay(alignment: .topTrailing) {
+                                if dmUnread > 0 {
+                                    Text(dmUnread > 99 ? "99+" : "\(dmUnread)").font(roboto(10, .bold)).foregroundStyle(.white)
+                                        .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                        .background(Capsule().fill(Palette.accentBlue)).offset(x: -4, y: 8)
+                                }
+                            }
+                    }
+                }
+                // Readers: notifications on/off in one tap, showing the current state (same as Mute).
+                if !mine && !staff, var ch = c {
+                    Button { ch.muted.toggle(); store.upsert(ch) } label: {
+                        Image(ch.muted ? "ic_bell_off" : "ic_bell").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                            .foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
+                    }
+                }
                 Button { menu = true } label: {
                     Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
@@ -920,14 +994,6 @@ struct ChannelView: View {
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Palette.danger.opacity(0.15))
             }
-            if searching {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Palette.textMuted)
-                    TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted)).font(roboto(15)).foregroundStyle(Palette.textWhite)
-                    Button { searching = false; query = "" } label: { Image(systemName: "xmark").foregroundStyle(Palette.textMuted) }
-                }
-                .padding(10).background(Palette.bgDark2)
-            }
             ScrollViewReader { proxy in
                 // Pinned posts: the current one; a tap goes to it.
                 let pinned = (c?.pinnedIds ?? []).compactMap { id in c?.posts.first { $0.id == id && !$0.deleted } }
@@ -938,7 +1004,7 @@ struct ChannelView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        let posts = (c?.posts ?? []).filter { !$0.deleted && (query.isEmpty || $0.shownText.localizedCaseInsensitiveContains(query) || $0.files.contains { $0.name.localizedCaseInsensitiveContains(query) }) }
+                        let posts = (c?.posts ?? []).filter { !$0.deleted }
                         // Android's encryption notice at the top of the channel.
                         EncryptionBanner(text: "End-to-end encrypted channel. Only the people in this channel can read the posts. Every subscriber appears under a pseudonym: nobody, not even the creator, sees your COURA ID.")
                             .padding(.top, 4)
@@ -947,13 +1013,23 @@ struct ChannelView: View {
                                 .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity).padding(.top, 40).padding(.horizontal, 24)
                         }
-                        ForEach(posts) { p in
+                        ForEach(Array(posts.enumerated()), id: \.element.id) { i, p in
+                            // A day label before the first post of each day (Android).
+                            if i == 0 || !Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(posts[i - 1].ts)), inSameDayAs: Date(timeIntervalSince1970: TimeInterval(p.ts))) {
+                                DayLabel(text: dayLabelText(p.ts * 1000)).frame(maxWidth: .infinity)
+                            }
                             if let c { postBubble(p, c).id(p.id) }
                         }
                     }
                     .padding(12)
                 }
                 .onAppear { if let last = c?.posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                // The current result brought into view, its text marked (Android currentMatch).
+                .onChange(of: channelMatch) { _, _ in scrollToMatch(c, proxy) }
+                .onChange(of: query) { _, q in
+                    ChatSearchHighlight.shared.set(searching ? q.trimmingCharacters(in: .whitespaces) : "")
+                    scrollToMatch(c, proxy)
+                }
                 .refreshable { await ChannelEngine.sync(channelId) }
             }
             .background(ChatBackground().ignoresSafeArea())
@@ -1093,6 +1169,7 @@ struct ChannelView: View {
             sendDocuments(urls)
         }
         .onDisappear {
+            ChatSearchHighlight.shared.set("")
             ExpandedTexts.shared.forget()
             if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil }
             // What was seen here goes in the next receipt (§5.9).

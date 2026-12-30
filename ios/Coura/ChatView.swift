@@ -297,6 +297,10 @@ struct ChatView: View {
                 }
             }
         }
+        // The searched text marked in the bubbles while the search is open (Android ChatSearchHighlight).
+        .onChange(of: query) { _, q in ChatSearchHighlight.shared.set(searching ? q.trimmingCharacters(in: .whitespaces) : "") }
+        .onChange(of: searching) { _, on in ChatSearchHighlight.shared.set(on ? query.trimmingCharacters(in: .whitespaces) : "") }
+        .onDisappear { ChatSearchHighlight.shared.set("") }
         .fullScreenCover(item: $viewer) { v in
             FileViewer(items: v.items, index: v.index, feed: v.feed, title: v.title,
                        onForward: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { forwardTexts = [ForwardItem(text: m.text, file: m.file)] } },
@@ -513,7 +517,7 @@ struct ChatView: View {
         sendControl(["type": "pin", "id": id, "pin": pinned, "at": at, "dur": dur])
     }
 
-    private var matches: [String] { searchMatches(chats.conversation(peerId)?.messages ?? [], query, text: { $0.text }, id: { $0.id }) }
+    private var matches: [String] { searchMatches(chats.conversation(peerId)?.messages ?? [], query, text: { chatSearchText(text: $0.text, file: $0.file, poll: $0.poll, keyed: $0.keyed != nil) }, id: { $0.id }) }
     private func showMatch(_ proxy: ScrollViewProxy) {
         let list = matches
         guard searchPos >= 0, searchPos < list.count else { highlight = nil; return }
@@ -904,6 +908,7 @@ struct MessageBubble: View {
     var album: [ChatStore.Message] = []
     var onAlbumOpen: ((ChatStore.Message) -> Void)? = nil
     var selected = false
+    @ObservedObject private var search = ChatSearchHighlight.shared
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
