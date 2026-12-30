@@ -843,8 +843,29 @@ struct NewGroupView: View {
             .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
 
             Rectangle().fill(Palette.border).frame(height: 1)
-            Text("Add members…").font(roboto(13)).foregroundStyle(Palette.textMuted)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 14)
+            if selected.isEmpty {
+                Text("Add members…").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 14)
+            } else {
+                // The chosen ones, each with ✕ to take it out again.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(selected, id: \.self) { id in
+                            let name = chats.conversation(id).map { $0.name } ?? id
+                            HStack(spacing: 6) {
+                                ProfileAvatar(id: id, name: name, size: 24, fontSize: 11)
+                                Text(name).font(roboto(13)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                                    .frame(width: 16, height: 16).contentShape(Rectangle())
+                                    .onTapGesture { selected.removeAll { $0 == id } }
+                            }
+                            .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(Palette.textMuted)
                 TextField("", text: $search, prompt: Text("Search contacts").foregroundColor(Palette.textMuted))
@@ -856,7 +877,7 @@ struct NewGroupView: View {
 
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    let contacts = chats.conversations.filter { !ChatLock.shared.isLocked($0.id) }
+                    let contacts = chats.conversations.filter { $0.name != $0.id && !LinkEngine.isLink($0.id) && !ChatLock.shared.isLocked($0.id) }
                         .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.id.contains(search.uppercased()) }
                         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                     ForEach(contacts) { c in

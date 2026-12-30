@@ -87,9 +87,13 @@ struct NewConversationView: View {
                         .onTapGesture(perform: onNewChannel).accessibilityIdentifier("feed-newchannel")
                     FeedRow(systemName: "timer", iconSize: 20, label: "New ephemeral room").contentShape(Rectangle())
                         .onTapGesture(perform: onNewRoom).accessibilityIdentifier("feed-newroom")
-                    let contacts = chats.sorted.filter { !ChatLock.shared.isLocked($0.id) }.filter { input.isEmpty || $0.name.localizedCaseInsensitiveContains(input) || $0.id.contains(input) }
+                    // Saved contacts and link contacts, by name (Android allRows); the search ignores the dashes.
+                    let all = chats.conversations.filter { ($0.name != $0.id || LinkEngine.isLink($0.id)) && !ChatLock.shared.isLocked($0.id) }
+                        .sorted { let a = $0.name.lowercased(), b = $1.name.lowercased(); return a != b ? a < b : $0.id < $1.id }
+                    let q = input.replacingOccurrences(of: "-", with: "").lowercased()
+                    let contacts = q.isEmpty ? all : all.filter { $0.name.lowercased().contains(q) || $0.id.lowercased().replacingOccurrences(of: "-", with: "").contains(q) }
                     if contacts.isEmpty {
-                        (chats.conversations.isEmpty ? Text("No saved contacts") : Text("No contact found"))
+                        (all.isEmpty ? Text("No saved contacts") : Text("No contact found"))
                             .font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 24)
                     } else {
                         ForEach(contacts) { c in
