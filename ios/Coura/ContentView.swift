@@ -499,6 +499,7 @@ struct SessionRunner: ViewModifier {
                     }
                     chats.sweepExpired()
                     groups.sweepExpired()
+                    CallLog.shared.sweepExpired()
                     // Channels: read again every minute or so (Android keeps a live subscription).
                     // A photo change that could not reach everyone: tried again every few minutes.
                     if Int(TrustedClock.now) % 300 < 6 {

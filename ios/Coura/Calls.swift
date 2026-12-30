@@ -16,6 +16,10 @@ struct CallLogEntry: Codable, Identifiable, Equatable {
     var missed: Bool
     var durationSeconds: Int
     var ts: Int64
+    // A missed call seen in the Calls tab (its badge, Android markAllMissedCallsSeen).
+    var seen: Bool? = nil
+    // Gone at this time (ms), as the conversation's disappearing messages (Android call_log deadline).
+    var expiresAt: Int64? = nil
 }
 
 @MainActor
@@ -32,7 +36,15 @@ final class CallLog: ObservableObject {
         }
     }
 
-    func add(_ e: CallLogEntry) {
+    func add(_ given: CallLogEntry) {
+        var e = given
+        // The conversation's disappearing delay applies to its calls too (a group call: the general one).
+        if e.expiresAt == nil {
+            let general = space.defaults.object(forKey: ChatPrefs.ttlKey) as? Int64 ?? ChatPrefs.ttlNever
+            let ttl = e.isGroup ? (general >= 1 && general < ChatPrefs.ttlNever ? general : nil)
+                : Accounts.shared.session(space.id).chats.effectiveTtl(e.peerId)
+            if let ttl { e.expiresAt = e.ts + ttl * 1000 }
+        }
         entries.insert(e, at: 0)
         save()
         // A call to me that nobody answered: its notification, with Call back.
@@ -45,6 +57,21 @@ final class CallLog: ObservableObject {
     }
 
     func reset() { entries = []; save() }
+
+    // Missed calls not seen yet: the Calls tab's badge.
+    var unseenMissed: Int { entries.filter { $0.missed && !$0.outgoing && $0.seen != true }.count }
+    func markMissedSeen() {
+        guard unseenMissed > 0 else { return }
+        for i in entries.indices where entries[i].missed && !entries[i].outgoing { entries[i].seen = true }
+        save()
+    }
+
+    // Calls past their end leave the history.
+    func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) {
+        guard entries.contains(where: { ($0.expiresAt ?? .max) <= now }) else { return }
+        entries.removeAll { ($0.expiresAt ?? .max) <= now }
+        save()
+    }
     func restore(_ list: [CallLogEntry]) { entries = list; save() }
 
     private func save() {

@@ -10,6 +10,7 @@ struct MainView: View {
     @EnvironmentObject var settings: AppSettings
     @Environment(\.colorScheme) private var scheme
     @State private var tab = "chats"
+    @ObservedObject private var callLog = CallLog.shared
     @State private var showMenu = false
     @State private var showAddContact = false
     @State private var searching = false
@@ -79,8 +80,11 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Locked chats never count in the badge.
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count
-                          + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count) {
+                          + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count,
+                          missed: callLog.entries.filter { $0.missed && !$0.outgoing && $0.seen != true && !lock.isLocked($0.peerId) }.count) {
                     tab = $0
+                    // Opening the Calls tab clears its badge (Android markAllMissedCallsSeen).
+                    if $0 == "calls" { callLog.markMissedSeen() }
                     convSelected = []; contactSelected = []; callSelected = []
                 }
             }
@@ -660,6 +664,7 @@ struct FabButton: View {
 struct BottomNav: View {
     let active: String
     var unread: Int = 0
+    var missed: Int = 0
     let onTab: (String) -> Void
     @Environment(\.colorScheme) private var scheme
     @AppStorage(DisplayMode.key) private var compact = false
@@ -680,11 +685,12 @@ struct BottomNav: View {
                             .padding(.horizontal, 16).padding(.vertical, 6)
                             .background(RoundedRectangle(cornerRadius: 20)
                                 .fill(isActive ? (isDark ? Palette.fabDarkNavy : Palette.appAccent.opacity(0.30)) : .clear))
-                        if t.id == "chats" && unread > 0 {
-                            Text(unread > 99 ? "99+" : "\(unread)")
+                        let count = t.id == "chats" ? unread : t.id == "calls" ? missed : 0
+                        if count > 0 {
+                            Text(count > 99 ? "99+" : "\(count)")
                                 .font(roboto(10, .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, unread > 9 ? 4 : 5).padding(.vertical, 1)
-                                .background(Capsule().fill(Palette.accentBlue))
+                                .padding(.horizontal, count > 9 ? 4 : 5).padding(.vertical, 1)
+                                .background(Capsule().fill(t.id == "calls" ? Palette.danger : Palette.accentBlue))
                                 .offset(x: 6, y: -4)
                         }
                     }
