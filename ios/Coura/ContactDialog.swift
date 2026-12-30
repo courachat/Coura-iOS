@@ -55,7 +55,7 @@ struct ContactDialog: View {
                 .padding(.top, 12)
                 }
                 if !error.isEmpty {
-                    Text(error).font(roboto(12)).foregroundStyle(Palette.danger).padding(.top, 6)
+                    Text(LocalizedStringKey(error)).font(roboto(12)).foregroundStyle(Palette.danger).padding(.top, 6)
                 }
                 HStack(spacing: 12) {
                     Button(action: onClose) {

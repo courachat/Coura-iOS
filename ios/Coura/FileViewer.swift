@@ -108,7 +108,19 @@ struct FileViewer: View {
             switch f.kind {
             case "image": ZoomableImage(url: url)
             case "video": VideoPage(url: url)
-            default: QuickLookPage(url: Self.namedCopy(url, name: f.name))
+            default:
+                let named = Self.namedCopy(url, name: f.name)
+                if QLPreviewController.canPreview(named as NSURL) {
+                    QuickLookPage(url: named)
+                } else {
+                    // A type the system cannot show (Android UnsupportedPreview).
+                    VStack(spacing: 0) {
+                        Image(systemName: "doc").font(.system(size: 50)).foregroundStyle(Palette.textMuted)
+                        Text("No preview available for this file type").font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 16)
+                        Text(f.name).font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                    }
+                    .padding(24)
+                }
             }
         } else {
             VStack(spacing: 12) {

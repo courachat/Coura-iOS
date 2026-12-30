@@ -413,7 +413,7 @@ struct ChannelSettingsView: View {
         .onChange(of: pictureItem) { _, item in
             guard let item else { return }
             pictureItem = nil
-            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { crop = img } }
+            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { crop = img } else { Toast.shared.show("⛔ Loading error") } }
         }
         .fullScreenCover(isPresented: Binding(get: { crop != nil }, set: { if !$0 { crop = nil } })) {
             if let src = crop {

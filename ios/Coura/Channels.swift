@@ -787,8 +787,12 @@ struct ChannelView: View {
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             Divider().overlay(Palette.border)
             if mine { ChannelRequestsBanner(channelId: channelId) }
-            // Refused by the creator: the posts already here stay, nothing new comes.
-            if c?.joinState == "refused" {
+            // Closed (Android ChannelScreens: closed first, then refused).
+            if c?.closedByMe == true {
+                Text("This channel was closed by its creator.").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                    .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Palette.danger.opacity(0.15))
+            } else if c?.joinState == "refused" {
                 Text("You no longer have access to this channel.").font(roboto(13)).foregroundStyle(Palette.textWhite)
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Palette.danger.opacity(0.15))
@@ -928,7 +932,7 @@ struct ChannelView: View {
         .onChange(of: pictureItem) { _, item in
             guard let item else { return }
             pictureItem = nil
-            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { pictureCrop = img } }
+            Task { if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { pictureCrop = img } else { Toast.shared.show("⛔ Loading error") } }
         }
         .fullScreenCover(isPresented: Binding(get: { pictureCrop != nil }, set: { if !$0 { pictureCrop = nil } })) {
             if let src = pictureCrop {

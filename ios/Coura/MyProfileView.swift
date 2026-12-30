@@ -214,6 +214,7 @@ struct MyProfileView: View {
             .task {
                 while !Task.isCancelled {
                     screenLink = LinkEngine.shared.screenInvite()?.link
+                    if screenLink == nil { Toast.shared.show("⚠ Couldn't generate the invitation QR code") }
                     try? await Task.sleep(nanoseconds: 60_000_000_000)
                 }
             }

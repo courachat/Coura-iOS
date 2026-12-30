@@ -300,7 +300,7 @@ struct EncryptFileView: View {
             }) != nil
             await MainActor.run {
                 progress = nil
-                if ok { result = out } else { error = "Encryption error." }
+                if ok { result = out } else { error = String(localized: "Encryption error.", bundle: AppLanguage.bundle) }
             }
         }
     }
@@ -328,7 +328,12 @@ struct DecryptFileView: View {
     // form, which disappears when the archive page takes its place.
     var body: some View {
         ZStack { content }
-            .onAppear { if let preset, file == nil { file = importPicked(preset, into: dir) } }
+            .onAppear {
+                if let preset, file == nil {
+                    file = importPicked(preset, into: dir)
+                    if file == nil { error = String(localized: "File not found", bundle: AppLanguage.bundle) }
+                }
+            }
             .onDisappear { try? FileManager.default.removeItem(at: dir) }
     }
 
@@ -348,6 +353,10 @@ struct DecryptFileView: View {
                     if let f = file { FileCard(file: f, onChange: busy ? nil : { picking = true }) }
                     else { PickButton(label: "Choose a .coura file") { picking = true } }
                     FilesSectionTitle(text: "Key")
+                    // Opened from a conversation: which key (Android coura_file_open_body).
+                    if preset != nil {
+                        Text("Enter the key used when the file was saved").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
+                    }
                     HStack {
                         SecureField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted))
                             .font(roboto(15)).foregroundStyle(Palette.textWhite)
@@ -393,7 +402,7 @@ struct DecryptFileView: View {
             await MainActor.run {
                 busy = false
                 if let r, r.mime == "application/zip", r.name.lowercased().hasSuffix(".zip") { archive = (r.url, r.name) }
-                else if let r { preview = r.url } else { error = "Wrong key or corrupted file." }
+                else if let r { preview = r.url } else { error = String(localized: "Wrong key or corrupted file.", bundle: AppLanguage.bundle) }
             }
         }
     }

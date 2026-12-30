@@ -65,6 +65,9 @@ struct DisguiseCover: View {
             }
         } else if AppLock.shared.hasPin {
             askPin = true
+        } else {
+            // Should not happen (the disguise needs a protection first); defensive, as Android.
+            Toast.shared.show("⚠ No security code set — action not possible")
         }
     }
 }

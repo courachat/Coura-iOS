@@ -22,7 +22,7 @@ struct ContentView: View {
     var body: some View {
         content
             .autocorrectionDisabled(incognito)
-            .onAppear { TorService.shared.start(); NetworkStatus.shared.start() }
+            .onAppear { TorService.shared.start(atLaunch: true); NetworkStatus.shared.start() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { lock.didEnterBackground(); disguise.backToCover(); FileTransfer.clearOpened(); BackgroundCheck.schedule() }
                 if phase == .active { lock.willEnterForeground(); Notifier.shared.expire() }

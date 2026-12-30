@@ -302,6 +302,12 @@ struct ChannelDmChat: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
+                        // Nothing yet, creator's side (a member has the pseudonym intro line instead, as Android).
+                        if shown.isEmpty && creatorSide {
+                            Text("No messages yet.")
+                                .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity).padding(32).padding(.top, 80)
+                        }
                         ForEach(shown) { d in row(d, proxy: proxy).id(d.id) }
                     }
                     .padding(.vertical, 8)

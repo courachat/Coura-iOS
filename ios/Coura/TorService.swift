@@ -61,6 +61,8 @@ final class TorService: ObservableObject {
     }
 
     private var started = false
+    // tor_run_main returned: tor stopped on its own (Android tor_stopped_early).
+    nonisolated(unsafe) private static var exited = false
     private var watcher: Task<Void, Never>?
 
     private var dataDir: URL {
@@ -73,13 +75,22 @@ final class TorService: ObservableObject {
     func setEnabled(_ on: Bool) {
         // Without the tor library in this build, Tor cannot be turned on (no fake protection).
         if on && !Self.available { UserDefaults.standard.set(false, forKey: Self.enabledKey); status = .failed(String(localized: "Couldn't start the bridges", bundle: AppLanguage.bundle)); return }
+        // Offline, Tor could only fail after its timeout, and tor cannot start a second time in this
+        // process: say why instead of trying (Android NetworkServersScreen).
+        if on && !NetworkStatus.shared.online {
+            UserDefaults.standard.set(false, forKey: Self.enabledKey)
+            Toast.shared.show(String(format: String(localized: "⚠ Tor unavailable — %@", bundle: AppLanguage.bundle), String(localized: "no internet connection", bundle: AppLanguage.bundle)))
+            return
+        }
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
         if on { start() } else { status = .off; Net.reset() }
     }
 
     // Started once per process (tor cannot be restarted inside it); its progress read from its log.
-    func start() {
+    // atLaunch: Tor was left on, it starts again with the app (Android tor_restarting toast).
+    func start(atLaunch: Bool = false) {
         guard Self.enabled else { return }
+        if atLaunch && !started { Toast.shared.show(String(localized: "🧅 Restarting Tor…", bundle: AppLanguage.bundle)) }
         Net.reset()
         if case .active = status { return }
         #if canImport(TorShim)
@@ -102,6 +113,7 @@ final class TorService: ObservableObject {
                 let cfg = tor_main_configuration_new()
                 _ = argv.withUnsafeMutableBufferPointer { tor_main_configuration_set_command_line(cfg, Int32(args.count), $0.baseAddress) }
                 _ = tor_run_main(cfg)
+                TorService.exited = true
             }
             thread.name = "tor"
             thread.stackSize = 8 << 20
@@ -116,6 +128,10 @@ final class TorService: ObservableObject {
             while !Task.isCancelled, Date() < deadline {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self else { return }
+                if Self.exited {
+                    clog("TOR", "tor stopped before connecting")
+                    self.status = .failed(String(localized: "Tor stopped before connecting", bundle: AppLanguage.bundle)); return
+                }
                 let log = (try? String(contentsOf: self.logFile, encoding: .utf8)) ?? ""
                 if let r = log.range(of: "Bootstrapped ", options: .backwards),
                    let pct = Int(log[r.upperBound...].prefix { $0.isNumber }) {
@@ -132,6 +148,12 @@ final class TorService: ObservableObject {
             // Fail closed: Tor stays the chosen mode and nothing goes out in clear; one toast says
             // why and what to do (Android tor_failed_closed).
             if !Task.isCancelled { Toast.shared.show(String(localized: "🧅 Tor can't connect — turn Tor off to connect without it", bundle: AppLanguage.bundle)) }
+            // Lost the connection while starting: says so, and draws no conclusion about the
+            // network blocking Tor (the bridges choice stays as it was).
+            if !NetworkStatus.shared.online {
+                clog("TOR", "start failed offline")
+                self.status = .failed(String(localized: "no internet connection", bundle: AppLanguage.bundle)); return
+            }
             // Only a start that ran out of time says the network may block Tor: the next start
             // tries the bridges (or direct again if the bridges failed too). tor cannot restart
             // inside this process, hence "restart the app".
@@ -226,13 +248,23 @@ struct TorRow: View {
                     if case .starting(let p) = tor.status {
                         ProgressView(value: Double(p), total: 100).tint(Palette.appAccent).frame(width: 80)
                     }
-                    Text(tor.label).font(roboto(13)).foregroundStyle(Palette.textMuted)
-                        .accessibilityIdentifier("torStatus")
+                    // Failed: "Connection failed" in red (Android tor_status_failed); the reason was toasted.
+                    if case .failed = tor.status {
+                        Text("Connection failed").font(roboto(13, .semibold)).foregroundStyle(Palette.danger)
+                            .accessibilityIdentifier("torStatus")
+                    } else {
+                        Text(tor.label).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            .accessibilityIdentifier("torStatus")
+                    }
                 }
                 .padding(.leading, 60).padding(.bottom, 10)
             }
         }
-        .onChange(of: tor.status) { _, s in if case .starting = s {} else { connecting = false } }
+        .onChange(of: tor.status) { _, s in
+            // Just turned on here and failed: the reason in a toast (Android tor_unavailable).
+            if case .failed(let why) = s, connecting { Toast.shared.show(String(format: String(localized: "⚠ Tor unavailable — %@", bundle: AppLanguage.bundle), why)) }
+            if case .starting = s {} else { connecting = false }
+        }
         .fullScreenCover(isPresented: $connecting) {
             TorProgressModal(percent: { if case .starting(let p) = tor.status { return p }; return 0 }(), message: tor.stepText)
                 .presentationBackground(.clear)

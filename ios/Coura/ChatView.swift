@@ -932,7 +932,8 @@ struct MessageBubble: View {
                                    showValidity: l.type == "invite").padding(.vertical, 4)
                 } else {
                     // On my own (blue) bubble "See more" is white and bold: the blue would not show.
-                    FoldedText(text: linkified(message.text, sent: message.sent), key: message.text,
+                    // Nothing readable: Android's encrypted_placeholder.
+                    FoldedText(text: message.text.isEmpty ? AttributedString(String(localized: "🔒 Encrypted", bundle: AppLanguage.bundle)) : linkified(message.text, sent: message.sent), key: message.text,
                                font: roboto(MessageFontSize.size(settings.messageFontSize)),
                                color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue)
                     // The rest of a long text, from a server the sender chose: on a tap.
