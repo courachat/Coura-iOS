@@ -45,11 +45,19 @@ enum ChannelDms {
     }
     // Private messages not read yet on my side (Android channelDmUnread): a member's for the creator,
     // the creator's for a member.
+    // Kept until this channel's private messages change: the chats list asks for it at every redraw,
+    // and reading them means opening sealed data.
+    private static var unreadCache: [String: Int] = [:]
     static func unread(_ id: String) -> Int {
+        let k = AccountSpace.current.id + "|" + id
+        if let n = unreadCache[k] { return n }
         let creator = ChannelCreator.isMine(id)
-        return list(id).filter { $0.read == false && $0.isSystem != true && $0.deleted != true && $0.fromCreator != creator }.count
+        let n = list(id).filter { $0.read == false && $0.isSystem != true && $0.deleted != true && $0.fromCreator != creator }.count
+        unreadCache[k] = n
+        return n
     }
     static func save(_ id: String, _ l: [ChannelDm]) {
+        unreadCache[AccountSpace.current.id + "|" + id] = nil
         if let d = try? JSONEncoder().encode(l) { AccountSpace.current.defaults.set(d, forKey: key(id)) }
         NotificationCenter.default.post(name: .channelDmsChanged, object: id)
     }

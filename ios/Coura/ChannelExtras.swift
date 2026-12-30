@@ -20,9 +20,14 @@ enum ChannelPictures {
         }
     }
 
+    // Decoded once per file: the chats list draws them at every redraw.
+    private static var cache: [String: UIImage] = [:]
     static func image(_ c: ChannelRec?) -> UIImage? {
-        guard let u = c?.picture?.localURL, let d = try? Data(contentsOf: u) else { return nil }
-        return UIImage(data: d)
+        guard let u = c?.picture?.localURL else { return nil }
+        if let img = cache[u.path] { return img }
+        guard let d = try? Data(contentsOf: u), let img = UIImage(data: d) else { return nil }
+        cache[u.path] = img
+        return img
     }
 
     // The creator's new picture: uploaded, then meta republished with it.
