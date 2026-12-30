@@ -255,7 +255,7 @@ struct NewPollView: View {
                     }
                     let left = PollSpec.maxOptions - filled.count
                     if left > 0 {
-                        Text(String(format: String(localized: "You can add %lld more answers.", bundle: AppLanguage.bundle), left))
+                        Text(String(localized: "You can add \(left) more answers.", bundle: AppLanguage.bundle))
                             .font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                     }
                     }
@@ -785,7 +785,7 @@ struct PollResultsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(spec.question).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
                     HStack {
-                        Text(String(format: String(localized: "%lld voters", bundle: AppLanguage.bundle), total))
+                        Text(String(localized: "\(total) voters", bundle: AppLanguage.bundle))
                         Text("·")
                         (over ? Text("Poll closed") : Text("Open"))
                     }
@@ -859,7 +859,7 @@ struct PollResultsView: View {
         if pdf {
             let votes = rows.reduce(0) { $0 + $1.1.count }
             let status = over ? String(localized: "Poll closed", bundle: AppLanguage.bundle) : String(localized: "Open", bundle: AppLanguage.bundle)
-            let figures = String(format: String(localized: "%lld voters", bundle: AppLanguage.bundle), total) + " · " + String(votes)
+            let figures = String(localized: "\(total) voters", bundle: AppLanguage.bundle) + " · " + String(votes)
             let others = isAuthor ? counted.compactMap { $0.other ? $0.otherText : nil }.filter { !$0.isEmpty } : []
             export = ExportDoc(data: PollExport.pdf(spec: spec, source: source, status: status, figures: figures, voters: total,
                                                     total: total, rows: colored, otherTexts: others))

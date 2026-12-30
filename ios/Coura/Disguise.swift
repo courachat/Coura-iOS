@@ -424,7 +424,7 @@ struct TodoCoverView: View {
             }
             ProgressView(value: Double(pct), total: 100).tint(Color(hex: 0x027BFE))
             if overdue > 0 {
-                Text(String(format: String(localized: "%lld overdue tasks", bundle: AppLanguage.bundle), overdue))
+                Text(String(localized: "\(overdue) overdue tasks", bundle: AppLanguage.bundle))
                     .font(roboto(12, .medium)).foregroundStyle(Color(hex: 0xf85149))
             }
         }
