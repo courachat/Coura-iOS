@@ -98,8 +98,14 @@ final class ScreensTests: XCTestCase {
         // Three taps on the cover's title, then the code: COURA again.
         let title = any("disguiseTitle")
         if title.waitForExistence(timeout: 5) {
-            title.tap(); title.tap(); title.tap()
-            sleep(2)
+            // Three taps within 0.8 s each: by coordinate (no element lookup between them, which took
+            // too long on a busy machine), tried again until the code screen shows.
+            let spot = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            for _ in 0..<3 {
+                spot.tap(); spot.tap(); spot.tap()
+                if any("pin-1").waitForExistence(timeout: 3) { break }
+            }
+            sleep(1)
             shot("106-cover-unlock.png")
             if any("pin-1").waitForExistence(timeout: 5) { pin("1234") }
             sleep(1)
