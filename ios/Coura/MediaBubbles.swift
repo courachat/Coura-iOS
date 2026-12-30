@@ -513,15 +513,21 @@ struct AudioFileBubble: View {
                     ProgressView(value: live ? player.progress : 0).tint(fg).frame(height: 24)
                 }
                 Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
-                HStack(spacing: 2) {
-                    Spacer()
-                    Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
-                    if message.sent { Tick(status: message.status) }
+                if message.text.isEmpty {
+                    HStack(spacing: 2) {
+                        Spacer()
+                        Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                        if message.sent { Tick(status: message.status) }
+                    }
                 }
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
         .frame(minWidth: 220, maxWidth: 270)
+        // Its caption (Android AudioFileBubbleContent), the time after it.
+        if !message.text.isEmpty {
+            CaptionLine(message: message, fg: fg).frame(maxWidth: 270, alignment: .leading)
+        }
     }
 }
 
@@ -533,6 +539,8 @@ struct MediaBubble: View {
     var onOpen: () -> Void
     // A cell of an album: this size, no time over it (the album shows its own).
     var cell: CGSize? = nil
+    // With a caption the time goes under the picture, after the caption (Android).
+    var showTime = true
     @ObservedObject private var downloads = MediaDownloads.shared
     @State private var thumb: UIImage?
 
@@ -583,7 +591,7 @@ struct MediaBubble: View {
                 Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: 36, height: 36).foregroundStyle(.white)
                     .frame(width: 52, height: 52).background(Circle().fill(.black.opacity(0.45)))
             } }
-            if cell == nil {
+            if cell == nil && showTime {
                 HStack(spacing: 2) {
                     if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
                     Text(formatTimestamp(message.ts)).font(roboto(11))
@@ -775,5 +783,22 @@ struct MediaViewer: View {
             .padding(8)
             .accessibilityIdentifier("viewerClose")
         }
+    }
+}
+
+// A file's caption with the time and ticks at its end (Android CaptionWithMeta); its links open.
+struct CaptionLine: View {
+    let message: ChatStore.Message
+    let fg: Color
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            Text(linkified(message.text, sent: message.sent)).font(roboto(16)).foregroundStyle(fg.opacity(0.9))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 2) {
+                Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.6))
+                if message.sent { Tick(status: message.status) }
+            }
+        }
+        .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 6)
     }
 }

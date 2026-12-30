@@ -1015,12 +1015,10 @@ struct MessageBubble: View {
                 if album.count > 1 {
                     MediaGridBubble(msgs: album, onOpen: { m in onAlbumOpen?(m) }).padding(3)
                 } else {
-                    MediaBubble(message: message, file: f, onOpen: { onFile?() }).padding(3)
-                }
-                if !message.text.isEmpty {
-                    Text(message.text).font(roboto(MessageFontSize.size(settings.messageFontSize)))
-                        .foregroundStyle(message.sent ? .white : Palette.textWhite)
-                        .padding(.horizontal, 10).padding(.bottom, 6)
+                    MediaBubble(message: message, file: f, onOpen: { onFile?() }, showTime: message.text.isEmpty).padding(3)
+                    if !message.text.isEmpty {
+                        CaptionLine(message: message, fg: message.sent ? .white : Palette.textWhite).frame(maxWidth: 256, alignment: .leading)
+                    }
                 }
             case "audiofile":
                 AudioFileBubble(message: message, file: f, onDownload: { onFile?() })

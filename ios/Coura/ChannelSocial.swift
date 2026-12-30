@@ -254,7 +254,9 @@ enum ChannelSocial {
                 store.upsert(channelId, target)
             case "delete":
                 guard var target = store.comment(channelId, item["target"] as? String ?? ""),
-                      inner.pubkey == target.author || inner.pubkey == channelId else { continue }
+                      inner.pubkey == target.author || inner.pubkey == channelId
+                      // An administrator at that time deletes any comment too (Android adminAt).
+                      || ChannelStore.shared.channel(channelId)?.adminAt(inner.pubkey, Int64(inner.createdAt)) == true else { continue }
                 target.deleted = true; target.text = ""
                 store.upsert(channelId, target)
             default: break
