@@ -1987,3 +1987,4 @@
 "1 participant" = "1 participant";
 "1 vote" = "1 vote";
 "ctx.preview.sender" = "%1$@ : %2$@";
+"Error while saving" = "Erreur lors de l’enregistrement";

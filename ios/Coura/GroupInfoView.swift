@@ -192,7 +192,7 @@ struct GroupInfoView: View {
             picked = nil
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) { cropSource = img }
-                else { Toast.shared.show("⛔ Could not load the photo") }
+                else { Toast.shared.show("⛔ Loading error") }
             }
         }
         .fullScreenCover(isPresented: Binding(get: { cropSource != nil }, set: { if !$0 { cropSource = nil } })) {

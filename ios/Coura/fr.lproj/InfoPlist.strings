@@ -2,3 +2,4 @@
 "NSPhotoLibraryUsageDescription" = "COURA lit seulement les photos et vidéos que vous choisissez, pour les envoyer ou y trouver un QR code.";
 "NSMicrophoneUsageDescription" = "COURA utilise le micro pour les messages vocaux et les appels.";
 "NSFaceIDUsageDescription" = "COURA utilise Face ID pour déverrouiller l’app quand vous activez le verrouillage.";
+"NSPhotoLibraryAddUsageDescription" = "COURA ajoute à vos photos seulement ce que vous demandez d’enregistrer.";

@@ -201,15 +201,27 @@ struct GroupInviteSheet: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Text("Invite to the group").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
-                    (Text("Share this link or QR code to invite people to join") + Text(" — ") + Text("valid for 24h"))
+                    // "… to join <the group> — valid for 24h", its name in bold (Android).
+                    (Text("Share this link or QR code to invite people to join") + Text(" ")
+                        + Text(groups.group(groupId)?.name ?? "").foregroundColor(Palette.textWhite).bold()
+                        + Text(" — ") + Text("valid for 24h"))
                         .font(roboto(12)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6)
                     QrBox(link: link).scaleEffect(0.9).padding(.top, 4)
-                    Button { if let link, let img = renderQr(link) { shareItems = [img] } } label: {
-                        Label("Share QR", systemImage: "square.and.arrow.up").font(roboto(13)).foregroundStyle(Palette.textWhite)
-                            .padding(.horizontal, 14).frame(height: 36)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2))
+                    HStack(spacing: 10) {
+                        // The QR as an image in Photos (Android: saved to the gallery).
+                        Button { if let link, let img = renderQr(link) { PhotoSaver.save(img) } } label: {
+                            Label("Download", systemImage: "arrow.down.to.line").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                .padding(.horizontal, 14).frame(height: 36)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2))
+                        }
+                        .disabled(link == nil)
+                        Button { if let link, let img = renderQr(link) { shareItems = [img] } } label: {
+                            Label("Share QR", systemImage: "square.and.arrow.up").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                .padding(.horizontal, 14).frame(height: 36)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2))
+                        }
+                        .disabled(link == nil)
                     }
-                    .disabled(link == nil)
                     HStack {
                         Text("Require admin approval").font(roboto(14)).foregroundStyle(Palette.textWhite)
                         Spacer()
@@ -337,5 +349,19 @@ struct GroupAddRefusedView: View {
             // Open the conversation; the invitation shows there like any sent message.
             CallLinkSignals.shared.openChat = member
         }
+    }
+}
+
+// An image added to Photos, "✓ File saved" once there (Android saveNormal to the gallery).
+@MainActor
+enum PhotoSaver {
+    private final class Done: NSObject {
+        @objc func image(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
+            Task { @MainActor in Toast.shared.show(error == nil ? "✓ File saved" : "Error while saving") }
+        }
+    }
+    private static let done = Done()
+    static func save(_ image: UIImage) {
+        UIImageWriteToSavedPhotosAlbum(image, done, #selector(Done.image(_:didFinishSavingWithError:contextInfo:)), nil)
     }
 }
