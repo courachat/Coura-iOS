@@ -718,6 +718,12 @@ struct ChannelView: View {
     @State private var showInfo = false
     // Picked files waiting above the writing field (Android attachedUris).
     @State private var pending: [PendingFile] = []
+    // Selected posts (Android selectedIds) and what the bar opens.
+    @State private var selected: Set<String> = []
+    @State private var deleting = false
+    @State private var forwardTexts: [ForwardItem]?
+    @State private var shareItems: [Any]?
+    @State private var savingFiles: [Attachment]?
     @State private var postLang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
     @State private var postLangs: [String: String] = [:]
     @State private var langsSheet = false
@@ -736,10 +742,116 @@ struct ChannelView: View {
     var body: some View {
         decorated(main)
             .overlay { overlays }
+            .overlay {
+                if deleting {
+                    let c = store.channel(channelId)
+                    let chosen = (c?.posts ?? []).filter { selected.contains($0.id) }
+                    let me = c.map { ChannelSocial.me($0) } ?? channelId
+                    MessageDeleteDialog(allMine: (mine || staff) && !chosen.isEmpty && chosen.allSatisfy { mine || ($0.author ?? channelId) == me },
+                                        onForMe: { hideSelected() },
+                                        onForEveryone: {
+                                            let ids = selected
+                                            selected = []; deleting = false
+                                            for id in ids { Task { await ChannelCreator.deletePost(channelId, postId: id) } }
+                                        },
+                                        onCancel: { deleting = false })
+                }
+                if let files = savingFiles { SaveFilesSheet(files: files) { savingFiles = nil } }
+            }
+            .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
+                ForwardView(items: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
+            }
+            .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
+                if let shareItems { ActivityView(items: shareItems).presentationDetents([.medium, .large]) }
+            }
         .fullScreenCover(item: $viewer) { v in
             // A protected channel: nothing leaves, except for its creator.
             FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, feed: v.feed, title: v.title, onClose: { viewer = nil })
         }
+    }
+
+    // Gone from this phone only; the rows stay, so a later sync does not bring them back.
+    private func hideSelected() {
+        let ids = selected
+        selected = []; deleting = false
+        guard var ch = store.channel(channelId) else { return }
+        for i in ch.posts.indices where ids.contains(ch.posts[i].id) {
+            ch.posts[i].deleted = true
+            ch.posts[i].text = ""
+            for f in ch.posts[i].files { if let n = f.local { FileTransfer.remove(n) } }
+            ch.posts[i].files = []
+        }
+        store.upsert(ch)
+    }
+
+    // Android ChannelSelectionBar / MediaSelectionBar: nothing leaves a protected channel for a
+    // reader, a view-once or a voice message never leaves, a poll is never copied or forwarded.
+    private func postActions(_ c: ChannelRec?) -> [MessageSelectionBar.Action] {
+        let chosen = (c?.posts ?? []).filter { selected.contains($0.id) && !$0.deleted }.sorted { $0.ts < $1.ts }
+        let protected = !(mine || c?.protect != true)
+        let files = chosen.flatMap(\.files)
+        let hasViewOnce = files.contains { $0.viewOnce == true }
+        let hasPoll = chosen.contains { PollSpec.parse(json: $0.poll) != nil }
+        let pairs: [(text: String, file: Attachment?)] = chosen.flatMap { p -> [(text: String, file: Attachment?)] in
+            p.files.isEmpty ? [(p.shownText, nil)] : p.files.map { (p.shownText, Optional($0)) }
+        }
+        var list: [MessageSelectionBar.Action] = []
+        if !protected && !hasViewOnce && !hasPoll && !chosen.isEmpty && chosen.allSatisfy({ !$0.shownText.isEmpty }) {
+            list.append(.init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) {
+                UIPasteboard.general.string = chosen.map(\.shownText).joined(separator: "\n"); selected = []
+            })
+        }
+        if !protected && !hasViewOnce && !files.isEmpty && chosen.allSatisfy({ !$0.files.isEmpty }) && !files.contains(where: { $0.isVoice }) {
+            list.append(.init(id: "save", label: "Save", icon: "coura_save", rank: 2) {
+                let ready = files.filter { $0.localURL != nil }
+                if ready.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = ready }
+                selected = []
+            })
+        }
+        if !protected && !hasViewOnce && !hasPoll && !files.contains(where: { $0.isVoice })
+            && (chosen.contains { $0.files.isEmpty && !$0.shownText.isEmpty } || files.contains { $0.localURL != nil }) {
+            list.append(.init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) { shareItems = SelectionExport.shareable(pairs); selected = [] })
+            list.append(.init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) { forwardTexts = SelectionExport.forwardable(pairs); selected = [] })
+        }
+        list.append(.init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true })
+        guard chosen.count == 1, let p = chosen.first, let c else { return list }
+        let canPost = mine || staff
+        let me = ChannelSocial.me(c)
+        let own = (p.author ?? channelId) == me
+        let poll = PollSpec.parse(json: p.poll)
+        let open = poll.map { $0.closedAt == nil && ($0.endTime.map { $0 > Int64(TrustedClock.now) } ?? true) } ?? false
+        if canPost {
+            let pinnedNow = c.pinnedIds.contains(p.id)
+            list.append(.init(id: "pin", label: pinnedNow ? "Unpin" : "Pin", icon: pinnedNow ? "coura_pin_filled" : "coura_pin", rank: 3) {
+                selected = []
+                if pinnedNow { Task { await ChannelCreator.pinPost(channelId, postId: p.id, pinned: false) } } else { pinAsk = p.id }
+            })
+            let pollEditable = poll != nil && (c.multiLang == true || !polls.votes("ch:" + channelId, p.id).contains(where: { !$0.choices.isEmpty || $0.other }))
+            if own && (poll == nil || pollEditable) {
+                list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) { selected = []; editingPost = p })
+            }
+            if !c.isRoom {
+                list.append(.init(id: "comments", label: p.commentsClosed == true ? "Open comments" : "Close comments", icon: "mo_forum", rank: 9) {
+                    selected = []
+                    Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) }
+                })
+            }
+        }
+        if let spec = poll, open {
+            if spec.revote && polls.votes("ch:" + channelId, p.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                    selected = []
+                    Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
+                })
+            }
+            if canPost && own {
+                list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 8) {
+                    selected = []
+                    Task { await ChannelCreator.closePoll(channelId, postId: p.id) }
+                })
+            }
+        }
+        return list
     }
 
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
@@ -760,6 +872,9 @@ struct ChannelView: View {
     private var main: some View {
         let c = store.channel(channelId)
         return VStack(spacing: 0) {
+            if !selected.isEmpty {
+                MessageSelectionBar(count: selected.count, actions: postActions(c), onClose: { selected = [] })
+            } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
@@ -792,6 +907,7 @@ struct ChannelView: View {
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+            }
             Divider().overlay(Palette.border)
             if mine { ChannelRequestsBanner(channelId: channelId) }
             // Closed (Android ChannelScreens: closed first, then refused).
@@ -1154,8 +1270,15 @@ struct ChannelView: View {
             }
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
             .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
+            .overlay(RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue.opacity(selected.contains(p.id) ? 0.2 : 0)).allowsHitTesting(false))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !selected.isEmpty else { return }
+                if selected.contains(p.id) { selected.remove(p.id) } else { selected.insert(p.id) }
+            }
             .onLongPressGesture(minimumDuration: 0.4) {
-                if mine || (staff && p.author == c.memberPk) { postMenu = p } else { readerMenu = p }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if selected.isEmpty { selected.insert(p.id) }
             }
             HStack(spacing: 8) {
                 ChannelReactionRow(channel: c, post: p)
