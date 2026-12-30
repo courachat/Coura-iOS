@@ -628,7 +628,8 @@ struct GroupChatView: View {
                                   pollVotes: m.poll == nil ? [] : PollStore.shared.votes("g:" + groupId, m.id),
                                   onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) },
                                   album: albumMsgs.map(chatMessage),
-                                  onAlbumOpen: selected.isEmpty ? { cm in if let gm = albumMsgs.first(where: { $0.id == cm.id }) { openFile(gm) } } : nil)
+                                  onAlbumOpen: selected.isEmpty ? { cm in if let gm = albumMsgs.first(where: { $0.id == cm.id }) { openFile(gm) } } : nil,
+                                  selected: isSelected)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(m.sent ? "groupBubbleSent" : "groupBubbleReceived")
                 }

@@ -349,7 +349,7 @@ struct ChatView: View {
                               myId: account.couraId, peerFallback: peerId,
                               pollVotes: m.poll == nil ? [] : polls.votes("c:" + peerId, m.id),
                               onPollVote: { c, o, t in vote(m, choices: c, other: o, otherText: t) },
-                              album: album, onAlbumOpen: selected.isEmpty ? { openFile($0) } : nil)
+                              album: album, onAlbumOpen: selected.isEmpty ? { openFile($0) } : nil, selected: isSelected)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(m.sent ? "bubbleSent" : "bubbleReceived")
             }
@@ -903,6 +903,7 @@ struct MessageBubble: View {
     // An album: every message of it, shown as one grid; a cell's tap opens that one.
     var album: [ChatStore.Message] = []
     var onAlbumOpen: ((ChatStore.Message) -> Void)? = nil
+    var selected = false
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
@@ -985,6 +986,14 @@ struct MessageBubble: View {
                         BubbleTail(sent: message.sent).fill(message.sent ? (bubbleColor ?? Palette.bubbleSent) : Palette.bubbleReceived)
                             .frame(width: g.size.width, height: g.size.height)
                     }
+                }
+            }
+            // Selected: the blue check in the bubble's corner (Android).
+            .overlay(alignment: .bottomTrailing) {
+                if selected {
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 20, height: 20).background(Circle().fill(Color(hex: 0x2563eb))).padding(4)
+                        .allowsHitTesting(false)
                 }
             }
             // Same maximum width as Android's bubbles (305 dp).

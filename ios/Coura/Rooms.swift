@@ -292,7 +292,7 @@ struct RoomView: View {
                               pollVotes: p.poll == nil ? [] : roomVotes(p.id),
                               onPollVote: { ch, o, t in Task { await ChannelSocial.vote(channelId, post: p.id, choices: ch, other: o, otherText: t) } },
                               album: album(p),
-                              onAlbumOpen: selected.isEmpty ? { cm in if let i = album(p).firstIndex(where: { $0.id == cm.id }) { open(p, i) } } : nil)
+                              onAlbumOpen: selected.isEmpty ? { cm in if let i = album(p).firstIndex(where: { $0.id == cm.id }) { open(p, i) } } : nil, selected: isSelected)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(mine ? "roomBubbleSent" : "roomBubbleReceived")
             }

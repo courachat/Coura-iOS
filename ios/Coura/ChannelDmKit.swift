@@ -432,7 +432,7 @@ struct ChannelDmChat: View {
                               },
                               pinnedMark: pinned.contains(d.id),
                               onFile: selected.isEmpty ? { open(d) } : nil,
-                              myId: creatorSide ? channelId : member, peerFallback: creatorSide ? member : channelId)
+                              myId: creatorSide ? channelId : member, peerFallback: creatorSide ? member : channelId, selected: isSelected)
             }
             .padding(.vertical, 2)
             .background(isSelected ? Palette.accentBlue.opacity(0.2) : highlight == d.id ? Palette.accentBlue.opacity(0.16) : .clear)
