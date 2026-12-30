@@ -280,6 +280,8 @@ struct RegenerateIdDialog: View {
             account.store.eraseAll()
             do {
                 try await account.open(withCode: Account.newRecoveryCode())
+                // The channels' backup moves to the new key; the old code no longer reveals them (§9).
+                if let newSk = account.privateKey() { await ChannelBackup.move(oldSk: sk, newSk: newSk) }
                 account.showRegeneratedCode = true
             } catch {
                 working = false

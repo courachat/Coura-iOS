@@ -27,7 +27,7 @@ enum ChannelDmKit {
         }
         // Member → creator: wrapped with the pseudonym and the hybrid key, sealed to the channel from
         // a throwaway key, under the week's inbox tag.
-        guard c.joinState == "member", c.allowDm != false, let pq = prefs.data(forKey: "coura.channelPq." + id),
+        guard c.joinState == "member", c.allowDm != false, let pq = Sealed.fromDefaults(prefs.data(forKey: "coura.channelPq." + id)),
               let key = c.keys.max(by: { $0.g < $1.g }), let ck = try? couraChannelContentKeys(contentKey: key.key),
               let w = try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: t, publishedAt: t,
                                             convKey: pq, tag: "dm", expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { return nil }

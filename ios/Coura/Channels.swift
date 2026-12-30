@@ -690,6 +690,8 @@ struct ChannelView: View {
     @State private var draft = ""
     @State private var sharing: String?
     @State private var postMenu: ChannelPost?
+    // A reader's long press: react, or delete the post for me only (Android hidePostLocally).
+    @State private var readerMenu: ChannelPost?
     @State private var pinAsk: String?
     @State private var deleteAsk: String?
     @State private var reacting: ChannelPost?
@@ -1007,6 +1009,22 @@ struct ChannelView: View {
                 }
             }
         }
+        if let p = readerMenu {
+            let canReact = p.poll == nil && (c?.reactionsOpen ?? true) && c?.joinState == "member"
+            DropdownMenuView(items: (canReact ? [("react", "Reactions")] : []) + [("hide", "Delete for me")],
+                             onClose: { readerMenu = nil }) { id in
+                readerMenu = nil
+                if id == "react" { reacting = p }
+                // Gone from this device only; the row stays, so a later sync does not bring it back.
+                if id == "hide", var ch = store.channel(channelId), let i = ch.posts.firstIndex(where: { $0.id == p.id }) {
+                    ch.posts[i].deleted = true
+                    ch.posts[i].text = ""
+                    for f in ch.posts[i].files { if let n = f.local { FileTransfer.remove(n) } }
+                    ch.posts[i].files = []
+                    store.upsert(ch)
+                }
+            }
+        }
         if let id = pinAsk {
             PinDurationDialog(title: "How long should this post stay pinned?", onDismiss: { pinAsk = nil }) { dur in
                 pinAsk = nil
@@ -1118,7 +1136,7 @@ struct ChannelView: View {
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
             .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
             .onLongPressGesture(minimumDuration: 0.4) {
-                if mine || (staff && p.author == c.memberPk) { postMenu = p } else if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" { reacting = p }
+                if mine || (staff && p.author == c.memberPk) { postMenu = p } else { readerMenu = p }
             }
             HStack(spacing: 8) {
                 ChannelReactionRow(channel: c, post: p)

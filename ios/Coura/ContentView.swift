@@ -331,6 +331,8 @@ struct SessionRunner: ViewModifier {
                     }
                     // Recovered on another device since it came here: it leaves this one.
                     if await ActiveDevice.sync(account: account, chats: chats, groups: groups, floor: floor) { return }
+                    // The account's channels kept on the relays, and read back after a recovery (§9).
+                    await ChannelBackup.tick(account: account)
                     // Instructions; one whose message is not here yet waits for it (this side was
                     // offline), a few rounds at most.
                     pendingControls = (pendingControls + inbox.takeControls().map { ($0, 0) }).compactMap { c, tries in
