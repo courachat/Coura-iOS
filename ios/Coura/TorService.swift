@@ -244,20 +244,23 @@ struct TorRow: View {
                           isOn: Binding(get: { on }, set: { v in on = v; tor.setEnabled(v); connecting = v && tor.status != .active }))
                 .accessibilityIdentifier("torRow")
             if on {
+                // Android's "Status" row under the switch: its value on the right (connected, failed in
+                // red, starting with its progress). No latency probe here: it would not go through Tor.
                 HStack(spacing: 8) {
+                    Text("Status").font(roboto(17)).foregroundStyle(Palette.textWhite)
+                    Spacer()
                     if case .starting(let p) = tor.status {
-                        ProgressView(value: Double(p), total: 100).tint(Palette.appAccent).frame(width: 80)
+                        ProgressView(value: Double(p), total: 100).tint(Palette.appAccent).frame(width: 60)
                     }
-                    // Failed: "Connection failed" in red (Android tor_status_failed); the reason was toasted.
                     if case .failed = tor.status {
-                        Text("Connection failed").font(roboto(13, .semibold)).foregroundStyle(Palette.danger)
+                        Text("Connection failed").font(roboto(14, .semibold)).foregroundStyle(Palette.danger)
                             .accessibilityIdentifier("torStatus")
                     } else {
-                        Text(tor.label).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                        Text(tor.label).font(roboto(14, .semibold)).foregroundStyle(Palette.textMuted).lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityIdentifier("torStatus")
                     }
                 }
-                .padding(.leading, 60).padding(.bottom, 10)
+                .padding(.leading, 58).padding(.trailing, 16).padding(.vertical, 13)
             }
         }
         .onChange(of: tor.status) { _, s in
