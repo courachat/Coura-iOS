@@ -131,6 +131,19 @@ enum ChannelSocial {
         return r.sent
     }
 
+    // My own comment changed, within the edit window (Android editComment, "comment_edit").
+    static func editComment(_ channelId: String, _ cm: ChannelComment, text: String) async -> Bool {
+        guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == cm.postId }),
+              cm.author == me(c), !cm.deleted else { return false }
+        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        guard !clean.isEmpty, Int64(TrustedClock.now * 1000) - cm.ts * 1000 < Reactions.editWindowMs else { return false }
+        let t = max(ChannelEngine.now(), (cm.editedAt ?? cm.ts) + 1)
+        guard let r = await publishOnPost(c, post: p, item: ["t": "comment_edit", "target": cm.id, "text": clean], at: t), r.sent else { return false }
+        var changed = cm; changed.text = clean; changed.editedAt = t
+        ChannelSocialStore.shared.upsert(channelId, changed)
+        return true
+    }
+
     // Its author, the channel or an administrator deletes a comment.
     static func deleteComment(_ channelId: String, _ cm: ChannelComment) async {
         guard let c = ChannelStore.shared.channel(channelId), let p = c.posts.first(where: { $0.id == cm.postId }) else { return }
@@ -288,6 +301,8 @@ struct ChannelCommentsView: View {
     @State private var draft = ""
     @State private var replyTo: ChannelComment?
     @State private var deleteAsk: ChannelComment?
+    @State private var menuFor: ChannelComment?
+    @State private var editing: ChannelComment?
     // The optional name (§5.5), kept out of the way: one small line, a thin field once tapped.
     @State private var commentName = ""
     @State private var editingName = false
@@ -347,6 +362,15 @@ struct ChannelCommentsView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                if let e = editing {
+                    HStack {
+                        (Text(Image(systemName: "pencil")) + Text(" ") + Text("Edit")).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                        Text(e.text).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                        Spacer()
+                        Button { editing = nil; draft = "" } label: { Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(Palette.textMuted) }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 6)
+                }
                 if let r = replyTo {
                     HStack {
                         (Text(Image(systemName: "arrowshape.turn.up.left")) + Text(" " + authorName(r, c))).font(roboto(12)).foregroundStyle(Palette.textMuted)
@@ -364,6 +388,11 @@ struct ChannelCommentsView: View {
                     Button {
                         let text = draft, reply = replyTo?.id, name = commentName.trimmingCharacters(in: .whitespaces)
                         draft = ""; replyTo = nil
+                        if let e = editing {
+                            editing = nil
+                            Task { if !(await ChannelSocial.editComment(channelId, e, text: text)) { Toast.shared.show("Upload failed") } }
+                            return
+                        }
                         Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply, name: name.isEmpty ? nil : name)) { Toast.shared.show("⚠ Unstable connection — try again") } }
                     } label: {
                         SendGlyph().fill(.white).frame(width: 18, height: 18).frame(width: 44, height: 44).background(Circle().fill(Palette.appAccent))
@@ -385,7 +414,30 @@ struct ChannelCommentsView: View {
                     Task { await ChannelSocial.deleteComment(channelId, d) }
                 }
             }
+            if let cm = menuFor, let c = store.channel(channelId) {
+                DropdownMenuView(items: commentMenu(cm, c), danger: ["delete", "block"], onClose: { menuFor = nil }) { id in
+                    menuFor = nil
+                    switch id {
+                    case "edit": replyTo = nil; editing = cm; draft = cm.text
+                    case "delete": Task { await ChannelSocial.deleteComment(channelId, cm) }
+                    case "block": Task { await ChannelCreator.block(channelId, member: cm.author); await ChannelSocial.sync(channelId) }
+                    default: break
+                    }
+                }
+            }
         }
+    }
+
+    // Android's comment menu: Edit my own within the edit window; Delete mine, or any for the
+    // creator and administrators; Block a reader (the creator, never the channel or an administrator).
+    private func commentMenu(_ cm: ChannelComment, _ c: ChannelRec) -> [(String, String)] {
+        let isCreator = ChannelCreator.isMine(channelId), isAdmin = ChannelCreator.isStaff(c)
+        let mineComment = cm.author == ChannelSocial.me(c)
+        var items: [(String, String)] = []
+        if mineComment && !cm.deleted && Int64(TrustedClock.now * 1000) - cm.ts * 1000 < Reactions.editWindowMs { items.append(("edit", "Edit")) }
+        if mineComment || isCreator || isAdmin { items.append(("delete", "Delete")) }
+        if isCreator && cm.author != channelId && !(c.admins ?? []).contains(where: { $0.pk == cm.author && $0.until == nil }) { items.append(("block", "Block")) }
+        return items
     }
 
     private func replies(_ top: ChannelComment, _ all: [ChannelComment]) -> [ChannelComment] {
@@ -417,8 +469,9 @@ struct ChannelCommentsView: View {
         }
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.4) {
-            guard let c else { return }
-            if cm.author == ChannelSocial.me(c) || ChannelCreator.isMine(channelId) { deleteAsk = cm }
+            guard let c, !commentMenu(cm, c).isEmpty else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            menuFor = cm
         }
     }
 }
