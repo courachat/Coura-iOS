@@ -735,6 +735,8 @@ struct ChannelView: View {
     @State private var searching = false
     @State private var query = ""
     @State private var channelMatch = 0
+    @State private var showMemberDm = false
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject private var searchMark = ChatSearchHighlight.shared
     @State private var editingPost: ChannelPost?
     @State private var page: String?
@@ -1034,21 +1036,50 @@ struct ChannelView: View {
             }
             .background(ChatBackground().ignoresSafeArea())
             // The creator and administrators write here (Android ChatInputBar "Post…"), with files and polls.
-            if staff {
+            if staff && c?.closedByMe != true {
                 // As Android's ChatInputBar for the creator and administrators: files, camera, voice,
                 // view-once, polls (in the + sheet), and the post's language when multilingual.
                 if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
                 HStack(alignment: .bottom, spacing: 0) {
                     if c?.multiLang == true {
+                        // The post's languages (Android Translate icon), the number of versions once there are several.
                         Button { langsSheet = true } label: {
-                            Text(postLang.uppercased()).font(roboto(12, .bold)).foregroundStyle(postLangs.isEmpty ? Palette.textMuted : Palette.appAccent)
-                                .frame(width: 34, height: 48)
+                            Image(systemName: "translate").font(.system(size: 19))
+                                .foregroundStyle(postLangs.isEmpty ? Palette.textMuted.opacity(0.6) : Palette.accentBlue)
+                                .frame(width: 36, height: 48)
+                                .overlay(alignment: .topTrailing) {
+                                    if !postLangs.isEmpty {
+                                        Text("\(postLangs.count + 1)").font(roboto(10, .bold)).foregroundStyle(.white)
+                                            .frame(minWidth: 16, minHeight: 16).background(Circle().fill(Palette.accentBlue)).offset(x: 2, y: 6)
+                                    }
+                                }
                         }
                         .padding(.leading, 4)
                     }
                     InputBar(text: $draft, onSend: postText, onAttach: { attaching = true }, onCamera: { showCamera = true },
                              onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, placeholder: "Post…")
                 }
+            } else if let c, !c.isRoom, c.allowDm == true, ["member", "pending"].contains(c.joinState), c.closedByMe != true {
+                // A subscriber who may write: the wide button to the creator (Android DmWideButton).
+                let unread = ChannelDms.unread(channelId)
+                Button { showMemberDm = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "envelope").font(.system(size: 17))
+                        Text((c.dmLabel ?? "").isEmpty ? (isOfficialChannel(channelId) ? String(localized: "Write to the team", bundle: AppLanguage.bundle)
+                                                                                  : String(localized: "Write to the creator", bundle: AppLanguage.bundle)) : (c.dmLabel ?? ""))
+                            .font(roboto(15, .semibold))
+                        if unread > 0 {
+                            Text(unread > 99 ? "99+" : "\(unread)").font(roboto(11, .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Palette.accentBlue))
+                        }
+                    }
+                    .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
+                    .frame(maxWidth: .infinity).padding(.vertical, 13)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .accessibilityIdentifier("channelWriteCreator")
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -1062,6 +1093,7 @@ struct ChannelView: View {
         }
         .navigationDestination(item: $commentsFor) { pid in ChannelCommentsView(channelId: channelId, postId: pid) }
         .navigationDestination(isPresented: $showInbox) { ChannelInboxView(channelId: channelId) }
+        .navigationDestination(isPresented: $showMemberDm) { TeamChatView(channelId: channelId) }
         .navigationDestination(isPresented: $showMembers) { ChannelMembersView(channelId: channelId) }
         .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $postLang, versions: $postLangs) }
         // Editing a post: its text and, in a multilingual channel, its other-language versions (Android EditPostDialog).
