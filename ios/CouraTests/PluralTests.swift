@@ -28,5 +28,7 @@ final class PluralTests: XCTestCase {
         XCTAssertEqual(String(localized: "\(n1) voters", bundle: en, locale: loc), "1 voter")
         XCTAssertEqual(String(localized: "\(n2) voters", bundle: en, locale: loc), "2 voters")
         XCTAssertEqual(String(localized: "\(overdue) overdue tasks", bundle: en, locale: loc), "1 overdue task")
+        XCTAssertEqual(String(localized: "\(n1) photos", bundle: en, locale: loc), "1 photo")
+        XCTAssertEqual(String(localized: "\(n2) photos", bundle: en, locale: loc), "2 photos")
     }
 }

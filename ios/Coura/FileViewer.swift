@@ -7,6 +7,10 @@ struct ViewerState: Identifiable {
     let id = UUID()
     let items: [ChatStore.Message]
     let index: Int
+    // A photo of an album: the album first opens as a vertical list (Android's first level), its
+    // author's name over it.
+    var feed = false
+    var title = ""
 }
 
 // A file of a conversation, full screen inside COURA (Android FileViewer / CouraFileViewer /
@@ -18,16 +22,32 @@ struct FileViewer: View {
     let items: [ChatStore.Message]
     @State var index: Int
     var canExport = true
+    var feed = false
+    var title = ""
     var onForward: ((ChatStore.Message) -> Void)? = nil
     var onDelete: ((ChatStore.Message) -> Void)? = nil
     let onClose: () -> Void
     @State private var menu = false
+    // The vertical list shown (first level); the carousel is the second.
+    @State private var feedShown: Bool?
     @State private var saving: [Attachment]?
     @State private var sharing: URL?
 
     private var current: ChatStore.Message? { items.indices.contains(index) ? items[index] : items.first }
 
     var body: some View {
+        if feedShown ?? feed {
+            AlbumFeed(items: items, start: index, title: title, canExport: canExport,
+                      onOpen: { i in index = i; feedShown = false }, onClose: onClose)
+        } else {
+            carousel
+        }
+    }
+
+    // Back from the carousel: to the list when it came from it, else closed.
+    private func back() { if feed { feedShown = true } else { onClose() } }
+
+    private var carousel: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             TabView(selection: $index) {
@@ -53,7 +73,7 @@ struct FileViewer: View {
 
     private var header: some View {
         HStack(spacing: 0) {
-            Button(action: onClose) {
+            Button(action: back) {
                 Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 48, height: 48)
             }
             .accessibilityIdentifier("viewerClose")
@@ -140,6 +160,116 @@ struct FileViewer: View {
         if FileManager.default.fileExists(atPath: out.path) { return out }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return (try? FileManager.default.copyItem(at: url, to: out)) != nil ? out : url
+    }
+}
+
+// An album's first level (Android MediaVerticalFeedViewer): its photos and videos full width, one
+// under the other; a tap opens the carousel there. Top bar: back, the author and "N photos", Save
+// (the one on screen) and ⋮ with Save; nothing to save when nothing may leave.
+private struct AlbumFeed: View {
+    let items: [ChatStore.Message]
+    let start: Int
+    let title: String
+    let canExport: Bool
+    let onOpen: (Int) -> Void
+    let onClose: () -> Void
+    @State private var visible: Set<Int> = []
+    @State private var menu = false
+    @State private var saving: [Attachment]?
+
+    private var current: Int { visible.min() ?? start }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(items.indices, id: \.self) { i in
+                            AlbumFeedRow(message: items[i])
+                                .id(i)
+                                .contentShape(Rectangle())
+                                .onTapGesture { onOpen(i) }
+                                .onAppear { visible.insert(i) }
+                                .onDisappear { visible.remove(i) }
+                        }
+                    }
+                    .padding(.top, 60)
+                }
+                .onAppear { proxy.scrollTo(start, anchor: .top) }
+            }
+            HStack(spacing: 0) {
+                Button(action: onClose) {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("feedClose")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(roboto(15, .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(String(localized: "\(items.count) photos", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer(minLength: 8)
+                if canExport {
+                    // Hidden while the menu is open, kept in place so ⋮ does not move (Android).
+                    Button { save() } label: {
+                        Image("coura_save").renderingMode(.template).resizable().scaledToFit().frame(width: 22, height: 22)
+                            .foregroundStyle(.white).frame(width: 48, height: 48)
+                    }
+                    .opacity(menu ? 0 : 1).disabled(menu)
+                    Button { menu = true } label: {
+                        Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(.white).frame(width: 48, height: 48)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+            if menu {
+                DropdownMenuView(items: [(id: "save", label: "Save")], top: 56, onClose: { menu = false }) { _ in
+                    menu = false
+                    save()
+                }
+            }
+            if let files = saving { SaveFilesSheet(files: files) { saving = nil } }
+        }
+    }
+
+    private func save() {
+        guard items.indices.contains(current), let f = items[current].file else { return }
+        saving = [f]
+    }
+}
+
+// One photo or video of the list, full width at its own shape; a video shows its first image and ▶.
+private struct AlbumFeedRow: View {
+    let message: ChatStore.Message
+    @State private var image: UIImage?
+    var body: some View {
+        let f = message.file
+        let isVideo = f?.kind == "video"
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
+            } else {
+                Image(systemName: "photo").font(.system(size: 44)).foregroundStyle(.white.opacity(0.5))
+                    .frame(maxWidth: .infinity).frame(height: 300)
+            }
+            if isVideo {
+                Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(.white)
+                    .frame(width: 56, height: 56).background(Circle().fill(Color.black.opacity(0.38)))
+            }
+        }
+        .task(id: f?.local) {
+            guard let url = f?.localURL, FileManager.default.fileExists(atPath: url.path) else { return }
+            image = await Task.detached { () -> UIImage? in
+                if isVideo {
+                    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                    gen.appliesPreferredTrackTransform = true
+                    gen.maximumSize = CGSize(width: 1400, height: 1400)
+                    return (try? gen.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
+                }
+                return UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 1400, height: 1400))
+            }.value
+        }
     }
 }
 

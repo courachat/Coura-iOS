@@ -294,7 +294,7 @@ struct ChatView: View {
             }
         }
         .fullScreenCover(item: $viewer) { v in
-            FileViewer(items: v.items, index: v.index,
+            FileViewer(items: v.items, index: v.index, feed: v.feed, title: v.title,
                        onForward: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { forwardTexts = [ForwardItem(text: m.text, file: m.file)] } },
                        onDelete: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { selected = [m.id]; deleting = true } },
                        onClose: { viewer = nil })
@@ -411,7 +411,8 @@ struct ChatView: View {
         if f.kind == "audio" { return }
         // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
         let album = f.kind == "image" || f.kind == "video" ? albumOf(m, in: chats.conversation(peerId)?.messages ?? []).filter { $0.file?.viewOnce != true } : []
-        viewer = ViewerState(items: album.isEmpty ? [m] : album, index: album.firstIndex { $0.id == m.id } ?? 0)
+        if f.kind == "video" || album.isEmpty { viewer = ViewerState(items: [m], index: 0); return }
+        viewer = ViewerState(items: album, index: album.firstIndex { $0.id == m.id } ?? 0, feed: f.kind == "image", title: replyAuthor(m))
     }
 
     // Android's rules for the bar: Copy for texts, Share and Forward too; Edit for one recent text

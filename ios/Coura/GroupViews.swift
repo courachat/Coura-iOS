@@ -353,7 +353,7 @@ struct GroupChatView: View {
             if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") { discardViewOnce() } }
         }
         .fullScreenCover(item: $viewer) { v in
-            FileViewer(items: v.items, index: v.index,
+            FileViewer(items: v.items, index: v.index, feed: v.feed, title: v.title,
                        onForward: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { forwardTexts = [ForwardItem(text: m.text, file: m.file)] } },
                        onDelete: { m in viewer = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { selected = [m.id]; deleting = true } },
                        onClose: { viewer = nil })
@@ -661,8 +661,9 @@ struct GroupChatView: View {
         // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
         let msgs = groups.group(groupId)?.messages ?? []
         let albumMsgs = f.kind == "image" || f.kind == "video" ? album(m, msgs).filter { $0.file?.viewOnce != true } : []
-        let list = (albumMsgs.isEmpty ? [m] : albumMsgs).map(chatMessage)
-        viewer = ViewerState(items: list, index: list.firstIndex { $0.id == m.id } ?? 0)
+        if f.kind == "video" || albumMsgs.isEmpty { viewer = ViewerState(items: [chatMessage(m)], index: 0); return }
+        let list = albumMsgs.map(chatMessage)
+        viewer = ViewerState(items: list, index: list.firstIndex { $0.id == m.id } ?? 0, feed: f.kind == "image", title: author(m))
     }
 
     private func discardViewOnce() {

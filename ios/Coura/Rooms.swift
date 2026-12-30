@@ -169,7 +169,7 @@ struct RoomView: View {
         }
         .fullScreenCover(item: $viewer) { v in
             // Nothing leaves a room (§15): no save, share or forward.
-            FileViewer(items: v.items, index: v.index, canExport: false, onClose: { viewer = nil })
+            FileViewer(items: v.items, index: v.index, canExport: false, feed: v.feed, title: v.title, onClose: { viewer = nil })
         }
         .fullScreenCover(item: $viewOnceOpen) { s in
             ViewOnceView(url: s.url, kind: s.kind) { ChannelViewOnce.closed(channelId, s); viewOnceOpen = nil }
@@ -335,7 +335,9 @@ struct RoomView: View {
         let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
         guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
         let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
-        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0)
+        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0) }
+        let who = author(p) == me ? String(localized: "You", bundle: AppLanguage.bundle) : nameOf(author(p))
+        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0, feed: true, title: who)
     }
 
     // Several photos or videos of one message: its album (Android's grid), each with its own id.

@@ -731,7 +731,7 @@ struct ChannelView: View {
             .overlay { overlays }
         .fullScreenCover(item: $viewer) { v in
             // A protected channel: nothing leaves, except for its creator.
-            FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, onClose: { viewer = nil })
+            FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, feed: v.feed, title: v.title, onClose: { viewer = nil })
         }
     }
 
@@ -1313,7 +1313,8 @@ struct ChannelView: View {
         let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
         guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
         let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
-        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0)
+        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0) }
+        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0, feed: true, title: store.channel(channelId)?.name ?? "")
     }
 }
 
