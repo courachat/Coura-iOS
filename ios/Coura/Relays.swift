@@ -17,7 +17,26 @@ final class RelayPool {
     // A channel lives on its own relays (CHANNELS §3.5); nil: the user's.
     private let only: [String]?
     init(relays: [String]? = nil) { only = relays }
-    private var targets: [String] { only ?? RelaySettings.active }
+    private var targets: [String] { only.map(Self.usable) ?? RelaySettings.active }
+
+    // Relays measured to refuse COURA messages (web of trust, NIP-05 or payment for writes), or down
+    // (Android UNUSABLE_RELAYS): never used when they come from someone else (a channel's or a
+    // group's list). Nor an unencrypted ws:// outside an onion address: anyone on the way would see
+    // and could alter the traffic. Nothing left: the COURA relays.
+    static let unusable: Set<String> = [
+        "wss://nostr.bitcoiner.social", "wss://offchain.pub", "wss://nostr.wine", "wss://nostr.land",
+        "wss://nostr.einundzwanzig.space", "wss://nostr-pub.wellorder.net", "wss://relay.damus.io", "wss://nostr.oxtr.dev",
+    ]
+    static func usable(_ list: [String]) -> [String] {
+        let kept = list.filter { r in
+            let u = r.trimmingCharacters(in: .whitespaces).lowercased()
+            let bare = u.hasSuffix("/") ? String(u.dropLast()) : u
+            if unusable.contains(bare) { return false }
+            if u.hasPrefix("ws://") { return URL(string: u)?.host?.hasSuffix(".onion") == true }
+            return u.hasPrefix("wss://")
+        }
+        return kept.isEmpty ? defaultRelays : kept
+    }
 
     // Sends an event to every relay and counts those answering OK true, waiting at most `timeout`
     // seconds per relay. One short-lived connection per relay for now.
