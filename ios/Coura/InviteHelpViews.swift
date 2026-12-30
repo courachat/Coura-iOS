@@ -5,6 +5,7 @@ import SwiftUI
 struct InviteFriendView: View {
     @EnvironmentObject var account: Account
     @State private var showQr = false
+    @State private var oneTimeShare: String?
     private let downloadLink = "https://courachat.org/install"
 
     var body: some View {
@@ -25,15 +26,24 @@ struct InviteFriendView: View {
 
             InfoSectionTitle(text: "How to invite")
             InfoCard {
-                ShareLink(item: "Hey! Join me on COURA, a secure and private messenger.\nGet the app: \(downloadLink)") {
+                ShareLink(item: String(localized: "Hey! Join me on COURA, a secure and private messenger.\nGet the app: \(downloadLink)", bundle: AppLanguage.bundle)) {
                     InviteRow(icon: "coura_save", title: "Just the app", subtitle: "No ID or link.")
                 }
                 .buttonStyle(.plain)
-                ShareLink(item: "Hey! Join me on COURA, a secure and private messenger.\nGet the app: \(downloadLink)\nThen add me with my ID: \(account.couraId ?? "")") {
+                ShareLink(item: String(localized: "Hey! Join me on COURA, a secure and private messenger.\nGet the app: \(downloadLink)\nThen add me with my ID: \(account.couraId ?? "")", bundle: AppLanguage.bundle)) {
                     InviteRow(icon: "mi_badge", title: "With my ID", subtitle: "Anyone with your ID can message you.")
                 }
                 .buttonStyle(.plain)
-                InviteRow(icon: "mi_link", title: "With a one-time link", subtitle: "Valid 24 h, for one person.")
+                // A new one-time link each time, shared with the download link (Android createShared).
+                Button {
+                    guard let link = LinkEngine.shared.sharedInvite()?.link else {
+                        Toast.shared.show("⚠ Couldn't create the invitation link"); return
+                    }
+                    oneTimeShare = String(localized: "Hey! Join me on COURA, a secure and private messenger.\nGet the app: \(downloadLink)\nThen open this link to add me (valid 24 h): \(link)", bundle: AppLanguage.bundle)
+                } label: {
+                    InviteRow(icon: "mi_link", title: "With a one-time link", subtitle: "Valid 24 h, for one person.")
+                }
+                .buttonStyle(.plain)
             }
             InfoSectionTitle(text: "In person")
             InfoCard {
@@ -60,6 +70,9 @@ struct InviteFriendView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: Binding(get: { oneTimeShare != nil }, set: { if !$0 { oneTimeShare = nil } })) {
+            if let oneTimeShare { ActivityView(items: [oneTimeShare]).presentationDetents([.medium, .large]) }
         }
     }
 }
