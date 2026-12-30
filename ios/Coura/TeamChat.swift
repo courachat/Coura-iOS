@@ -43,6 +43,12 @@ enum ChannelDms {
         guard let d = AccountSpace.current.defaults.data(forKey: key(id)) else { return [] }
         return (try? JSONDecoder().decode([ChannelDm].self, from: d)) ?? []
     }
+    // Private messages not read yet on my side (Android channelDmUnread): a member's for the creator,
+    // the creator's for a member.
+    static func unread(_ id: String) -> Int {
+        let creator = ChannelCreator.isMine(id)
+        return list(id).filter { $0.read == false && $0.isSystem != true && $0.deleted != true && $0.fromCreator != creator }.count
+    }
     static func save(_ id: String, _ l: [ChannelDm]) {
         if let d = try? JSONEncoder().encode(l) { AccountSpace.current.defaults.set(d, forKey: key(id)) }
         NotificationCenter.default.post(name: .channelDmsChanged, object: id)

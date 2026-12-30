@@ -80,7 +80,8 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Locked chats never count in the badge.
                 BottomNav(active: tab, unread: chats.conversations.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count
-                          + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count,
+                          + groups.groups.filter { $0.unread > 0 && !lock.isLocked($0.id) }.count
+                          + ChannelStore.shared.channels.filter { ($0.unread + ChannelDms.unread($0.id)) > 0 && !lock.isLocked($0.id) }.count,
                           missed: callLog.entries.filter { $0.missed && !$0.outgoing && $0.seen != true && !lock.isLocked($0.peerId) }.count) {
                     tab = $0
                     // Opening the Calls tab clears its badge (Android markAllMissedCallsSeen).
@@ -274,6 +275,10 @@ struct MainView: View {
         case "profile": path.append(.profile)
         case "settings": path.append(.settings)
         case "new_group": path.append(.newGroup)
+        case "new_channel": path.append(.newChannel)
+        case "new_room": path.append(.newRoom)
+        // Android clearCallLog: the whole history at once.
+        case "clear_calls": callLog.reset()
         case "add_contact": showAddContact = true
         // Set by hand: leaves "System".
         case "theme": settings.themeMode = scheme == .dark ? .light : .dark
@@ -293,6 +298,17 @@ struct AppHeader: View {
     @Environment(\.colorScheme) private var scheme
     // Display mode (Appearance): compact puts my photo on the left instead of "COURA".
     @AppStorage(DisplayMode.key) private var compact = false
+    @ObservedObject private var photos = ProfilePhotos.shared
+    // Three taps on "COURA" within 0.8 s each, or a long press on my photo in compact mode: back to
+    // the disguise screen when the disguise is on (Android onEnterDisguise).
+    @State private var taps = 0
+    @State private var lastTap = Date.distantPast
+
+    private func enterDisguise() {
+        guard Disguise.shared.kind != nil else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Disguise.shared.backToCover()
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -300,12 +316,21 @@ struct AppHeader: View {
                 ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 36, photoKey: ProfilePhotos.myKey)
                     .padding(.leading, 4)
                     .onTapGesture(perform: onProfile)
+                    .onLongPressGesture(minimumDuration: 0.5) { enterDisguise() }
                     .accessibilityIdentifier("headerAvatar")
             } else {
                 Text("COURA")
                     .font(roboto(23, .heavy))
                     .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
                     .padding(.leading, 5)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard Disguise.shared.kind != nil else { return }
+                        let now = Date()
+                        taps = now.timeIntervalSince(lastTap) < 0.8 ? taps + 1 : 1
+                        lastTap = now
+                        if taps >= 3 { taps = 0; enterDisguise() }
+                    }
             }
             TorBadge(onTap: onOpenTor)
             Spacer()
@@ -313,10 +338,14 @@ struct AppHeader: View {
             // My avatar in normal display mode: initials in a thin ring; a tap opens My profile.
             if !compact {
                 ZStack {
-                    Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
-                    Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
-                        .font(roboto(28 / 2.4, .bold))
-                        .foregroundStyle(Palette.textWhite)
+                    if let img = photos.image(ProfilePhotos.myKey) {
+                        Image(uiImage: img).resizable().scaledToFill().frame(width: 28, height: 28).clipShape(Circle())
+                    } else {
+                        Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
+                        Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
+                            .font(roboto(28 / 2.4, .bold))
+                            .foregroundStyle(Palette.textWhite)
+                    }
                 }
                 .frame(width: 28, height: 28)
                 .frame(width: 48, height: 48)
@@ -538,7 +567,7 @@ struct ConversationList: View {
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityIdentifier("group-\(g.name)")
                             case .channel(let ch):
-                                ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread),
+                                ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread + ChannelDms.unread(ch.id)),
                                                 preview: channelPreview(ch), ts: ch.lastActivity * 1000, muted: ch.muted,
                                                 pinned: ch.listPinned ?? false, isSelected: selected.contains(ch.id), selectionMode: !selected.isEmpty,
                                                 unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id), roomEndsAt: ch.endsAt,
