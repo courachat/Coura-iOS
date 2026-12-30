@@ -189,6 +189,10 @@ struct NewPollView: View {
     @State private var endsAt: Date?
     @State private var pickingEnd = false
     @State private var loaded = false
+    // Photos or videos (Android PollMedia): the question's, and each answer's by its field.
+    @State private var qMedia: PollPick?
+    @State private var optMedia: [Int: PollPick] = [:]
+    @State private var uploading = false
 
     private var filled: [String] { answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     private var ready: Bool {
@@ -204,10 +208,11 @@ struct NewPollView: View {
                 }
                 Text(LocalizedStringKey(initial != nil ? "Edit the poll" : "New poll")).font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
                 Spacer()
-                Button { if ready { onSend(build()) } } label: {
-                    Text(LocalizedStringKey(initial != nil ? "Save" : "Send")).font(roboto(16, .semibold)).foregroundStyle(ready ? Palette.appAccent : Palette.textMuted).padding(.horizontal, 12)
+                Button { if ready && !uploading { send() } } label: {
+                    if uploading { ProgressView().tint(Palette.appAccent).padding(.horizontal, 12) }
+                    else { Text(LocalizedStringKey(initial != nil ? "Save" : "Send")).font(roboto(16, .semibold)).foregroundStyle(ready ? Palette.appAccent : Palette.textMuted).padding(.horizontal, 12) }
                 }
-                .disabled(!ready)
+                .disabled(!ready || uploading)
                 .accessibilityIdentifier("pollSend")
             }
             .padding(.horizontal, 4).padding(.vertical, 6)
@@ -217,7 +222,10 @@ struct NewPollView: View {
                     topNotes
                     Group {
                     section("Question")
-                    field($question, "Ask a question", PollSpec.maxQuestion, multiline: true).accessibilityIdentifier("pollQuestion")
+                    HStack(alignment: .center, spacing: 4) {
+                        field($question, "Ask a question", PollSpec.maxQuestion, multiline: true).accessibilityIdentifier("pollQuestion")
+                        PollAttachSlot(pick: $qMedia, enabled: !lockMain)
+                    }
                     field($description, "Add a description (optional)", PollSpec.maxDescription, multiline: true).padding(.top, 8)
                     section("Answers").padding(.top, 20)
                     if quiz { Text("Tap the circle of the right answer.").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.bottom, 6) }
@@ -241,6 +249,7 @@ struct NewPollView: View {
                                 }
                             }), String(format: String(localized: "Answer %lld", bundle: AppLanguage.bundle), i + 1), PollSpec.maxOption, multiline: false)
                             .accessibilityIdentifier("pollAnswer\(i)")
+                            PollAttachSlot(pick: Binding(get: { optMedia[i] }, set: { optMedia[i] = $0 }), enabled: !lockMain)
                         }
                         .padding(.vertical, 4)
                     }
@@ -316,9 +325,38 @@ struct NewPollView: View {
         other = p.other; hideNames = p.hideNames
         endsAt = p.endsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
         langDrafts = p.langs.mapValues { PollLangDraft(text: $0, writtenFor: p.options) }
+        qMedia = p.media.map { .remote($0) }
+        for i in p.options.indices { if let m = p.optionMedia(i) { optMedia[i] = .remote(m) } }
     }
 
-    private func build() -> PollSpec {
+    // Photos and videos picked here go up first, then the poll leaves with their links.
+    private func send() {
+        let picks = [qMedia].compactMap { $0 } + optMedia.values
+        guard picks.contains(where: { if case .local = $0 { return true }; return false }) else { onSend(build()); return }
+        guard let sk = AccountSpace.current.privateKey() else { return }
+        uploading = true
+        Task {
+            var q: PollMediaRef? = nil
+            if let p = qMedia {
+                guard let r = await PollMediaStore.shared.upload(p, accountSk: sk) else { failed(); return }
+                q = r
+            }
+            var opts: [Int: PollMediaRef] = [:]
+            for (i, p) in optMedia {
+                guard let r = await PollMediaStore.shared.upload(p, accountSk: sk) else { failed(); return }
+                opts[i] = r
+            }
+            uploading = false
+            onSend(build(question: q, options: opts))
+        }
+    }
+
+    private func failed() {
+        uploading = false
+        Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle))
+    }
+
+    private func build(question qm: PollMediaRef? = nil, options om: [Int: PollMediaRef]? = nil) -> PollSpec {
         let idx = quizAnswer.flatMap { qa -> Int? in
             let t = answers[qa].trimmingCharacters(in: .whitespacesAndNewlines)
             return filled.firstIndex(of: t)
@@ -328,7 +366,23 @@ struct NewPollView: View {
                         multi: multi && !quiz, revote: revote && !quiz, shuffle: shuffle, quiz: quiz ? idx : nil,
                         explanation: quiz ? explanation.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                         other: other && !quiz, hideNames: !showHideNames || hideNames,
-                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) }, closedAt: initial?.closedAt, extra: extraOut)
+                        endsAt: endsAt.map { Int64($0.timeIntervalSince1970) }, closedAt: initial?.closedAt, extra: withMedia(extraOut, qm, om))
+    }
+
+    // The question's and the answers' media, by the answers kept (empty fields dropped).
+    private func withMedia(_ base: [String: Any], _ qm: PollMediaRef?, _ om: [Int: PollMediaRef]?) -> [String: Any] {
+        var e = base
+        e["m"] = nil; e["om"] = nil
+        let question: PollMediaRef? = qm ?? { if case .remote(let r) = qMedia { return r }; return nil }()
+        if let question { e["m"] = question.dict }
+        let kept = answers.indices.filter { !answers[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let list: [Any] = kept.map { i -> Any in
+            if let r = om?[i] { return r.dict }
+            if case .remote(let r) = optMedia[i] { return r.dict }
+            return NSNull()
+        }
+        if list.contains(where: { !($0 is NSNull) }) { e["om"] = list }
+        return e
     }
 
     // The languages written here when the conversation is multilingual; otherwise what is kept.
@@ -528,6 +582,7 @@ struct PollCard: View {
     @State private var otherPicked = false
     @State private var otherDraft = ""
     @State private var askOther = false
+    @State private var viewing: PollMediaRef?
 
     var body: some View {
         let ink: Color = onBubble ? .white : Palette.textWhite
@@ -541,6 +596,13 @@ struct PollCard: View {
         let total = counted.count
         let canVote = !over && !laterMember && (mine == nil || spec.revote)
         VStack(alignment: .leading, spacing: 0) {
+            // The question's photo or video, above it (Android PollMediaPicture, banner).
+            if let m = spec.media {
+                let ratio = m.w > 0 && m.h > 0 ? min(max(CGFloat(m.w) / CGFloat(m.h), 0.75), 2) : 1.6
+                PollMediaPicture(pick: .remote(m)).frame(maxWidth: .infinity).aspectRatio(ratio, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 10)).padding(.bottom, 8)
+                    .contentShape(Rectangle()).onTapGesture { viewing = m }
+            }
             Text(spec.question).font(roboto(17, .bold)).foregroundStyle(ink)
             if !spec.description.isEmpty { Text(spec.description).font(roboto(14)).foregroundStyle(ink.opacity(0.85)).padding(.top, 4) }
             Text(kindText).font(roboto(12)).foregroundStyle(inkMuted).padding(.top, 4)
@@ -551,7 +613,7 @@ struct PollCard: View {
                 ForEach(order, id: \.self) { i in
                     let selected = picked.contains(i) || (mine?.choices.contains(i) ?? false) && picked.isEmpty && !spec.multi
                     let right: Bool? = spec.quiz != nil && showResults ? (i == spec.quiz ? true : (selected ? false : nil)) : nil
-                    row(spec.options[i], count: counted.filter { $0.choices.contains(i) }.count, total: total, selected: selected || (spec.multi && picked.contains(i)),
+                    row(spec.options[i], media: spec.optionMedia(i), count: counted.filter { $0.choices.contains(i) }.count, total: total, selected: selected || (spec.multi && picked.contains(i)),
                         right: right, showResults: showResults, ink: ink, inkMuted: inkMuted, accent: accent, over: over) {
                         guard canVote else { return }
                         if spec.multi { if picked.contains(i) { picked.remove(i) } else { picked.insert(i) } }
@@ -598,6 +660,9 @@ struct PollCard: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .onAppear { if let mine, spec.multi { picked = Set(mine.choices); otherPicked = mine.other; otherDraft = mine.otherText ?? "" } }
+        .fullScreenCover(item: Binding(get: { viewing.map { PollViewing(ref: $0) } }, set: { viewing = $0?.ref })) { v in
+            PollMediaFullScreen(ref: v.ref) { viewing = nil }
+        }
         .sheet(isPresented: $seeVotes) {
             PollResultsView(spec: spec, counted: votes.filter { !$0.choices.isEmpty || $0.other }, showVoters: canSeeVoters && !spec.hideNames, isAuthor: isAuthor, voterName: voterName)
         }
@@ -624,7 +689,7 @@ struct PollCard: View {
         return parts.joined(separator: " · ")
     }
 
-    private func row(_ label: String, count: Int, total: Int, selected: Bool, right: Bool?, showResults: Bool,
+    private func row(_ label: String, media: PollMediaRef? = nil, count: Int, total: Int, selected: Bool, right: Bool?, showResults: Bool,
                      ink: Color, inkMuted: Color, accent: Color, over: Bool, tap: @escaping () -> Void) -> some View {
         let pct = total > 0 ? Double(count) / Double(total) : 0
         let tint: Color = right == true ? Color(hex: 0x16A34A) : right == false ? Palette.danger : accent
@@ -636,6 +701,12 @@ struct PollCard: View {
                     if selected { Image("mi_check").renderingMode(.template).resizable().frame(width: 15, height: 15).foregroundStyle(onBubble && right == nil ? Palette.bubbleSent : .white) }
                 }
                 .frame(width: 22, height: 22)
+                // An answer's photo or video, a small square before its text; a tap shows it.
+                if let media {
+                    PollMediaPicture(pick: .remote(media), playSize: 12).frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .onTapGesture { viewing = media }
+                }
                 Text(label).font(roboto(15)).foregroundStyle(ink).frame(maxWidth: .infinity, alignment: .leading)
                 if showResults { Text("\(Int(pct * 100)) % · \(count)").font(roboto(13)).foregroundStyle(inkMuted) }
             }
@@ -801,3 +872,5 @@ struct PollResultsView: View {
         }
     }
 }
+
+private struct PollViewing: Identifiable { let ref: PollMediaRef; var id: String { ref.url } }

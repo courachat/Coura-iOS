@@ -43,7 +43,8 @@ struct MainView: View {
                         BarIcon(asset: "ic_delete_trash", id: "sel-delete") { confirmContactDelete = true }
                     }
                 } else {
-                    AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true }, onProfile: { path.append(.profile) })
+                    AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true }, onProfile: { path.append(.profile) },
+                              onOpenTor: { path.append(.network) })
                 }
                 if searching && tab == "chats" { SearchPill(text: $query) }
                 if searching && tab == "contacts" { SearchPill(text: $query, placeholder: "Search contacts…") }
@@ -267,6 +268,7 @@ struct AppHeader: View {
     var onSearch: () -> Void = {}
     var onMenu: () -> Void = {}
     var onProfile: () -> Void = {}
+    var onOpenTor: () -> Void = {}
     @EnvironmentObject var account: Account
     @Environment(\.colorScheme) private var scheme
     // Display mode (Appearance): compact puts my photo on the left instead of "COURA".
@@ -285,6 +287,7 @@ struct AppHeader: View {
                     .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
                     .padding(.leading, 5)
             }
+            TorBadge(onTap: onOpenTor)
             Spacer()
             if showSearch { IconButton(systemName: "magnifyingglass", action: onSearch).accessibilityIdentifier("search") }
             // My avatar in normal display mode: initials in a thin ring; a tap opens My profile.
@@ -308,6 +311,30 @@ struct AppHeader: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Palette.bgDark)
+    }
+}
+
+// Tor's state next to the app's name, only while Tor is chosen (Android TorBadge): connected
+// (normal), starting (pulsing), failed (red: nothing goes out then). A tap opens Network & servers.
+struct TorBadge: View {
+    let onTap: () -> Void
+    @ObservedObject private var tor = TorService.shared
+    @State private var dim = false
+    var body: some View {
+        if TorService.enabled {
+            let failed: Bool = { if case .failed = tor.status { return true }; return false }()
+            let starting: Bool = { if case .starting = tor.status { return true }; return false }()
+            Image("coura_tor").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 22, height: 22)
+                .foregroundStyle(failed ? Palette.danger : Palette.textMuted)
+                .opacity(starting && dim ? 0.35 : 1)
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
+                .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true } }
+                .accessibilityLabel(Text(tor.label))
+                .accessibilityIdentifier("torBadge")
+        }
     }
 }
 

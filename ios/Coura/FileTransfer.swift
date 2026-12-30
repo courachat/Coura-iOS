@@ -28,6 +28,24 @@ enum FileTransfer {
         return (initial.fileKey, body)
     }
 
+    // Encrypts `data` with a given key (Android sealStreamWithKeyToFile): a video poll's first frame
+    // goes under the video's own key.
+    static func seal(_ data: Data, key: Data) throws -> Data {
+        let initial = try couraFileEncryptorNew(key: key, chunkSize: UInt32(chunkSize))
+        var stream = initial.header.serialized
+        if data.isEmpty {
+            stream.append(try initial.encryptor.sealChunk(plaintext: Data(), isLast: true))
+        } else {
+            var offset = 0
+            while offset < data.count {
+                let end = min(offset + chunkSize, data.count)
+                stream.append(try initial.encryptor.sealChunk(plaintext: data.subdata(in: offset..<end), isLast: end == data.count))
+                offset = end
+            }
+        }
+        return Data(("{\"data\":\"" + stream.base64EncodedString() + "\"}").utf8)
+    }
+
     // Opens a downloaded body ({"data":…}, or the bare stream) with the message's key.
     static func open(_ body: Data, key: Data) throws -> Data {
         var stream = body
