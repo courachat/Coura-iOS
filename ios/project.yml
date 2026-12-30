@@ -49,6 +49,12 @@ targets:
           - CFBundleURLName: org.courachat.coura
             CFBundleURLSchemes: [coura]
         NSMicrophoneUsageDescription: COURA uses the microphone for voice messages and calls.
+        # COURA's relay as an onion service, used in Tor mode (Android NostrRelayManager.onionFor):
+        # ws:// there is encrypted and authenticated end to end by Tor. Only this one address.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            6kjpws7g7ydlypyrsp5yegf6vguduknxiugppwqskfbdvqvnkbjforyd.onion:
+              NSExceptionAllowsInsecureHTTPLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.courachat.coura

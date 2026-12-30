@@ -27,6 +27,14 @@ final class RelayPool {
         "wss://nostr.bitcoiner.social", "wss://offchain.pub", "wss://nostr.wine", "wss://nostr.land",
         "wss://nostr.einundzwanzig.space", "wss://nostr-pub.wellorder.net", "wss://relay.damus.io", "wss://nostr.oxtr.dev",
     ]
+    // COURA's relay as an onion service (Android NostrRelayManager.onionFor), while Tor is connected.
+    static let couraOnion = "ws://6kjpws7g7ydlypyrsp5yegf6vguduknxiugppwqskfbdvqvnkbjforyd.onion"
+    static func onion(_ relay: String) -> String? {
+        let u = relay.trimmingCharacters(in: .whitespaces).lowercased()
+        guard TorService.enabled, !Net.blocked, u == "wss://relay.courachat.org" || u == "wss://relay.courachat.org/" else { return nil }
+        return couraOnion
+    }
+
     static func usable(_ list: [String]) -> [String] {
         let kept = list.filter { r in
             let u = r.trimmingCharacters(in: .whitespaces).lowercased()
@@ -51,6 +59,8 @@ final class RelayPool {
             for relay in self.targets {
                 group.addTask {
                     var pow: Int?
+                    // Tor on: COURA's relay through its onion address first, the usual one after.
+                    if let onion = Self.onion(relay), await self.publishOne(relay: onion, text: text, eventId: eventId, timeout: timeout, powAsked: &pow) { return true }
                     if await self.publishOne(relay: relay, text: text, eventId: eventId, timeout: timeout, powAsked: &pow) { return true }
                     guard let bits = pow, bits > 0, bits <= 24, let remake, let again = remake(UInt8(bits)),
                           let againId = again["id"] as? String,
@@ -122,7 +132,13 @@ extension RelayPool {
         let targets = self.targets
         let (lists, answered) = await withTaskGroup(of: ([[String: Any]], Bool).self) { group in
             for relay in targets {
-                group.addTask { await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout) }
+                group.addTask {
+                    if let onion = Self.onion(relay) {
+                        let r = await self.queryOne(relay: onion, text: text, subId: String(subId), timeout: timeout)
+                        if r.1 { return r }
+                    }
+                    return await self.queryOne(relay: relay, text: text, subId: String(subId), timeout: timeout)
+                }
             }
             var all: [[String: Any]] = []
             var count = 0
