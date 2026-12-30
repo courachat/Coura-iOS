@@ -361,14 +361,14 @@ struct ChannelDmChat: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker(onDone: { d, n, m in showCamera = false; sendFile(d, name: n, mime: m) }, onCancel: { showCamera = false }).ignoresSafeArea()
         }
         .fullScreenCover(item: $viewer) { v in
-            FileViewer(items: v.items, index: v.index, onClose: { viewer = nil })
+            FileViewer(items: v.items, index: v.index, title: v.title, onClose: { viewer = nil })
         }
         .onReceive(NotificationCenter.default.publisher(for: .channelDmsChanged)) { n in
             if let id = n.object as? String, id == channelId { reload() }
@@ -486,7 +486,7 @@ struct ChannelDmChat: View {
     private func open(_ d: ChannelDm) {
         guard let f = d.files?.first else { return }
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {
-            if f.kind != "audio" { viewer = ViewerState(items: [asMessage(d)], index: 0) }
+            if f.kind != "audio" { viewer = ViewerState(items: [asMessage(d)], index: 0, title: author(d)) }
             return
         }
         let cid = channelId, did = d.id

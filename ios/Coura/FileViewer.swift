@@ -30,6 +30,8 @@ struct FileViewer: View {
     @State private var menu = false
     // The vertical list shown (first level); the carousel is the second.
     @State private var feedShown: Bool?
+    // A tap on a photo hides the header, another shows it again (Android controlsVisible).
+    @State private var controls = true
     @State private var saving: [Attachment]?
     @State private var sharing: URL?
 
@@ -57,7 +59,7 @@ struct FileViewer: View {
             }
             .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
             .ignoresSafeArea(edges: .bottom)
-            header
+            if controls { header }
             if menu, let m = current {
                 DropdownMenuView(items: menuItems(m), top: 56, danger: ["delete"], onClose: { menu = false }) { id in
                     menu = false
@@ -78,12 +80,23 @@ struct FileViewer: View {
             }
             .accessibilityIdentifier("viewerClose")
             VStack(alignment: .leading, spacing: 1) {
-                Text(current?.file?.name ?? "").font(roboto(16, .semibold)).foregroundStyle(.white).lineLimit(1)
+                // Who sent it (Android): "You" or their name; the file's name when nobody is given.
+                Text(title.isEmpty ? (current?.file?.name ?? "") : title).font(roboto(15, .semibold)).foregroundStyle(.white).lineLimit(1)
                 if let m = current {
-                    Text(dayLabelText(m.ts) + " · " + timeText(m.ts)).font(roboto(12)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    Text(dayLabelText(m.ts) + " · " + timeText(m.ts) + (items.count > 1 ? " · \(index + 1)/\(items.count)" : ""))
+                        .font(roboto(12)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
+            // Save at hand (Android), hidden while the menu is open so ⋮ does not move.
+            if let m = current, menuItems(m).contains(where: { $0.id == "save" }) {
+                Button { act("save", m) } label: {
+                    Image("coura_save").renderingMode(.template).resizable().scaledToFit().frame(width: 22, height: 22)
+                        .foregroundStyle(.white).frame(width: 48, height: 48)
+                }
+                .opacity(menu ? 0 : 1).disabled(menu)
+                .accessibilityIdentifier("viewerSave")
+            }
             if let m = current, !menuItems(m).isEmpty {
                 Button { menu = true } label: {
                     Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20, weight: .medium))
@@ -126,7 +139,7 @@ struct FileViewer: View {
     @ViewBuilder private func page(_ m: ChatStore.Message) -> some View {
         if let f = m.file, let url = f.localURL, FileManager.default.fileExists(atPath: url.path) {
             switch f.kind {
-            case "image": ZoomableImage(url: url)
+            case "image": ZoomableImage(url: url, onTap: { withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() } })
             case "video": VideoPage(url: url)
             default:
                 let named = Self.namedCopy(url, name: f.name)
@@ -276,6 +289,7 @@ private struct AlbumFeedRow: View {
 // A photo that zooms with two fingers and a double tap.
 private struct ZoomableImage: View {
     let url: URL
+    var onTap: () -> Void = {}
     @State private var image: UIImage?
     @State private var zoom: CGFloat = 1
     @State private var last: CGFloat = 1
@@ -287,6 +301,7 @@ private struct ZoomableImage: View {
                         .onChanged { zoom = max(1, last * $0) }
                         .onEnded { _ in last = zoom; if zoom < 1.05 { withAnimation { zoom = 1; last = 1 } } })
                     .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5; last = zoom } }
+                    .onTapGesture(count: 1) { onTap() }
             } else {
                 ProgressView().tint(.white)
             }

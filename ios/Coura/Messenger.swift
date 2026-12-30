@@ -44,6 +44,10 @@ enum Messenger {
 
     static func resolve(_ alias: String, relays: RelayPool, strict: Bool = false) async throws -> String {
         if let pinned = AccountSpace.current.defaults.string(forKey: "coura.pin." + alias.uppercased()) { return pinned }
+        // The key found for this ID before (Android keyManager.getCachedPubkey): an ID derives from
+        // its key, so it never changes; another key claiming the ID later is never reached.
+        let cacheKey = "coura.peerKey." + alias.uppercased()
+        if let known = AccountSpace.current.defaults.string(forKey: cacheKey) { return known }
         let filter: [String: Any] = ["kinds": [Publisher.kindDirectory], "#d": [alias], "limit": 5]
         var r = await relays.queryCounted(filter)
         // Nothing while some relays refused or stayed silent (rate limits right after the app
@@ -66,7 +70,10 @@ enum Messenger {
             return ((e["created_at"] as? Int) ?? 0, pub)
         }
         guard let best = verified.max(by: { $0.0 < $1.0 }) else { throw Failure.idNotFound }
-        if strict && Set(verified.map(\.1)).count > 1 { throw Failure.ambiguous }
+        // Several authenticated keys for one ID: refused rather than risk the wrong person (Android
+        // AliasCollisionException, on every lookup).
+        if Set(verified.map { $0.1 }).count > 1 { throw Failure.ambiguous }
+        AccountSpace.current.defaults.set(best.1, forKey: cacheKey)
         return best.1
     }
 
@@ -124,7 +131,13 @@ enum Messenger {
     static func forget(_ alias: String) async { await peerCache.forget(alias) }
 
     static func peer(_ alias: String, relays: RelayPool) async throws -> Peer {
-        try await peerCache.lookup(alias) { try await fetchPeer(alias, relays: relays) }
+        do {
+            return try await peerCache.lookup(alias) { try await fetchPeer(alias, relays: relays) }
+        } catch Failure.ambiguous {
+            // A send to an ID several accounts claim: said, nothing goes (Android send_ambiguous_id).
+            await MainActor.run { Toast.shared.show("⚠ Several accounts match this ID — check the security fingerprint before going on") }
+            throw Failure.ambiguous
+        }
     }
 
     // A text encrypted for an ID by its Signal session: "SIG3.<3|1>.<base64>" (3 carries the

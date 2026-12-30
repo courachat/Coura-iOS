@@ -323,9 +323,36 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
+// 1 GB per file at most (Android FileTransferManager.MAX_FILE_SIZE). Files over it are left out as
+// they are picked, and one toast counts them ("N files too large — 1 GB maximum").
+@MainActor
+enum FileLimit {
+    static let max = 1 << 30
+    private static var refused = 0
+    // A file from Files: within the limit, else counted.
+    static func fits(_ url: URL) -> Bool {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        if size <= max { return true }
+        refuse()
+        return false
+    }
+    static func refuse() {
+        refused += 1
+        // One toast for the whole pick: shown shortly after the last file left out.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard refused > 0 else { return }
+            let n = refused
+            refused = 0
+            Toast.shared.show(String(localized: "\(n) files too large — 1 GB maximum", bundle: AppLanguage.bundle))
+        }
+    }
+}
+
 // A photo or a video from the gallery, as data with a name and type.
 func loadPicked(_ item: PhotosPickerItem) async -> (Data, String, String)? {
     guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
+    if data.count > FileLimit.max { await FileLimit.refuse(); return nil }
     let type = item.supportedContentTypes.first
     let isVideo = type?.conforms(to: .movie) == true
     let mime = type?.preferredMIMEType ?? (isVideo ? "video/mp4" : "image/jpeg")

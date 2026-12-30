@@ -258,7 +258,7 @@ struct ChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
@@ -413,7 +413,7 @@ struct ChatView: View {
         if f.kind == "audio" { return }
         // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
         let album = f.kind == "image" || f.kind == "video" ? albumOf(m, in: chats.conversation(peerId)?.messages ?? []).filter { $0.file?.viewOnce != true } : []
-        if f.kind == "video" || album.isEmpty { viewer = ViewerState(items: [m], index: 0); return }
+        if f.kind == "video" || album.isEmpty { viewer = ViewerState(items: [m], index: 0, title: replyAuthor(m)); return }
         viewer = ViewerState(items: album, index: album.firstIndex { $0.id == m.id } ?? 0, feed: f.kind == "image", title: replyAuthor(m))
     }
 

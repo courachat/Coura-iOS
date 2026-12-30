@@ -334,10 +334,10 @@ struct RoomView: View {
     private func viewerFor(_ p: ChannelPost, _ i: Int) -> ViewerState {
         let page = { (k: Int) in ChatStore.Message(id: p.id + "-\(k)", text: "", ts: p.ts * 1000, sent: author(p) == me, status: "sent", file: p.files[k]) }
         let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
-        guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
-        let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
-        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0) }
         let who = author(p) == me ? String(localized: "You", bundle: AppLanguage.bundle) : nameOf(author(p))
+        guard media(i) else { return ViewerState(items: [page(i)], index: 0, title: who) }
+        let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
+        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0, title: who) }
         return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0, feed: true, title: who)
     }
 
@@ -364,7 +364,7 @@ struct RoomView: View {
         for u in urls {
             let scoped = u.startAccessingSecurityScopedResource()
             defer { if scoped { u.stopAccessingSecurityScopedResource() } }
-            if let d = try? Data(contentsOf: u) { loaded.append((d, u.lastPathComponent, FileSender.mime(for: u))) }
+            if FileLimit.fits(u), let d = try? Data(contentsOf: u) { loaded.append((d, u.lastPathComponent, FileSender.mime(for: u))) }
         }
         Task { await upload(loaded, caption: "") }
     }

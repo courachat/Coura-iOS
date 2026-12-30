@@ -1285,7 +1285,7 @@ struct ChannelView: View {
             for u in urls {
                 let scoped = u.startAccessingSecurityScopedResource()
                 defer { if scoped { u.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: u),
+                guard FileLimit.fits(u), let data = try? Data(contentsOf: u),
                       let a = await FileSender.prepare(data, name: u.lastPathComponent, mime: FileSender.mime(for: u), id: UUID().uuidString.lowercased(), original: true),
                       let up = await FileSender.upload(a, accountSk: sk) else { continue }
                 files.append(up)
@@ -1317,10 +1317,11 @@ struct ChannelView: View {
     private func viewerFor(_ p: ChannelPost, _ i: Int) -> ViewerState {
         let page = { (k: Int) in ChatStore.Message(id: p.id + "-\(k)", text: "", ts: p.ts * 1000, sent: mine, status: "sent", file: p.files[k]) }
         let media = { (k: Int) in p.files[k].kind == "image" || p.files[k].kind == "video" }
-        guard media(i) else { return ViewerState(items: [page(i)], index: 0) }
+        let who = store.channel(channelId)?.name ?? ""
+        guard media(i) else { return ViewerState(items: [page(i)], index: 0, title: who) }
         let ks = p.files.indices.filter { media($0) && p.files[$0].viewOnce != true && p.files[$0].localURL != nil }
-        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0) }
-        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0, feed: true, title: store.channel(channelId)?.name ?? "")
+        if p.files[i].kind == "video" || ks.count < 2 { return ViewerState(items: [page(i)], index: 0, title: who) }
+        return ViewerState(items: ks.map(page), index: ks.firstIndex(of: i) ?? 0, feed: true, title: who)
     }
 }
 

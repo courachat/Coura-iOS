@@ -327,7 +327,7 @@ struct GroupChatView: View {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
+                if FileLimit.fits(url), let d = try? Data(contentsOf: url) { sendFile(d, name: url.lastPathComponent, mime: FileSender.mime(for: url), original: true) }
             }
         }
         .fullScreenCover(isPresented: $showCamera) {
@@ -665,7 +665,7 @@ struct GroupChatView: View {
         // Photos and videos of an album are swiped through; anything else shows alone, inside COURA.
         let msgs = groups.group(groupId)?.messages ?? []
         let albumMsgs = f.kind == "image" || f.kind == "video" ? album(m, msgs).filter { $0.file?.viewOnce != true } : []
-        if f.kind == "video" || albumMsgs.isEmpty { viewer = ViewerState(items: [chatMessage(m)], index: 0); return }
+        if f.kind == "video" || albumMsgs.isEmpty { viewer = ViewerState(items: [chatMessage(m)], index: 0, title: author(m)); return }
         let list = albumMsgs.map(chatMessage)
         viewer = ViewerState(items: list, index: list.firstIndex { $0.id == m.id } ?? 0, feed: f.kind == "image", title: author(m))
     }
