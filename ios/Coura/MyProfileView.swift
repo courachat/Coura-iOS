@@ -138,12 +138,13 @@ struct MyProfileView: View {
             text = String(text.dropFirst(prefix.count))
         }
         // The exact key next to the ID, checked and kept before anything is looked up.
-        if Messenger.pinFromCode(text) == false { Toast.shared.show("⚠ Invalid QR code"); return }
+        if Messenger.pinFromCode(text) == false { Toast.shared.show("✗ Invalid format (e.g. KP9-RUJ-RWW)"); return }
         let id = (text.split(separator: "/").first.map(String.init) ?? "").uppercased()
         guard id.range(of: "^[A-Z0-9]{3}-[A-Z0-9]{3}(-[A-Z0-9]{3})?$", options: .regularExpression) != nil else {
             Toast.shared.show("⚠ Invalid QR code"); return
         }
         if id == account.couraId { Toast.shared.show("⚠ This is your own QR code, not a contact's"); return }
+        Toast.shared.show("Loading…")
         Task {
             do {
                 _ = try await Messenger.fetchPeer(id, relays: RelayPool(), strict: true)
@@ -152,8 +153,11 @@ struct MyProfileView: View {
                 CallLinkSignals.shared.openChat = id
             } catch Messenger.Failure.ambiguous {
                 Toast.shared.show(String(localized: "⚠ Several accounts match this ID — check the security fingerprint or the QR code before going on", bundle: AppLanguage.bundle))
-            } catch {
+            } catch let f as Messenger.Failure where f == .idNotFound || f == .keysNotFound {
                 Toast.shared.show(String(localized: "✗ ID not found", bundle: AppLanguage.bundle))
+            } catch {
+                // No relay answered: not "not found", which would be false (as the new chat screen).
+                Toast.shared.show(String(localized: "⚠ Unstable connection — try again", bundle: AppLanguage.bundle))
             }
         }
     }
