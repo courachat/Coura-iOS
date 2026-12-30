@@ -114,6 +114,22 @@ struct NotepadCoverView: View {
     @State private var exportText: String?
     // Android's grid / list switch beside the menu.
     @State private var gridView = true
+    // Long press selects (Android selectedIds); a deletion stays undoable a few seconds.
+    @State private var selected: Set<String> = []
+    @State private var undo: CoverUndo<CoverNote>?
+
+    private func export(_ list: [CoverNote]) {
+        exportText = list.map { "=== " + ($0.title.isEmpty ? String(localized: "Untitled", bundle: AppLanguage.bundle) : $0.title) + " ===\n" + $0.body }
+            .joined(separator: "\n\n")
+    }
+    private func deleteWithUndo(_ ids: Set<String>) {
+        let before = notes
+        save(before.filter { !ids.contains($0.id) })
+        undo = CoverUndo(text: String(localized: "\(ids.count) notes deleted", bundle: AppLanguage.bundle), before: before)
+    }
+    private func tapNote(_ n: CoverNote) {
+        if selected.isEmpty { editing = n } else if selected.contains(n.id) { selected.remove(n.id) } else { selected.insert(n.id) }
+    }
 
     private var notes: [CoverNote] { (try? JSONDecoder().decode([CoverNote].self, from: raw)) ?? [] }
     private func save(_ list: [CoverNote]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
@@ -123,6 +139,25 @@ struct NotepadCoverView: View {
             .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.body.localizedCaseInsensitiveContains(query) }
             .sorted { $0.at > $1.at }
         VStack(alignment: .leading, spacing: 0) {
+            if !selected.isEmpty {
+                let chosen = notes.filter { selected.contains($0.id) }
+                HStack(spacing: 4) {
+                    Button { selected = [] } label: { Image(systemName: "arrow.left").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Text("\(selected.count)").font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
+                    Spacer()
+                    Button {
+                        let allPinned = chosen.allSatisfy(\.pinned)
+                        save(notes.map { n in guard selected.contains(n.id) else { return n }; var x = n; x.pinned = !allPinned; return x }); selected = []
+                    } label: { Image("coura_pin_filled").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Button {
+                        let allArchived = chosen.allSatisfy { $0.archived ?? false }
+                        save(notes.map { n in guard selected.contains(n.id) else { return n }; var x = n; x.archived = !allArchived; return x }); selected = []
+                    } label: { Image(systemName: chosen.allSatisfy { $0.archived ?? false } ? "tray.and.arrow.up" : "archivebox").font(.system(size: 17)).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Button { export(chosen); selected = [] } label: { Image("ic_share_circles").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Button { deleteWithUndo(selected); selected = [] } label: { Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Color(hex: 0xff5555)).frame(width: 44, height: 44) }
+                }
+                .padding(.horizontal, 8).padding(.top, 8)
+            } else {
             HStack {
                 SecretTitle(title: showArchive ? "Archive" : "Notes", onSecret: onSecret)
                 Spacer()
@@ -134,8 +169,7 @@ struct NotepadCoverView: View {
                     // Android's menu: everything shown, exported as text or deleted.
                     if !showArchive && !shown.isEmpty {
                         Button(String(localized: "Export all", bundle: AppLanguage.bundle)) {
-                            exportText = shown.map { "=== " + ($0.title.isEmpty ? String(localized: "Untitled", bundle: AppLanguage.bundle) : $0.title) + " ===\n" + $0.body }
-                                .joined(separator: "\n\n")
+                                export(shown)
                         }
                         Button(String(localized: "Delete all", bundle: AppLanguage.bundle), role: .destructive) { deleteAll = true }
                     }
@@ -144,6 +178,7 @@ struct NotepadCoverView: View {
                 }
             }
             .padding(.horizontal, 20).padding(.top, 12)
+            }
             TextField("", text: $query, prompt: Text("Search…").foregroundColor(Palette.textMuted))
                 .font(roboto(15)).foregroundStyle(Palette.textWhite)
                 .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
@@ -167,8 +202,11 @@ struct NotepadCoverView: View {
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
+        .overlay(alignment: .bottom) {
+            if let u = undo { CoverUndoBar(undo: u, onUndo: { save(u.before); undo = nil }, onGone: { if undo?.id == u.id { undo = nil } }) }
+        }
         .overlay(alignment: .bottomTrailing) {
-            if !showArchive {
+            if !showArchive && selected.isEmpty && undo == nil {
                 Button { editing = CoverNote(id: UUID().uuidString, title: "", body: "", pinned: false, at: Int64(TrustedClock.now)) } label: {
                     Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 58, height: 58).background(Circle().fill(Color(hex: 0xFEC802)))
@@ -191,7 +229,7 @@ struct NotepadCoverView: View {
                 var list = notes.filter { $0.id != updated.id }
                 if !updated.title.isEmpty || !updated.body.isEmpty { list.append(updated) }
                 save(list)
-            } onDelete: { id in save(notes.filter { $0.id != id }) }
+            } onDelete: { id in deleteWithUndo([id]) }
         }
     }
 
@@ -211,8 +249,10 @@ struct NotepadCoverView: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
                 .background(RoundedRectangle(cornerRadius: 10).fill(coverNoteColor(n.color)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.accentBlue, lineWidth: selected.contains(n.id) ? 2 : 0))
                 .contentShape(Rectangle())
-                .onTapGesture { editing = n }
+                .onTapGesture { tapNote(n) }
+                .onLongPressGesture(minimumDuration: 0.4) { selected.insert(n.id) }
             }
         }
     }
@@ -239,7 +279,10 @@ struct NotepadCoverView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 90, alignment: .topLeading)
                 .padding(12).background(RoundedRectangle(cornerRadius: 14).fill(coverNoteColor(n.color)))
-                .onTapGesture { editing = n }
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.accentBlue, lineWidth: selected.contains(n.id) ? 2 : 0))
+                .contentShape(Rectangle())
+                .onTapGesture { tapNote(n) }
+                .onLongPressGesture(minimumDuration: 0.4) { selected.insert(n.id) }
             }
         }
     }
@@ -264,6 +307,12 @@ private struct NoteEditor: View {
             TextField("", text: $note.title, prompt: Text("Title").foregroundColor(Palette.textMuted)).font(roboto(20, .bold)).foregroundStyle(Palette.textWhite)
             TextEditor(text: $note.body).font(roboto(16)).foregroundStyle(Palette.textWhite).scrollContentBackground(.hidden)
                 .overlay(alignment: .topLeading) { if note.body.isEmpty { Text("Write here…").font(roboto(16)).foregroundStyle(Palette.textMuted).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
+            // "12 words · 64 characters" (Android), nothing while empty.
+            if !note.body.isEmpty {
+                let words = note.body.split(whereSeparator: { $0.isWhitespace }).count, chars = note.body.count
+                Text(String(localized: "\(words) words", bundle: AppLanguage.bundle) + " · " + String(localized: "\(chars) characters", bundle: AppLanguage.bundle))
+                    .font(roboto(12)).foregroundStyle(Palette.textMuted)
+            }
             HStack(spacing: 10) {
                 ForEach(coverNoteColors, id: \.0) { name, hex in
                     Circle().fill(Color(hex: hex)).frame(width: 28, height: 28)
@@ -304,6 +353,18 @@ struct TodoCoverView: View {
     @State private var showStats = false
     @State private var deleteAll = false
     @State private var exportText: String?
+    @State private var selected: Set<String> = []
+    @State private var undo: CoverUndo<CoverTask>?
+
+    private func exportTasks(_ list: [CoverTask]) {
+        exportText = list.map { (t: CoverTask) -> String in (t.done ? "[x] " : "[ ] ") + t.title + ((t.notes ?? "").isEmpty ? "" : "\n    " + (t.notes ?? "")) }
+            .joined(separator: "\n")
+    }
+    private func deleteWithUndo(_ ids: Set<String>) {
+        let before = tasks
+        save(before.filter { !ids.contains($0.id) })
+        undo = CoverUndo(text: String(localized: "\(ids.count) tasks deleted", bundle: AppLanguage.bundle), before: before)
+    }
 
     private var tasks: [CoverTask] { (try? JSONDecoder().decode([CoverTask].self, from: raw)) ?? [] }
     private func save(_ list: [CoverTask]) { raw = (try? JSONEncoder().encode(list)) ?? Data() }
@@ -321,16 +382,28 @@ struct TodoCoverView: View {
         let noDue = open.filter { $0.due == nil }.sorted { rank($0) > rank($1) }
         let done = tasks.filter(\.done)
         VStack(alignment: .leading, spacing: 0) {
+            if !selected.isEmpty {
+                let chosen = self.tasks.filter { selected.contains($0.id) }
+                HStack(spacing: 4) {
+                    Button { selected = [] } label: { Image(systemName: "arrow.left").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Text("\(selected.count)").font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
+                    Spacer()
+                    Button {
+                        let allDone = chosen.allSatisfy(\.done)
+                        save(self.tasks.map { n in guard selected.contains(n.id) else { return n }; var x = n; x.done = !allDone; return x }); selected = []
+                    } label: { Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Button { exportTasks(chosen); selected = [] } label: { Image("ic_share_circles").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.textWhite).frame(width: 44, height: 44) }
+                    Button { deleteWithUndo(selected); selected = [] } label: { Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.danger).frame(width: 44, height: 44) }
+                }
+                .padding(.horizontal, 8).padding(.top, 8)
+            } else {
             HStack {
                 SecretTitle(title: "Tasks", onSecret: onSecret)
                 Spacer()
                 Menu {
                     Button(showStats ? String(localized: "Hide statistics", bundle: AppLanguage.bundle) : String(localized: "Show statistics", bundle: AppLanguage.bundle)) { showStats.toggle() }
                     if !tasks.isEmpty {
-                        Button(String(localized: "Export all", bundle: AppLanguage.bundle)) {
-                            exportText = tasks.map { (t: CoverTask) -> String in (t.done ? "[x] " : "[ ] ") + t.title + ((t.notes ?? "").isEmpty ? "" : "\n    " + (t.notes ?? "")) }
-                                .joined(separator: "\n")
-                        }
+                        Button(String(localized: "Export all", bundle: AppLanguage.bundle)) { exportTasks(tasks) }
                         Button(String(localized: "Delete all", bundle: AppLanguage.bundle), role: .destructive) { deleteAll = true }
                     }
                 } label: {
@@ -338,6 +411,7 @@ struct TodoCoverView: View {
                 }
             }
             .padding(.horizontal, 20).padding(.top, 12)
+            }
             if showStats && !tasks.isEmpty { statsCard(done: done.count, total: tasks.count, overdue: overdue.count) }
             if !categories.isEmpty { categoryChips(categories) }
             HStack(spacing: 8) {
@@ -376,8 +450,11 @@ struct TodoCoverView: View {
             ActivityView(items: [exportText ?? ""]).presentationDetents([.medium, .large])
         }
         .background(Palette.bgDark.ignoresSafeArea())
+        .overlay(alignment: .bottom) {
+            if let u = undo { CoverUndoBar(undo: u, onUndo: { save(u.before); undo = nil }, onGone: { if undo?.id == u.id { undo = nil } }) }
+        }
         .sheet(item: $editing) { t in
-            TaskEditor(task: t) { updated in save(tasks.map { $0.id == updated.id ? updated : $0 }) } onDelete: { id in save(tasks.filter { $0.id != id }) }
+            TaskEditor(task: t) { updated in save(tasks.map { $0.id == updated.id ? updated : $0 }) } onDelete: { id in deleteWithUndo([id]) }
         }
     }
 
@@ -399,10 +476,13 @@ struct TodoCoverView: View {
             Spacer()
             if let d = t.due, !t.done { Text(dueLabel(d)).font(roboto(12)).foregroundStyle(d < today ? Palette.danger : Palette.textMuted) }
         }
-        .listRowBackground(Color.clear)
+        .listRowBackground(selected.contains(t.id) ? Palette.accentBlue.opacity(0.2) : Color.clear)
         .contentShape(Rectangle())
-        .onTapGesture { editing = t }
-        .swipeActions { Button(role: .destructive) { save(tasks.filter { $0.id != t.id }) } label: { Text("Delete") } }
+        .onTapGesture {
+            if selected.isEmpty { editing = t } else if selected.contains(t.id) { selected.remove(t.id) } else { selected.insert(t.id) }
+        }
+        .onLongPressGesture(minimumDuration: 0.4) { selected.insert(t.id) }
+        .swipeActions { Button(role: .destructive) { deleteWithUndo([t.id]) } label: { Text("Delete") } }
     }
 
     private func dueLabel(_ d: Int64) -> String {
@@ -545,5 +625,25 @@ struct DisguiseChoiceDialog: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg2))
         }
         .buttonStyle(.plain)
+    }
+}
+
+// "Note deleted · Cancel" for a few seconds (Android's snackbar with its undo).
+struct CoverUndo<T>: Identifiable { let id = UUID(); let text: String; let before: [T] }
+struct CoverUndoBar<T>: View {
+    let undo: CoverUndo<T>
+    let onUndo: () -> Void
+    let onGone: () -> Void
+    var body: some View {
+        HStack {
+            Text(undo.text).font(roboto(14)).foregroundStyle(.white)
+            Spacer()
+            Button(action: onUndo) { Text("Cancel").font(roboto(14, .semibold)).foregroundStyle(Color(hex: 0x8ab4f8)) }
+            Button(action: onGone) { Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).frame(width: 32, height: 32) }
+        }
+        .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x323232)))
+        .padding(.horizontal, 12).padding(.bottom, 16)
+        .task(id: undo.id) { try? await Task.sleep(nanoseconds: 4_000_000_000); onGone() }
     }
 }
