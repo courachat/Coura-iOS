@@ -139,6 +139,7 @@ struct RoomView: View {
             composer()
         }
         .toolbar(.hidden, for: .navigationBar)
+        .onAppear { if ChannelOpen.infoFor == channelId { ChannelOpen.infoFor = nil; showRoomInfo = true } }
         .navigationDestination(isPresented: $showRoomInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { showRoomInfo = false; searching = true }) }
         .task {
             store.markRead(channelId); Notifier.shared.openConversation = channelId

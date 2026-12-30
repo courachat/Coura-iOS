@@ -66,6 +66,8 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var posts: [ChannelPost] = []
     var unread = 0
     var muted = false
+    // Pinned at the top of the chats list.
+    var listPinned: Bool? = nil
     var createdAt: Int64
     var lastSync: Int64 = 0
     // An ephemeral room (§15): when it ends; nil for a channel.
@@ -677,6 +679,9 @@ func channelAvatar(_ name: String, _ size: CGFloat) -> some View {
 // A channel (Android ChannelScreen): header, then its posts as bubbles on the channel background,
 // each with its reactions and comment count; a poll post shows its card. The creator writes here,
 // with files and polls, and manages comments; readers react, vote and comment.
+// Set before opening a channel to land on its info (Android ChannelUi.openInfoFor).
+@MainActor enum ChannelOpen { static var infoFor: String? }
+
 struct ChannelView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
@@ -896,6 +901,7 @@ struct ChannelView: View {
             }
         }
         .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { searching = true }) }
+        .onAppear { if ChannelOpen.infoFor == channelId { ChannelOpen.infoFor = nil; showInfo = true } }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }

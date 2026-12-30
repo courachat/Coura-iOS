@@ -121,6 +121,7 @@ struct DropdownMenuView: View {
 struct LockedChatsView: View {
     let onOpen: (String) -> Void
     let onOpenGroup: (String) -> Void
+    var onOpenChannel: (String) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<String> = []
     @State private var menu = false
@@ -154,7 +155,7 @@ struct LockedChatsView: View {
             }
             .padding(.horizontal, 4).padding(.vertical, 6)
             .background(selected.isEmpty ? Palette.bgDark2 : Palette.surfaceBg)
-            ConversationList(onOpen: onOpen, onOpenGroup: onOpenGroup, selected: $selected, lockedView: true)
+            ConversationList(onOpen: onOpen, onOpenGroup: onOpenGroup, onOpenChannel: onOpenChannel, selected: $selected, lockedView: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Palette.bgDark.ignoresSafeArea())

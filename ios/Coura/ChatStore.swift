@@ -72,7 +72,7 @@ final class ChatStore: ObservableObject {
         static func preview(_ m: Message) -> String {
             if m.trace == true { return String(localized: "This message was deleted", bundle: AppLanguage.bundle) }
             if let p = PollSpec.parse(json: m.poll) { return "📊 " + p.question }
-            if let f = m.file { return m.text.isEmpty || f.viewOnce == true ? f.preview : m.text }
+            if let f = m.file { return f.preview }
             if m.keyed != nil { return m.sent ? String(localized: "Message sent", bundle: AppLanguage.bundle) : String(localized: "Message received", bundle: AppLanguage.bundle) }
             let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if CouraLink.isType(t, "join") || GroupLinkCard.parts(t) != nil { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
@@ -82,8 +82,10 @@ final class ChatStore: ObservableObject {
         }
 
         var lastText: String {
-            messages.last { $0.isSystem != true }.map { m in (m.sent ? "You: " : "") + Self.preview(m) } ?? ""
+            messages.last { $0.isSystem != true }.map { m in Self.preview(m) } ?? ""
         }
+        // The last message's type, for its icon in the list (Android lastMsgType).
+        var lastKind: String? { messages.last { $0.isSystem != true }.flatMap { m in previewKind(file: m.file, poll: m.poll, trace: m.trace) } }
     }
 
     @Published private(set) var conversations: [Conversation] = []
@@ -373,4 +375,16 @@ func formatTimestamp(_ ms: Int64) -> String {
     if Calendar.current.isDateInToday(date) { f.timeStyle = .short; f.dateStyle = .none }
     else { f.dateStyle = .short; f.timeStyle = .none }
     return f.string(from: date)
+}
+
+// The type icon before a preview in the list (Android ConvListItem): a voice message, a photo, a
+// video, an audio file, a file or a poll; nothing for a text or a deleted message.
+func previewKind(file: Attachment?, poll: String?, trace: Bool?) -> String? {
+    if trace == true { return nil }
+    if PollSpec.parse(json: poll) != nil { return "poll" }
+    guard let f = file else { return nil }
+    switch f.kind {
+    case "audio", "image", "video", "audiofile": return f.kind
+    default: return "file"
+    }
 }

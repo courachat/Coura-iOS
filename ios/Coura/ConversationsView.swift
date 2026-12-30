@@ -97,9 +97,20 @@ struct MainView: View {
                 }
                 if showAddContact { ContactDialog(onClose: { showAddContact = false }) }
                 if showConvDelete {
-                    DeleteConfirmDialog(title: convSelected.count > 1 ? "Delete \(convSelected.count) chats?" : "Delete this chat?",
+                    let chosen = convSelected.compactMap { ChannelStore.shared.channel($0) }
+                    let anyMine = chosen.contains { ChannelCreator.isMine($0.id) }
+                    let single = convSelected.count == 1 && chosen.count == 1
+                    DeleteConfirmDialog(title: single ? (anyMine ? "Delete channel" : "Leave channel")
+                                            : convSelected.count > 1 ? "Delete \(convSelected.count) chats?" : "Delete this chat?",
+                                        message: anyMine ? "The channel and its posts will disappear for all subscribers too. This cannot be undone." : nil,
+                                        confirmLabel: single && !anyMine ? "Confirm" : "Delete",
                                         onCancel: { showConvDelete = false }) {
-                        for id in convSelected { if id.hasPrefix("GRP-") { groups.delete(id) } else { chats.delete(id) } }
+                        for id in convSelected {
+                            if ChannelStore.shared.channel(id) != nil {
+                                if ChannelCreator.isMine(id) { Task { await ChannelCreator.closeChannel(id) } }
+                                else { Task { await ChannelEngine.leave(id) }; ChannelSocialStore.shared.forget(id) }
+                            } else if id.hasPrefix("GRP-") { groups.delete(id) } else { chats.delete(id) }
+                        }
                         convSelected = []
                         showConvDelete = false
                     }
@@ -200,7 +211,7 @@ struct MainView: View {
                 case .channel(let id):
                     if ChannelStore.shared.channel(id)?.isRoom == true { RoomView(channelId: id) } else { ChannelView(channelId: id) }
                 case .newRoom: NewRoomView(onCreated: { id in path = [.channel(id)] })
-                case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) })
+                case .lockedChats: LockedChatsView(onOpen: { path.append(.chat($0)) }, onOpenGroup: { path.append(.group($0)) }, onOpenChannel: { path.append(.channel($0)) })
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -222,24 +233,29 @@ struct MainView: View {
     // Android's conversation selection bar: back, the count, then Info (one chat only), Mute,
     // Pin, Lock and Delete.
     private var convSelectionBar: some View {
-        let allMuted = convSelected.allSatisfy { id in id.hasPrefix("GRP-") ? groups.group(id)?.isMuted == true : chats.conversation(id)?.isMuted == true }
-        let allPinned = convSelected.allSatisfy { id in id.hasPrefix("GRP-") ? groups.group(id)?.isPinned == true : chats.conversation(id)?.isPinned == true }
+        let channels = ChannelStore.shared
+        let allMuted = convSelected.allSatisfy { id in channels.channel(id).map { $0.muted } ?? (id.hasPrefix("GRP-") ? groups.group(id)?.isMuted == true : chats.conversation(id)?.isMuted == true) }
+        let allPinned = convSelected.allSatisfy { id in channels.channel(id).map { $0.listPinned ?? false } ?? (id.hasPrefix("GRP-") ? groups.group(id)?.isPinned == true : chats.conversation(id)?.isPinned == true) }
         return SelectionHeader(count: convSelected.count, onClose: { convSelected = [] }) {
             if convSelected.count == 1, let id = convSelected.first {
                 BarIcon(asset: "mo_info", id: "sel-info") {
                     convSelected = []
-                    path.append(id.hasPrefix("GRP-") ? .groupInfo(id) : .contactInfo(id))
+                    // A channel opens on its info (Android ChannelUi.openInfoFor).
+                    if ChannelStore.shared.channel(id) != nil { ChannelOpen.infoFor = id; path.append(.channel(id)) }
+                    else { path.append(id.hasPrefix("GRP-") ? .groupInfo(id) : .contactInfo(id)) }
                 }
             }
             BarIcon(asset: allMuted ? "ic_bell" : "ic_bell_off", id: "sel-mute") {
                 for id in convSelected {
-                    if id.hasPrefix("GRP-") { groups.setMuted(!allMuted, group: id) } else { chats.setMuted(!allMuted, peer: id) }
+                    if var c = channels.channel(id) { c.muted = !allMuted; channels.upsert(c) }
+                    else if id.hasPrefix("GRP-") { groups.setMuted(!allMuted, group: id) } else { chats.setMuted(!allMuted, peer: id) }
                 }
                 convSelected = []
             }
             BarIcon(asset: "coura_pin", id: "sel-pin") {
                 for id in convSelected {
-                    if id.hasPrefix("GRP-") { groups.setPinned(!allPinned, group: id) } else { chats.setPinned(!allPinned, peer: id) }
+                    if var c = channels.channel(id) { c.listPinned = !allPinned ? true : nil; channels.upsert(c) }
+                    else if id.hasPrefix("GRP-") { groups.setPinned(!allPinned, group: id) } else { chats.setPinned(!allPinned, peer: id) }
                 }
                 convSelected = []
             }
@@ -393,7 +409,7 @@ struct ConversationList: View {
         case chat(ChatStore.Conversation), group(GroupStore.Group), channel(ChannelRec)
         var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id; case .channel(let c): return c.id } }
         var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs; case .channel(let c): return c.lastActivity * 1000 } }
-        var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned; case .channel: return false } }
+        var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned; case .channel(let c): return c.listPinned ?? false } }
         var isChannel: Bool { if case .channel = self { return true } else { return false } }
         // An ephemeral room: its own chip, out of "Channels" (Android FILTER_ROOMS).
         var isRoom: Bool { if case .channel(let c) = self { return c.isRoom } else { return false } }
@@ -408,21 +424,30 @@ struct ConversationList: View {
         if selected.isEmpty { open() } else if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
     }
 
+    // A channel without a post yet reads "Channel", "Official COURA channel" or "Ephemeral room" (Android).
+    private func channelPreview(_ c: ChannelRec) -> String {
+        let p = c.lastPreview
+        if !p.isEmpty { return p }
+        if c.isRoom { return String(localized: "Ephemeral room", bundle: AppLanguage.bundle) }
+        if isOfficialChannel(c.id) { return String(localized: "ctx.channel.official", bundle: AppLanguage.bundle) }
+        return String(localized: "Channel", bundle: AppLanguage.bundle)
+    }
+
     private func preview(_ g: GroupStore.Group) -> String {
         guard let m = g.messages.last else { return "" }
         // A poll or a file shows as such (Android buildMessagePreview).
         if m.trace == true { return String(localized: "This message was deleted", bundle: AppLanguage.bundle) }
-        let body = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { f in m.text.isEmpty ? f.preview : m.text } ?? m.text
-        if m.sent { return "You: " + body }
-        if m.senderId.isEmpty { return body }
+        let body = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
+        if m.senderId.isEmpty && !m.sent { return body }
         let c = chats.conversation(m.senderId)
-        return ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId) + ": " + body
+        let who = m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : ((c?.name).flatMap { $0 != m.senderId ? $0 : nil } ?? m.senderId)
+        return String(format: String(localized: "ctx.preview.sender", bundle: AppLanguage.bundle), who, body)
     }
 
     var body: some View {
         // Pinned first, then the most recent (Android: pinned desc, then rawTs desc).
         let all: [Item] = (chats.conversations.filter { $0.inList }.map { Item.chat($0) } + groups.groups.map { Item.group($0) }
-                              + (lockedView ? [] : channelStore.channels.map { Item.channel($0) }))
+                              + channelStore.channels.map { Item.channel($0) })
             .filter { lock.isLocked($0.id) == lockedView }
             .sorted { a, b in
                 let ta = max(a.ts, drafts.at(a.id) ?? 0), tb = max(b.ts, drafts.at(b.id) ?? 0)
@@ -467,10 +492,10 @@ struct ConversationList: View {
         } else {
             VStack(spacing: 0) {
                 // The chips only once there is something to sort: a group (Android hides the row otherwise).
-                if groupCount > 0 || channelCount > 0 || roomCount > 0 {
+                if groupCount > 0 || channelCount > 0 || roomCount > 0 || filter != "all" {
                     HStack(spacing: 8) {
                         FilterChip(label: "ctx.chats.all", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
-                        if groupCount > 0 {
+                        if groupCount > 0 || filter == "groups" {
                             FilterChip(label: "Groups", count: groupCount, selected: filter == "groups")
                                 .onTapGesture { filter = "groups" }
                                 .accessibilityIdentifier("chip-groups")
@@ -487,12 +512,16 @@ struct ConversationList: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 6)
                 }
+                if shown.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text("No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                        .frame(maxWidth: .infinity).padding(.top, 40)
+                }
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { item in
                             switch item {
                             case .chat(let c):
-                                ConversationRow(conv: c, muted: c.isMuted, pinned: c.isPinned, isSelected: selected.contains(c.id))
+                                ConversationRow(conv: c, kind: c.lastKind, muted: c.isMuted, pinned: c.isPinned, isSelected: selected.contains(c.id), selectionMode: !selected.isEmpty)
                                     .onTapGesture { tap(c.id) { onOpen(c.id) } }
                                     .onLongPressGesture(minimumDuration: 0.4) { toggle(c.id) }
                                     .accessibilityElement(children: .combine)
@@ -500,8 +529,9 @@ struct ConversationList: View {
                                     .accessibilityIdentifier("conv-\(c.id)")
                             case .group(let g):
                                 ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
-                                                isGroup: true, preview: preview(g), ts: g.lastTs, muted: g.isMuted,
-                                                pinned: g.isPinned, isSelected: selected.contains(g.id))
+                                                isGroup: true, preview: preview(g), kind: g.messages.last.flatMap { previewKind(file: $0.file, poll: $0.poll, trace: $0.trace) },
+                                                ts: g.lastTs, muted: g.isMuted,
+                                                pinned: g.isPinned, isSelected: selected.contains(g.id), selectionMode: !selected.isEmpty)
                                     .onTapGesture { tap(g.id) { onOpenGroup(g.id) } }
                                     .onLongPressGesture(minimumDuration: 0.4) { toggle(g.id) }
                                     .accessibilityElement(children: .combine)
@@ -509,9 +539,12 @@ struct ConversationList: View {
                                     .accessibilityIdentifier("group-\(g.name)")
                             case .channel(let ch):
                                 ConversationRow(conv: .init(id: ch.id, name: ch.name, messages: [], unread: ch.unread),
-                                                preview: ch.lastPreview, ts: ch.lastActivity * 1000, muted: ch.muted,
-                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id), roomEndsAt: ch.endsAt)
-                                    .onTapGesture { onOpenChannel(ch.id) }
+                                                preview: channelPreview(ch), ts: ch.lastActivity * 1000, muted: ch.muted,
+                                                pinned: ch.listPinned ?? false, isSelected: selected.contains(ch.id), selectionMode: !selected.isEmpty,
+                                                unofficial: isCouraImitation(channelId: ch.id, name: ch.name), certified: isCertifiedChannel(ch.id), roomEndsAt: ch.endsAt,
+                                                channel: ch)
+                                    .onTapGesture { tap(ch.id) { onOpenChannel(ch.id) } }
+                                    .onLongPressGesture(minimumDuration: 0.4) { toggle(ch.id) }
                                     .accessibilityIdentifier("channel-\(ch.name)")
                             }
                         }
@@ -545,10 +578,13 @@ struct ConversationRow: View {
     let conv: ChatStore.Conversation
     var isGroup = false
     var preview: String? = nil
+    var kind: String? = nil
     var ts: Int64? = nil
     var muted = false
     var pinned = false
     var isSelected = false
+    // Something is selected: a tap on the photo selects like the rest of the row.
+    var selectionMode = false
     @ObservedObject private var drafts = Drafts.shared
     @ObservedObject private var mentionFlags = MentionFlags.shared
     // A channel whose name imitates COURA (not the official one).
@@ -557,14 +593,17 @@ struct ConversationRow: View {
     var certified = false
     // An ephemeral room: when it ends (its time left shows next to the name).
     var roomEndsAt: Int64? = nil
+    // A channel or a room: its own picture.
+    var channel: ChannelRec? = nil
     @ObservedObject private var calls = GroupCallEngine.shared
+    @State private var fullPhoto: UIImage?
     // Settings → Chats → "Show message previews": off, the row keeps only the name and time.
     @AppStorage("coura.pref.chatPreviews") private var showPreviews = true
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
-                ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup)
+                avatar
                 // Selected: a blue check on the avatar.
                 if isSelected {
                     Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
@@ -614,10 +653,17 @@ struct ConversationRow: View {
                         (Text("Draft:").foregroundColor(Palette.accentBlue) + Text(" " + d.replacingOccurrences(of: "\n", with: " ")).foregroundColor(Palette.textWhite.opacity(0.65)))
                             .font(roboto(14)).lineLimit(1)
                     } else {
-                        Text(preview ?? conv.lastText)
-                            .font(roboto(14))
-                            .foregroundStyle(Palette.textWhite.opacity(0.65))
-                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            // The type's icon, grey as the text (a poll's 📊 too).
+                            if let icon = kindIcon {
+                                Image(systemName: icon).font(.system(size: kind == "poll" ? 15 : 12))
+                                    .foregroundStyle(Palette.textWhite.opacity(0.65))
+                            }
+                            Text(shownPreview)
+                                .font(roboto(14))
+                                .foregroundStyle(Palette.textWhite.opacity(0.65))
+                                .lineLimit(1)
+                        }
                     }
                 }
             }
@@ -644,6 +690,40 @@ struct ConversationRow: View {
         .padding(.horizontal, 18).padding(.vertical, 12)
         .background(isSelected ? Palette.accentBlue.opacity(0.2) : .clear)
         .contentShape(Rectangle())
+        .fullScreenCover(isPresented: Binding(get: { fullPhoto != nil }, set: { if !$0 { fullPhoto = nil } })) {
+            if let img = fullPhoto { ProfilePhotoFullscreen(image: img, onDismiss: { fullPhoto = nil }) }
+        }
+    }
+
+    private var photo: UIImage? { channel != nil ? ChannelPictures.image(channel) : ProfilePhotos.shared.image(conv.id) }
+
+    // A tap on a photo shows it full screen (Android onPhotoClick); without a photo, or while
+    // selecting, the tap is the row's.
+    @ViewBuilder private var avatar: some View {
+        Group {
+            if let channel { ChannelAvatarView(channel: channel, name: conv.name, size: 52) }
+            else { ProfileAvatar(id: conv.id, name: conv.name, size: 52, fontSize: 18, isGroup: isGroup) }
+        }
+        .overlay { if !selectionMode, let p = photo { Color.clear.contentShape(Circle()).onTapGesture { fullPhoto = p } } }
+    }
+
+    private var kindIcon: String? {
+        guard drafts.text(conv.id).isEmpty else { return nil }
+        switch kind {
+        case "audio": return "mic.fill"
+        case "image": return "photo.fill"
+        case "video": return "video.fill"
+        case "audiofile": return "headphones"
+        case "file": return "doc.text.fill"
+        case "poll": return "chart.bar.fill"
+        default: return nil
+        }
+    }
+
+    // A poll's "📊 " gives way to its icon.
+    private var shownPreview: String {
+        let p = preview ?? conv.lastText
+        return kind == "poll" && p.hasPrefix("📊 ") ? String(p.dropFirst(3)) : p
     }
 }
 

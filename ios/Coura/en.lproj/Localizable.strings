@@ -16,3 +16,4 @@
 "ctx.storage.clear" = "Clear";
 "ctx.help.ttl" = "Disappearing messages";
 "ctx.pin.notePost" = "You can unpin it at any time.";
+"ctx.preview.sender" = "%1$@: %2$@";
