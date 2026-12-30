@@ -41,6 +41,12 @@ struct NewConversationView: View {
                             .padding(.horizontal, 16)
                             .focused($focused)
                             .onSubmit(link)
+                            // As typed: upper case, in XXX-XXX-XXX groups (Android formatCouraId); a pasted link stays.
+                            .onChange(of: input) { _, v in
+                                guard !v.contains("://") else { return }
+                                let f = Self.formatId(v)
+                                if f != v { input = f }
+                            }
                             .accessibilityIdentifier("newConvId")
                     }
                     .frame(minHeight: 56)
@@ -145,6 +151,14 @@ struct NewConversationView: View {
     }
 
     // As triggerLink on Android: the ID must resolve and have keys before the conversation opens.
+    static func formatId(_ raw: String) -> String {
+        let clean = String(raw.uppercased().filter { $0.isLetter || $0.isNumber })
+        if clean.count <= 3 { return clean }
+        let c = Array(clean)
+        if c.count <= 6 { return String(c[0..<3]) + "-" + String(c[3...]) }
+        return String(c[0..<3]) + "-" + String(c[3..<6]) + "-" + String(c[6..<min(9, c.count)])
+    }
+
     static func isOtherCouraLink(_ raw: String) -> Bool {
         let l = raw.trimmingCharacters(in: .whitespaces).lowercased()
         return CouraLink.isType(l, "call") || CouraLink.isType(l, "join")
