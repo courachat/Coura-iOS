@@ -266,18 +266,7 @@ struct GroupInfoView: View {
         return String(format: String(localized: "Created on %@", bundle: AppLanguage.bundle), date) + " · " + n
     }
 
-    private func addMembers(_ ids: [String]) {
-        guard !ids.isEmpty, let g = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
-              let sk = account.privateKey() else { return }
-        let existing = g.members
-        groups.addMembers(ids, group: groupId)
-        groups.setPending(ids, true, group: groupId)
-        for m in ids { groups.addNotice(String(localized: "\(name(m)) joined the group", bundle: AppLanguage.bundle), group: groupId) }
-        let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
-        let gid = groupId
-        Task { await GroupMessenger.addMembers(ids, groupId: gid, name: g.name, adminId: g.adminId, existing: existing,
-                                               description: g.description, me: me, relays: RelayPool()) }
-    }
+    private func addMembers(_ ids: [String]) { addGroupMembers(ids, groupId: groupId, groups: groups, chats: chats, account: account) }
 
     private func leave() {
         leaveGroup(groups: groups, account: account, groupId: groupId)
@@ -415,4 +404,22 @@ struct AddMembersView: View {
         }
         .background(Palette.bgDark.ignoresSafeArea())
     }
+}
+
+// New members added by the administrator: in the list at once (pending until they have the key),
+// a notice for each, then the invitation and the key sent (Android GroupManager.addMembers).
+@MainActor
+func addGroupMembers(_ ids: [String], groupId: String, groups: GroupStore, chats: ChatStore, account: Account) {
+    guard !ids.isEmpty, let g = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex,
+          let sk = account.privateKey() else { return }
+    let existing = g.members
+    groups.addMembers(ids, group: groupId)
+    groups.setPending(ids, true, group: groupId)
+    for m in ids {
+        let shown = chats.conversation(m).flatMap { $0.name != m ? $0.name : nil } ?? m
+        groups.addNotice(String(localized: "\(shown) joined the group", bundle: AppLanguage.bundle), group: groupId)
+    }
+    let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
+    Task { await GroupMessenger.addMembers(ids, groupId: groupId, name: g.name, adminId: g.adminId, existing: existing,
+                                           description: g.description, me: me, relays: RelayPool()) }
 }

@@ -21,6 +21,9 @@ struct GroupChatView: View {
     @State private var shareItems: [Any]?
     @State private var highlight: String?
     @State private var showMenu = false
+    // The menu's "Add a member" (administrator): the adding screen over the chat (Android AddGroupMemberScreen).
+    @State private var addingMembers = false
+    @State private var callPulse = false
     @State private var showClear = false
     @State private var showLeave = false
     @State private var searching = false
@@ -119,14 +122,21 @@ struct GroupChatView: View {
                 .accessibilityIdentifier("groupTitle")
                 // A call going on here that I am not in: the green icon joins it directly.
                 let ongoing = calls.activeCalls[groupId].flatMap { calls.roomId == groupId ? nil : $0 }
+                let adminsOnly = group?.onlyAdmins == true && !(group?.isAdmin(account.couraId ?? "") ?? false)
                 Button {
-                    if let ongoing { calls.join(groupId, type: ongoing.callType, title: group?.name ?? "") }
+                    if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden") }
+                    else if let ongoing { calls.join(groupId, type: ongoing.callType, title: group?.name ?? "") }
                     // Only admins write here: only they start a call (Android group_call_admins_only).
-                    else if group?.onlyAdmins == true && !(group?.isAdmin(account.couraId ?? "") ?? false) { Toast.shared.show("Only admins can start a call in this group") }
+                    else if adminsOnly { Toast.shared.show("Only admins can start a call in this group") }
                     else { showCallMenu = true }
                 } label: {
                     Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                        .foregroundStyle(ongoing != nil ? Color(hex: 0x00a884) : Palette.textWhite).frame(width: 48, height: 48)
+                        .foregroundStyle(ongoing != nil ? Color(hex: 0x00a884)
+                                         : Palette.textWhite.opacity(TorService.enabled || adminsOnly ? 0.3 : 1))
+                        .scaleEffect(ongoing != nil && callPulse ? 1.15 : 1)
+                        .animation(ongoing != nil ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .default, value: callPulse)
+                        .onAppear { callPulse = true }
+                        .frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("groupCall")
                 Button { showMenu = true } label: {
@@ -271,11 +281,13 @@ struct GroupChatView: View {
                 let admin = group?.adminId == account.couraId
                 DropdownMenuView(items: [("info", "Group info")] + (admin ? [("add", "Add a member")] : []) +
                                  [("search", "Search"), ("clear", "Clear the chat"),
+                                  ("mute", (group?.isMuted ?? false) ? "Unmute" : "Mute"),
                                   ("leave", "Leave the group")],
                                  top: 64, corner: 14, danger: ["leave"], onClose: { showMenu = false }) { id in
                     showMenu = false
                     switch id {
-                    case "info", "add": onInfo()
+                    case "info": onInfo()
+                    case "add": addingMembers = true
                     case "search": searching = true
                     case "clear": showClear = true
                     case "mute": groups.setMuted(!(group?.isMuted ?? false), group: groupId)
@@ -351,6 +363,13 @@ struct GroupChatView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0 { discardViewOnce() } })) {
             if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") { discardViewOnce() } }
+        }
+        .sheet(isPresented: $addingMembers) {
+            AddMembersView(exclude: Set(group?.members ?? []), onDone: { ids in
+                addingMembers = false
+                addGroupMembers(ids, groupId: groupId, groups: groups, chats: chats, account: account)
+            })
+            .presentationDetents([.large])
         }
         .fullScreenCover(item: $viewer) { v in
             FileViewer(items: v.items, index: v.index, feed: v.feed, title: v.title,
