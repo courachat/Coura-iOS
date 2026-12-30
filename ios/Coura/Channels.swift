@@ -1324,8 +1324,10 @@ struct ChannelView: View {
                 }
                 HStack(spacing: 4) {
                     // Signed posts (§5.7): an administrator's post shows the name the creator gave it.
-                    if c.sign == true, let a = p.author, a != channelId, let n = c.admins?.first(where: { $0.pk == a })?.name, !n.isEmpty {
-                        Text(n).font(roboto(11, .semibold)).foregroundStyle(Palette.textWhite.opacity(0.7))
+                    // "— Name" in italics, its pseudonym when it has no name (Android signature).
+                    if c.sign == true, let a = p.author, a != channelId {
+                        let n = c.admins?.first(where: { $0.pk == a })?.name.flatMap { $0.isEmpty ? nil : $0 } ?? channelPseudonym(a, channelId: channelId)
+                        Text("— " + n).font(roboto(11)).italic().foregroundStyle(Palette.textWhite.opacity(0.55))
                         Spacer()
                     }
                     // A multilingual post: the language shown; a tap lists every version.
@@ -1336,6 +1338,11 @@ struct ChannelView: View {
                         .padding(.trailing, 4)
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
+                    // Its views, for the creator and administrators (Android ViewCount).
+                    if (mine || staff) && p.status == nil, let v = p.seenCount {
+                        Image(systemName: "eye").font(.system(size: 11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                        Text(v >= 10000 ? "\(v / 1000)k" : "\(v)").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)).padding(.trailing, 12)
+                    }
                     Text(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
                     if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
                 }
