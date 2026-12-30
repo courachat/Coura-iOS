@@ -417,7 +417,7 @@ struct GroupChatView: View {
         var list: [MessageSelectionBar.Action] = [
             .init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) { UIPasteboard.general.string = texts.joined(separator: "\n"); selected = [] },
             // Save (downloaded files only): a plain copy or an encrypted .coura (Android SaveFileModal).
-            .init(id: "save", label: "Save", icon: "coura_save", rank: 4) {
+            .init(id: "save", label: "Save", icon: "coura_save", rank: 2) {
                 let files = msgs.compactMap { $0.file }.filter { $0.viewOnce != true && $0.localURL != nil }
                 if files.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = files }
                 selected = []
@@ -430,8 +430,11 @@ struct GroupChatView: View {
             },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
-        // Administrators only (checked on every phone too).
-        if msgs.count == 1, let m = msgs.first, let g = groups.group(groupId), g.adminId == account.couraId {
+        // Administrators only (checked on every phone too): one message, or an album through its first.
+        let ordered = msgs.sorted { $0.ts < $1.ts }
+        let items = ordered.map { SelectionRules.Item(text: $0.text, file: $0.file, poll: $0.poll, gridId: $0.file?.gridId, gridIndex: $0.file?.gridIndex ?? 0) }
+        if let k = SelectionRules.pinTarget(items), let g = groups.group(groupId), g.adminId == account.couraId {
+            let m = ordered[k]
             let isPinned = g.pinnedIds().contains(m.id)
             list.append(.init(id: "pin", label: isPinned ? "Unpin" : "Pin", icon: isPinned ? "coura_pin_filled" : "coura_pin", rank: 3) {
                 selected = []
@@ -469,8 +472,9 @@ struct GroupChatView: View {
                 })
             }
         }
-        // View-once: never copied, shared or forwarded.
-        if msgs.contains(where: { $0.file?.viewOnce == true }) { list.removeAll { ["copy", "share", "forward"].contains($0.id) } }
+        if !SelectionRules.copy(items) { list.removeAll { $0.id == "copy" } }
+        if !SelectionRules.save(items) { list.removeAll { $0.id == "save" } }
+        if !SelectionRules.forward(items) { list.removeAll { $0.id == "share" || $0.id == "forward" } }
         return list
     }
 

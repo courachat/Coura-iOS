@@ -223,3 +223,26 @@ struct GroupClearDialog: View {
         }
     }
 }
+
+// Which actions the message selection bar offers (Android SelectionBar): Copy for texts only, Save
+// for files only, Forward and Share never for a voice message or a poll, none of them for a
+// view-once; Pin for one message or a whole album (through its first item).
+enum SelectionRules {
+    struct Item { let text: String; let file: Attachment?; let poll: String?; let gridId: String?; let gridIndex: Int }
+    static func copy(_ l: [Item]) -> Bool {
+        !l.isEmpty && !l.contains { $0.file?.viewOnce == true || PollSpec.parse(json: $0.poll) != nil }
+            && l.allSatisfy { $0.file == nil && !$0.text.isEmpty }
+    }
+    static func save(_ l: [Item]) -> Bool {
+        !l.isEmpty && !l.contains { $0.file?.viewOnce == true } && l.allSatisfy { $0.file != nil && $0.file?.isVoice != true }
+    }
+    static func forward(_ l: [Item]) -> Bool {
+        !l.contains { $0.file?.viewOnce == true || PollSpec.parse(json: $0.poll) != nil || $0.file?.isVoice == true }
+            && l.contains { $0.file != nil || !$0.text.isEmpty }
+    }
+    static func pinTarget(_ l: [Item]) -> Int? {
+        if l.count == 1 { return 0 }
+        guard l.count > 1, let g = l.first?.gridId, l.allSatisfy({ $0.gridId == g }) else { return nil }
+        return l.indices.min { l[$0].gridIndex < l[$1].gridIndex }
+    }
+}

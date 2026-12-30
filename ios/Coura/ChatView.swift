@@ -67,7 +67,9 @@ struct ChatView: View {
                               onClose: { searching = false; query = ""; highlight = nil })
             } else if selected.isEmpty {
                 ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
-                           onContactInfo: onContactInfo, onMenu: { showMenu = true }, onCall: { showCallMenu = true })
+                           onContactInfo: onContactInfo, onMenu: { showMenu = true }, onCall: {
+                    if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden") } else { showCallMenu = true }
+                })
                 Divider().overlay(Palette.border)
             } else {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
@@ -176,12 +178,12 @@ struct ChatView: View {
         }
         .overlay {
             if showMenu {
-                ChatMenu(known: (conv?.name ?? peerId) != peerId, muted: conv?.isMuted ?? false, keyMode: keyMode.enabled,
+                ChatMenu(known: (conv?.name ?? peerId) != peerId, link: LinkEngine.isLink(peerId), muted: conv?.isMuted ?? false, keyMode: keyMode.enabled,
                          onClose: { showMenu = false }) { id in
                     showMenu = false
                     switch id {
                     case "contact":
-                        if (conv?.name ?? peerId) != peerId { onContactInfo() } else { showAddContact = true }
+                        if (conv?.name ?? peerId) != peerId || LinkEngine.isLink(peerId) { onContactInfo() } else { showAddContact = true }
                     case "clear": showClear = true
                     case "search": searching = true
                     case "verify": showFingerprint = true
@@ -426,7 +428,7 @@ struct ChatView: View {
                 selected = []
             },
             // Save (downloaded files only): a plain copy or an encrypted .coura (Android SaveFileModal).
-            .init(id: "save", label: "Save", icon: "coura_save", rank: 4) {
+            .init(id: "save", label: "Save", icon: "coura_save", rank: 2) {
                 let files = msgs.compactMap { $0.file }.filter { $0.viewOnce != true && $0.localURL != nil }
                 if files.isEmpty { Toast.shared.show("No downloaded file to save") } else { savingFiles = files }
                 selected = []
@@ -441,8 +443,10 @@ struct ChatView: View {
             },
             .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { deleting = true },
         ]
-        // Pin / unpin for both sides (the banner at the top), one message at a time.
-        if msgs.count == 1, let m = msgs.first {
+        // Pin / unpin for both sides (the banner at the top): one message, or an album through its first.
+        let items = sorted.map { SelectionRules.Item(text: $0.text, file: $0.file, poll: $0.poll, gridId: $0.file?.gridId, gridIndex: $0.file?.gridIndex ?? 0) }
+        if let k = SelectionRules.pinTarget(items) {
+            let m = sorted[k]
             let isPinned = chats.conversation(peerId)?.pinnedIds().contains(m.id) == true
             list.append(.init(id: "pin", label: isPinned ? "Unpin" : "Pin", icon: isPinned ? "coura_pin_filled" : "coura_pin", rank: 3) {
                 selected = []
@@ -482,8 +486,9 @@ struct ChatView: View {
                 draft = m.text
             })
         }
-        // View-once: never copied, shared or forwarded.
-        if msgs.contains(where: { $0.file?.viewOnce == true }) { list.removeAll { ["copy", "share", "forward"].contains($0.id) } }
+        if !SelectionRules.copy(items) { list.removeAll { $0.id == "copy" } }
+        if !SelectionRules.save(items) { list.removeAll { $0.id == "save" } }
+        if !SelectionRules.forward(items) { list.removeAll { $0.id == "share" || $0.id == "forward" } }
         return list
     }
 
@@ -792,7 +797,7 @@ struct ChatHeader: View {
             .accessibilityIdentifier("chatTitle")
             Button(action: onCall) {
                 Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                    .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    .foregroundStyle(Palette.textWhite.opacity(TorService.enabled ? 0.3 : 1)).frame(width: 48, height: 48)
             }
             .accessibilityIdentifier("chatCall")
             Button(action: onMenu) {
@@ -1239,6 +1244,7 @@ struct SendGlyph: Shape {
 // 48 pt rows. Key mode reads like airplane mode in the main menu (OFF in grey).
 struct ChatMenu: View {
     let known: Bool
+    var link = false
     let muted: Bool
     var keyMode = false
     let onClose: () -> Void
@@ -1247,7 +1253,7 @@ struct ChatMenu: View {
         ZStack(alignment: .topTrailing) {
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: onClose)
             VStack(alignment: .leading, spacing: 0) {
-                item("contact", known ? "View contact" : "Add to contacts")
+                item("contact", link ? "Contact info" : known ? "View contact" : "Add to contacts")
                 item("search", "Search")
                 item("clear", "Clear content")
                 item("mute", muted ? "Unmute" : "Mute")
