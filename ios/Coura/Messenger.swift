@@ -133,8 +133,8 @@ enum Messenger {
                               relays: RelayPool) async throws -> String {
         let p = try await peer(alias, relays: relays)
         let nowMs = UInt64(TrustedClock.now * 1000)
-        let c = try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: p.bundle,
-                                   plaintext: Data(text.utf8), nowMs: nowMs)
+        let c = try SignalLock.run({ try couraLsEncrypt(store: store, ns: Publisher.ns, local: myId, peer: alias, bundle: p.bundle,
+                                   plaintext: Data(text.utf8), nowMs: nowMs) })
         if c.prekey { SafetyPin.check(alias, store: store) }
         return "SIG3.\(c.prekey ? 3 : 1).\(c.body.base64EncodedString())"
     }

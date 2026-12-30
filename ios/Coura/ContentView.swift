@@ -462,7 +462,7 @@ struct SessionRunner: ViewModifier {
                         groups.addMembers([j.member], group: j.groupId)
                         let who = chats.conversation(j.member).map { $0.name } ?? j.member
                         groups.addNotice(String(localized: "\(who) joined the group", bundle: AppLanguage.bundle), group: j.groupId)
-                        if let dist = try? couraLsGroupDistribution(store: account.store, ns: Publisher.ns, me: id, groupId: j.groupId) {
+                        if let dist = try? SignalLock.run({ try couraLsGroupDistribution(store: account.store, ns: Publisher.ns, me: id, groupId: j.groupId) }) {
                             let member = j.member, gid = j.groupId
                             Task { await GroupMessenger.sendKey(dist, groupId: gid, to: member, me: me, relays: RelayPool()) }
                         }

@@ -181,8 +181,8 @@ final class LinkEngine: ObservableObject {
             var seed = Data(count: 32)
             _ = seed.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
             let hello = jsonString(["type": "link_hello", "name": Self.myName, "cs": seed.base64EncodedString()])
-            let enc = try couraLsEncrypt(store: store, ns: ns, local: "me", peer: "peer", bundle: bundle,
-                                         plaintext: Data(hello.utf8), nowMs: UInt64(Self.nowMs()))
+            let enc = try SignalLock.run({ try couraLsEncrypt(store: store, ns: ns, local: "me", peer: "peer", bundle: bundle,
+                                         plaintext: Data(hello.utf8), nowMs: UInt64(Self.nowMs())) })
             let reply = try couraInviteReplySeal(replySecret: opened.replySecret,
                                                  payload: Data(jsonString(["v": 4, "msg": enc.body.base64EncodedString()]).utf8))
             let now = Self.nowMs()
@@ -249,7 +249,7 @@ final class LinkEngine: ObservableObject {
               let opened = try? couraInviteReplyOpen(replySecret: secret, sealed: content),
               let j = try? JSONSerialization.jsonObject(with: opened) as? [String: Any], (j["v"] as? Int) == 4,
               let msg = (j["msg"] as? String).flatMap({ Data(base64Encoded: $0) }),
-              let hello = try? couraLsDecrypt(store: store, ns: Self.ns(c.id), local: "me", peer: "peer", prekey: true, body: msg),
+              let hello = try? SignalLock.run({ try couraLsDecrypt(store: store, ns: Self.ns(c.id), local: "me", peer: "peer", prekey: true, body: msg) }),
               let h = try? JSONSerialization.jsonObject(with: hello) as? [String: Any], h["type"] as? String == "link_hello",
               let seed = (h["cs"] as? String).flatMap({ Data(base64Encoded: $0) }), seed.count == 32 else { return }
         var done = c
@@ -285,8 +285,8 @@ final class LinkEngine: ObservableObject {
         guard let store, let c = conv(convId), c.state == "active", let secret = c.channelSecret else { return false }
         var inner = body
         inner["allowReceipts"] = false
-        guard let enc = try? couraLsEncrypt(store: store, ns: Self.ns(convId), local: "me", peer: "peer", bundle: nil,
-                                            plaintext: Data(jsonString(inner).utf8), nowMs: UInt64(Self.nowMs())) else { return false }
+        guard let enc = try? SignalLock.run({ try couraLsEncrypt(store: store, ns: Self.ns(convId), local: "me", peer: "peer", bundle: nil,
+                                            plaintext: Data(jsonString(inner).utf8), nowMs: UInt64(Self.nowMs())) }) else { return false }
         var outer: [String: Any] = ["to": Self.shortId(c.peerIdentityKey), "m": enc.body.base64EncodedString()]
         if enc.prekey { outer["p"] = 1 }
         guard let sealed = try? couraInviteReplySeal(replySecret: secret, payload: Data(jsonString(outer).utf8)),
@@ -380,8 +380,8 @@ final class LinkEngine: ObservableObject {
         // My own message, sent back by the relays.
         if outer["to"] as? String == Self.shortId(c.peerIdentityKey) { return }
         guard let m = (outer["m"] as? String).flatMap({ Data(base64Encoded: $0) }),
-              let plain = try? couraLsDecrypt(store: store, ns: Self.ns(convId), local: "me", peer: "peer",
-                                              prekey: (outer["p"] as? Int) == 1, body: m),
+              let plain = try? SignalLock.run({ try couraLsDecrypt(store: store, ns: Self.ns(convId), local: "me", peer: "peer",
+                                              prekey: (outer["p"] as? Int) == 1, body: m) }),
               let inner = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { return }
         c.lastInboundAt = max(c.lastInboundAt, createdSecs)
         update(c)

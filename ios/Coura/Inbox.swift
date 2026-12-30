@@ -220,7 +220,7 @@ final class Inbox: ObservableObject {
                       let gid = obj["groupId"] as? String, let dist = (obj["dist"] as? String).flatMap({ Data(base64Encoded: $0) })
                 else { continue }
                 guard allowed(gid, env.from) else { continue }
-                if (try? couraLsGroupProcessDistribution(store: store, ns: Publisher.ns, groupId: gid, sender: env.from, skdm: dist)) != nil {
+                if (try? SignalLock.run({ try couraLsGroupProcessDistribution(store: store, ns: Publisher.ns, groupId: gid, sender: env.from, skdm: dist) })) != nil {
                     newKeys = true
                 }
             // A group photo: a plain system notice (nokey), applied only from the administrator.
@@ -289,7 +289,7 @@ final class Inbox: ObservableObject {
 
     // Opens a group message with its sender's key. False when the key is not here yet.
     private func openGroupMessage(gid: String, sender: String, body: Data, id: String, ts: Int64, store: FileKeyValueStore) -> Bool {
-        guard let plain = try? couraLsGroupDecrypt(store: store, ns: Publisher.ns, groupId: gid, sender: sender, body: body) else {
+        guard let plain = try? SignalLock.run({ try couraLsGroupDecrypt(store: store, ns: Publisher.ns, groupId: gid, sender: sender, body: body) }) else {
             return false
         }
         guard let inner = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else { return true }
@@ -366,7 +366,7 @@ final class Inbox: ObservableObject {
               let body = Data(base64Encoded: parts[2]) else { return nil }
         let plain: Data
         do {
-            plain = try couraLsDecrypt(store: store, ns: Publisher.ns, local: myId, peer: from, prekey: type == 3, body: body)
+            plain = try SignalLock.run({ try couraLsDecrypt(store: store, ns: Publisher.ns, local: myId, peer: from, prekey: type == 3, body: body) })
         } catch {
             // Why a session setup failed (a key not found here, an identity not trusted…): one line.
             if type == 3 { clog("SIGNAL", "session setup not opened: \(error)") }

@@ -225,7 +225,7 @@ final class GroupRecovery: ObservableObject {
 extension GroupMessenger {
     // My current sender key, again, to one member.
     static func resendKey(groupId gid: String, to member: String, me: Identity) async {
-        guard let dist = try? couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid) else { return }
+        guard let dist = try? SignalLock.run({ try couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid) }) else { return }
         await sendKey(dist, groupId: gid, to: member, me: me, relays: RelayPool())
     }
 

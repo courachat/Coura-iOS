@@ -84,7 +84,7 @@ enum SessionReset {
         }
         handledAt[k] = Date()
         clog("SIGNAL", "new session asked by a contact: resending")
-        try? couraLsResetSession(store: account.store, ns: Publisher.ns, peer: peer)
+        try? SignalLock.run({ try couraLsResetSession(store: account.store, ns: Publisher.ns, peer: peer) })
         await Messenger.forget(peer)
         if hasConversation { await resend(peer, account: account, chats: chats) }
         // My group keys sent over the lost session never got through either.

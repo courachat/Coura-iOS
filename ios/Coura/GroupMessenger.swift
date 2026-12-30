@@ -11,7 +11,7 @@ enum GroupMessenger {
     static func newGroupId() -> String { "GRP-" + UUID().uuidString.uppercased().replacingOccurrences(of: "-", with: "") }
 
     private static func distribution(_ gid: String, me: Identity) throws -> Data {
-        try couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid)
+        try SignalLock.run({ try couraLsGroupDistribution(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid) })
     }
 
     // My sender key again to one member (their session with me was reset).
@@ -119,12 +119,12 @@ enum GroupMessenger {
                                   ts: Int64, me: Identity, relays: RelayPool) async -> Bool {
         let inner = Data(jsonString(innerObject).utf8)
         let wire: Data
-        if let w = try? couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner) {
+        if let w = try? SignalLock.run({ try couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner) }) {
             wire = w
         } else {
             guard let dist = try? distribution(gid, me: me) else { return false }
             for m in members where m != me.id { await sendKey(dist, groupId: gid, to: m, me: me, relays: relays) }
-            guard let w = try? couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner)
+            guard let w = try? SignalLock.run({ try couraLsGroupEncrypt(store: me.store, ns: Publisher.ns, me: me.id, groupId: gid, plaintext: inner) })
             else { return false }
             wire = w
         }
