@@ -1259,7 +1259,7 @@ struct ChannelView: View {
                         .padding(.trailing, 4)
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
-                    Text(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + formatTimestamp(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                    Text(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
                     if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

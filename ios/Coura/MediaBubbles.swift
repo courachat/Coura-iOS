@@ -345,7 +345,7 @@ struct VoiceBubble: View {
                     .padding(.leading, sent ? 100 : 54)
                 Spacer()
                 HStack(spacing: 2) {
-                    Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55))
+                    Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55))
                     if sent { Tick(status: message.status) }
                 }
                 .padding(.trailing, sent ? 0 : 50)
@@ -482,7 +482,7 @@ struct DocumentBubble: View {
     }
     private func meta(_ fg: Color) -> some View {
         HStack(spacing: 2) {
-            Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+            Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
             if message.sent { Tick(status: message.status) }
         }
     }
@@ -516,7 +516,7 @@ struct AudioFileBubble: View {
                 if message.text.isEmpty {
                     HStack(spacing: 2) {
                         Spacer()
-                        Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                        Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
                         if message.sent { Tick(status: message.status) }
                     }
                 }
@@ -594,7 +594,7 @@ struct MediaBubble: View {
             if cell == nil && showTime {
                 HStack(spacing: 2) {
                     if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
-                    Text(formatTimestamp(message.ts)).font(roboto(11))
+                    Text(messageTime(message.ts)).font(roboto(11))
                     if message.sent { Tick(status: message.status) }
                 }
                 .foregroundStyle(.white)
@@ -651,7 +651,7 @@ struct MediaGridBubble: View {
                 }
                 if showMeta {
                     HStack(spacing: 2) {
-                        Text(formatTimestamp(last.ts)).font(roboto(11))
+                        Text(messageTime(last.ts)).font(roboto(11))
                         if last.sent { Tick(status: last.status) }
                     }
                     .foregroundStyle(.white)
@@ -795,7 +795,7 @@ struct CaptionLine: View {
             Text(linkified(message.text, sent: message.sent)).font(roboto(16)).foregroundStyle(fg.opacity(0.9))
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 2) {
-                Text(formatTimestamp(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.6))
+                Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.6))
                 if message.sent { Tick(status: message.status) }
             }
         }

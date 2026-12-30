@@ -968,7 +968,7 @@ struct MessageBubble: View {
                         Text("edited").font(roboto(12)).padding(.trailing, 4)
                             .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
                     }
-                    Text(formatTimestamp(message.ts)).font(roboto(12))
+                    Text(messageTime(message.ts)).font(roboto(12))
                         .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
                     if message.sent { Tick(status: message.status) }
                 }

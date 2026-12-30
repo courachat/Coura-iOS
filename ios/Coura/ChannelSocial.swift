@@ -457,14 +457,23 @@ struct ChannelCommentsView: View {
             if cm.author == channelId { channelAvatar(c?.name ?? "", 32) } else { ProfileAvatar(id: cm.author, name: authorName(cm, c), size: 32, fontSize: 12) }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(authorName(cm, c)).font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
-                    Text(formatTimestamp(cm.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textMuted)
-                    if cm.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textMuted) }
+                    Text(authorName(cm, c)).font(roboto(14, .semibold)).foregroundStyle(cm.author == channelId ? Palette.accentBlue : Palette.textWhite)
+                    if (c?.admins ?? []).contains(where: { $0.pk == cm.author && $0.until == nil }) {
+                        Text("Admin").font(roboto(11)).foregroundStyle(Palette.accentBlue)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Palette.accentBlue.opacity(0.12)))
+                    }
                 }
-                Text(linkified(cm.text, sent: false)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                // The comment it answers (Android "↪ …").
+                if let rid = cm.replyTo, let parent = social.comments(channelId, post: postId).first(where: { $0.id == rid }) {
+                    Text("↪ " + String(parent.text.prefix(60))).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                }
+                Text(linkified(cm.text, sent: false)).font(roboto(14)).foregroundStyle(Palette.textWhite)
+                if cm.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textMuted) }
                 if c.map({ ChannelSocial.canComment($0, $0.posts.first { $0.id == postId } ?? ChannelPost(id: "", text: "", files: [], ts: 0)) }) == true {
-                    Text("Reply").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)
+                    Text("Reply").font(roboto(12)).foregroundStyle(Palette.textMuted)
                         .onTapGesture { replyTo = cm }
+                        .padding(.top, 2)
                 }
             }
             Spacer()

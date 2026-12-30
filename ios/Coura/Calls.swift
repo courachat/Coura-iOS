@@ -191,7 +191,8 @@ func dayLabelText(_ ts: Int64) -> String {
         f.dateFormat = "EEEE"
         return f.string(from: date).capitalized(with: AppLanguage.locale)
     }
-    f.dateStyle = .long
+    // The year only when it is not this one (Android dMMMM / dMMMMyyyy).
+    f.setLocalizedDateFormatFromTemplate(cal.isDate(date, equalTo: Date(), toGranularity: .year) ? "dMMMM" : "dMMMMyyyy")
     return f.string(from: date)
 }
 

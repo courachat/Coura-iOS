@@ -369,12 +369,27 @@ final class ChatStore: ObservableObject {
 
 // Time shown in the list and the bubbles, as Android's formatTimestamp: the time for today, the
 // date otherwise.
+// The chats list's time (Android formatTimestamp): under 24 h the time, under 48 h "Yesterday",
+// under 7 days the short weekday, then the short date.
 func formatTimestamp(_ ms: Int64) -> String {
+    guard ms > 0 else { return "" }
     let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+    let diff = TrustedClock.now * 1000 - Double(ms)
     let f = DateFormatter()
-    if Calendar.current.isDateInToday(date) { f.timeStyle = .short; f.dateStyle = .none }
-    else { f.dateStyle = .short; f.timeStyle = .none }
+    f.locale = AppLanguage.locale
+    if diff < 86_400_000 { f.timeStyle = .short; f.dateStyle = .none; return f.string(from: date) }
+    if diff < 2 * 86_400_000 { return String(localized: "Yesterday", bundle: AppLanguage.bundle) }
+    if diff < 7 * 86_400_000 { f.setLocalizedDateFormatFromTemplate("EEE"); return f.string(from: date).capitalized(with: AppLanguage.locale) }
+    f.setLocalizedDateFormatFromTemplate("dM")
     return f.string(from: date)
+}
+
+// A message's time in its bubble: always the time (Android DateFormat.getTimeFormat).
+func messageTime(_ ms: Int64) -> String {
+    let f = DateFormatter()
+    f.locale = AppLanguage.locale
+    f.timeStyle = .short; f.dateStyle = .none
+    return f.string(from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
 }
 
 // The type icon before a preview in the list (Android ConvListItem): a voice message, a photo, a
