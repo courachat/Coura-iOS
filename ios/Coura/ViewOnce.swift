@@ -161,3 +161,20 @@ enum ViewOnce {
         chats.setFile(f, message: m.id, peer: peer)
     }
 }
+
+// "Disguise my voice" for this message only, next to the view-once badge (Android
+// VoiceDisguiseToggleBadge): filled when on, outlined and muted when off.
+struct VoiceDisguiseToggleBadge: View {
+    let isOn: Bool
+    let onToggle: () -> Void
+    var body: some View {
+        Image("mo_record_voice_over").renderingMode(.template).resizable().frame(width: 15, height: 15)
+            .foregroundStyle(isOn ? .white : Palette.textMuted)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(isOn ? Palette.accentBlue : .clear))
+            .overlay(Circle().stroke(isOn ? .clear : Palette.textMuted, lineWidth: 1.3))
+            .contentShape(Circle())
+            .onTapGesture(perform: onToggle)
+            .accessibilityIdentifier("voiceDisguiseBadge")
+    }
+}

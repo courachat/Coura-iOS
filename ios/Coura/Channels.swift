@@ -852,7 +852,7 @@ struct ChannelView: View {
                         .padding(.leading, 4)
                     }
                     InputBar(text: $draft, onSend: postText, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                             onVoice: { data, secs in sendVoice(data, secs) }, viewOnce: $viewOnceMode, placeholder: "Post…")
+                             onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, viewOnce: $viewOnceMode, placeholder: "Post…")
                 }
             }
         }
@@ -1265,7 +1265,7 @@ struct ChannelView: View {
 
     // A voice post, disguised as chosen for this channel (Android sendChannelVoice).
     private func sendVoice(_ data: Data, _ secs: Int) {
-        let mode = VoiceDisguise.mode(for: channelId)
+        let mode = VoiceDisguise.sendMode(channelId)
         guard mode != VoiceDisguise.off else { sendLoaded([(data, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs); return }
         Task.detached {
             let out = VoiceDisguise.apply(data, mode: mode)

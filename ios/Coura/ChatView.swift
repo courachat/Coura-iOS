@@ -147,7 +147,7 @@ struct ChatView: View {
                 if keyMode.enabled { KeyFieldRow() }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) },
+                         onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: peerId,
                          viewOnce: keyMode.enabled ? nil : $viewOnceMode)
             }
         }
@@ -598,8 +598,7 @@ struct ChatView: View {
     private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         // A voice message: disguised first when asked; if that fails nothing is sent (Android sendDisguised).
-        if let secs = voiceSeconds, VoiceDisguise.mode(for: peerId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
-            let mode = VoiceDisguise.mode(for: peerId)
+        if let secs = voiceSeconds, !name.hasPrefix("disguised_"), case let mode = VoiceDisguise.sendMode(peerId), mode != VoiceDisguise.off {
             Task.detached {
                 let out = VoiceDisguise.apply(data, mode: mode)
                 await MainActor.run {
@@ -1074,6 +1073,11 @@ struct InputBar: View {
     var onCamera: () -> Void = {}
     // A recorded voice message and its length in seconds.
     var onVoice: (Data, Int) -> Void = { _, _ in }
+    // Where a voice is disguised (its conversation): the mask, to leave it off for this message.
+    var disguiseConv: String? = nil
+    @State private var disguiseOff = false
+    @State private var dragUp: CGFloat = 0
+    private var disguised: Bool { disguiseConv != nil && VoiceDisguise.mode(for: disguiseConv) != VoiceDisguise.off }
     // The view-once switch (Android ViewOnceToggleBadge), in a conversation only.
     var viewOnce: Binding<Bool>? = nil
     // A room whose creator turned voice messages off: the send button only (Android allowVoice).
@@ -1114,6 +1118,21 @@ struct InputBar: View {
             .frame(width: 48, height: 48)
             .background(Circle().fill(dark && empty && !locked && allowVoice ? Color(hex: 0xE8EAF0) : Palette.appAccent))
             .contentShape(Circle())
+            // Recording, not locked yet: the padlock above, rising with the finger (Android).
+            .overlay(alignment: .top) {
+                if recording && !locked && !cancelAnim {
+                    VStack(spacing: 4) {
+                        Image("coura_lock").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                            .foregroundStyle(Color(hex: 0x3B5BF6))
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Palette.border))
+                            .overlay(Circle().stroke(Color(hex: 0x3B5BF6), lineWidth: 1.5))
+                        RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.15)).frame(width: 2, height: 30)
+                    }
+                    .offset(y: -86 - min(dragUp, 150))
+                    .allowsHitTesting(false)
+                }
+            }
             .gesture(micGesture(empty: empty))
             .accessibilityElement().accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("sendMessage")
@@ -1140,7 +1159,8 @@ struct InputBar: View {
                 }
                 guard recording, !locked, !cancelAnim else { return }
                 dragX = min(0, v.translation.width)
-                if v.translation.height < -150 { locked = true; dragX = 0 }
+                dragUp = max(0, -v.translation.height)
+                if v.translation.height < -150 { locked = true; dragX = 0; dragUp = 0 }
                 else if v.translation.width < -80 {
                     recorder.cancel(); recording = false; dragX = 0
                     cancelAnim = true
@@ -1149,6 +1169,7 @@ struct InputBar: View {
             }
             .onEnded { _ in
                 pressed = false
+                dragUp = 0
                 if locked {
                     // Locked: this press was on the send button.
                     if recording { finish() }
@@ -1161,7 +1182,9 @@ struct InputBar: View {
     private func finish() {
         let out = recorder.stop()
         recording = false; locked = false; dragX = 0
-        if let (data, secs) = out { onVoice(data, secs) }
+        VoiceDisguise.skipNext = disguised && disguiseOff
+        disguiseOff = false
+        if let (data, secs) = out { onVoice(data, secs) } else { VoiceDisguise.skipNext = false }
     }
 
     private var recordingBar: some View {
@@ -1174,13 +1197,20 @@ struct InputBar: View {
                 Text(timeText).font(mono(14, .semibold)).foregroundStyle(Palette.textWhite)
                 VoiceSlideHint(dragX: dragX)
             } else {
-                Button { recorder.cancel(); recording = false; locked = false } label: {
+                Button { recorder.cancel(); recording = false; locked = false; disguiseOff = false } label: {
                     Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 18, height: 18)
                         .foregroundStyle(Palette.textMuted).frame(width: 32, height: 32)
                 }
                 RecordingWave(paused: recorder.paused)
                 Text(timeText).font(mono(14, .semibold)).foregroundStyle(Palette.textWhite)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // Only when the voice is disguised here: it can be left off for this message.
+                if disguised {
+                    VoiceDisguiseToggleBadge(isOn: !disguiseOff) { disguiseOff.toggle() }
+                }
+                if let viewOnce {
+                    ViewOnceToggleBadge(isOn: viewOnce.wrappedValue) { viewOnce.wrappedValue.toggle() }
+                }
                 Button { recorder.togglePause() } label: {
                     Image(recorder.paused ? "mi_play_arrow" : "mi_pause").renderingMode(.template).resizable()
                         .frame(width: 22, height: 22).foregroundStyle(Color(hex: 0xef4444)).frame(width: 32, height: 32)

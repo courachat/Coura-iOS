@@ -28,6 +28,15 @@ enum VoiceDisguise {
         return global
     }
 
+    // The mask tapped off while recording: this message goes undisguised (Android
+    // VoiceDisguiseRecording.override). Read once by the next voice sent.
+    nonisolated(unsafe) static var skipNext = false
+    static func sendMode(_ conv: String?) -> String {
+        let m = mode(for: conv)
+        if skipNext { skipNext = false; return off }
+        return m
+    }
+
     // The voice message changed for this mode; nil when it failed (then nothing is sent).
     static func apply(_ data: Data, mode: String) -> Data? {
         guard mode != off else { return data }

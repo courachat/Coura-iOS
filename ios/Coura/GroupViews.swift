@@ -211,7 +211,7 @@ struct GroupChatView: View {
             MentionSuggestions(text: $draft, members: mentionMembers)
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) },
+                     onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: groupId,
                      viewOnce: $viewOnceMode)
             }
         }
@@ -681,8 +681,7 @@ struct GroupChatView: View {
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
     private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
-        if let secs = voiceSeconds, VoiceDisguise.mode(for: groupId) != VoiceDisguise.off, !name.hasPrefix("disguised_") {
-            let mode = VoiceDisguise.mode(for: groupId)
+        if let secs = voiceSeconds, !name.hasPrefix("disguised_"), case let mode = VoiceDisguise.sendMode(groupId), mode != VoiceDisguise.off {
             Task.detached {
                 let out = VoiceDisguise.apply(data, mode: mode)
                 await MainActor.run {

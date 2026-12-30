@@ -371,7 +371,7 @@ struct RoomView: View {
 
     // A voice message, disguised first when this room's voice disguise is on (as in a group).
     private func sendVoice(_ data: Data, _ secs: Int) {
-        let mode = VoiceDisguise.mode(for: channelId)
+        let mode = VoiceDisguise.sendMode(channelId)
         guard mode != VoiceDisguise.off else { Task { await upload([(data, "voice.aac", "audio/aac")], caption: "", voiceSeconds: secs) }; return }
         Task.detached {
             let out = VoiceDisguise.apply(data, mode: mode)
@@ -446,7 +446,7 @@ struct RoomView: View {
         }
         // The group's writing bar: files, camera, voice when the room allows it (Android ChannelComposer).
         InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                 onVoice: { data, secs in sendVoice(data, secs) }, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
+                 onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
     }
 
     private func send() {

@@ -325,7 +325,7 @@ struct ChannelDmChat: View {
                 if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : sendText() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
-                         onVoice: { data, secs in sendVoice(data, secs) },
+                         onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId,
                          allowVoice: creatorSide || channel?.dmVoice == true)
             }
         }
@@ -531,7 +531,7 @@ struct ChannelDmChat: View {
 
     // A voice message, disguised as chosen for this channel.
     private func sendVoice(_ data: Data, _ secs: Int) {
-        let mode = VoiceDisguise.mode(for: channelId)
+        let mode = VoiceDisguise.sendMode(channelId)
         guard mode != VoiceDisguise.off else { sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs); return }
         Task.detached {
             let out = VoiceDisguise.apply(data, mode: mode)
