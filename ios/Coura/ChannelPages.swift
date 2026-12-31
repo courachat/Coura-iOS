@@ -352,7 +352,9 @@ struct ChannelSettingsView: View {
                     .accessibilityIdentifier("saveInfo")
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(.horizontal, 4).padding(.vertical, 8)
+            .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
+            Rectangle().fill(Palette.border).frame(height: 1)
             ScrollView {
                 VStack(spacing: 0) {
                     // Picture with the name beside it, the description below; a camera badge while
@@ -480,7 +482,10 @@ struct ChannelSettingsView: View {
         }
         .fullScreenCover(isPresented: $showPicture) {
             if let img = ChannelPictures.image(c) {
-                ProfilePhotoFullscreen(image: img, title: room ? "Room settings" : "Channel settings", onDismiss: { showPicture = false })
+                // With edit and delete, as for a group (Android ProfilePhotoFullscreen isEditable).
+                ProfilePhotoFullscreen(image: img, title: room ? "Room settings" : "Channel settings", editable: true, onDismiss: { showPicture = false },
+                                       onEdit: { showPicture = false; pickingPicture = true },
+                                       onDelete: { showPicture = false; Task { await ChannelCreator.update(channelId) { $0.picture = nil } } })
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
@@ -918,7 +923,7 @@ struct ChannelDurationView: View {
                 .padding(.horizontal, 24)
             }
         }
-        .background(Palette.infoPage.ignoresSafeArea())
+        .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }
 }
@@ -939,7 +944,7 @@ struct ChannelAdminsView: View {
                     }
                     ForEach(admins, id: \.pk) { a in
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: a.pk, name: channelPseudonym(a.pk, channelId: channelId), size: 40, fontSize: 14)
+                            MemberAvatar(pk: a.pk, name: channelPseudonym(a.pk, channelId: channelId), size: 40)
                             Text((a.name ?? "").isEmpty ? channelPseudonym(a.pk, channelId: channelId) : a.name!)
                                 .font(roboto(15)).foregroundStyle(Palette.textWhite)
                             Spacer()
@@ -1082,7 +1087,7 @@ struct ChannelDmSettingsView: View {
                 }
             }
         }
-        .background(Palette.infoPage.ignoresSafeArea())
+        .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             if naming {
