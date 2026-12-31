@@ -549,9 +549,8 @@ struct RoomView: View {
     // The room's menu (Android's): info, search, share, mute, clear, destroy (creator) or leave.
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
         var items: [(String, String)] = [("info", "Room info"), ("search", "Search")]
-        if isCreator || c?.share == true { items.append(("share", "Share the link")) }
+        if isCreator || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share room")) }
         items.append(("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute"))
-        if isCreator { items.append(("approve", "Approve new participants")) }
         items.append(("clear", "Clear content"))
         items.append(isCreator ? ("destroy", "Destroy the room now") : ("leave", "Leave the room"))
         return items
@@ -560,7 +559,7 @@ struct RoomView: View {
     private func pick(_ id: String, _ c: ChannelRec?) {
         menu = false
         switch id {
-        case "share": sharing = ChannelCreator.permanentLink(channelId)
+        case "share": sharing = ChannelCreator.permanentLink(channelId) ?? c?.shareLink
         case "mute": if var ch = c { ch.muted.toggle(); store.upsert(ch) }
         case "approve":
             let on = ChannelCreator.own(channelId)?.approve != true
@@ -581,24 +580,20 @@ struct RoomView: View {
         }
         if confirmDestroy {
             DeleteConfirmDialog(title: "Destroy the room now", message: "The room and all its messages will be destroyed for everyone, now. This cannot be undone.",
-                                confirmLabel: "Destroy", onCancel: { confirmDestroy = false }) {
+                                confirmLabel: "Destroy the room now", onCancel: { confirmDestroy = false }) {
                 confirmDestroy = false
                 Task { await ChannelCreator.closeChannel(channelId); dismiss() }
             }
         }
         if confirmLeave {
-            DeleteConfirmDialog(title: "Leave the room", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+            DeleteConfirmDialog(title: "Leave the room", confirmLabel: "Leave the room", onCancel: { confirmLeave = false }) {
                 confirmLeave = false
                 Task { await ChannelEngine.leave(channelId) }
                 dismiss()
             }
         }
         if confirmClear {
-            DeleteConfirmDialog(title: "Clear content", message: "Posts will be cleared from this device. New posts will keep arriving.",
-                                confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
-                confirmClear = false
-                if var ch = c { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
-            }
+            ChannelClearDialog(channelId: channelId, creator: isCreator) { confirmClear = false }
         }
         if deleting {
             let chosen = visible.filter { selected.contains($0.id) }

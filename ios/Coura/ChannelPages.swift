@@ -221,11 +221,7 @@ struct ChannelInfoView: View {
         }
         .overlay {
             if confirmClear {
-                DeleteConfirmDialog(title: "Clear content", confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
-                    confirmClear = false
-                    if var ch = c { ch.posts = ch.posts.map { var p = $0; p.deleted = true; p.text = ""; p.files = []; return p }; store.upsert(ch) }
-                    ChannelSocialStore.shared.forget(channelId)
-                }
+                ChannelClearDialog(channelId: channelId, creator: ChannelCreator.isMine(channelId)) { confirmClear = false }
             }
             if confirmRemove {
                 DeleteConfirmDialog(title: mine ? (room ? "Destroy the room now" : "Delete channel") : (room ? "Leave the room" : "Leave channel"),

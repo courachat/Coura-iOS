@@ -185,6 +185,12 @@ enum ChannelCreator {
         return await pool(c).publish(Publisher.eventJson(w.outer)) > 0
     }
 
+    // Every post deleted for every reader (Android deleteAllPosts, "Clear for everyone").
+    static func deleteAllPosts(_ id: String) async {
+        for p in (ChannelStore.shared.channel(id)?.posts ?? []) where !p.deleted { await deletePost(id, postId: p.id) }
+        if var c = ChannelStore.shared.channel(id) { c.unread = 0; ChannelStore.shared.upsert(c) }
+    }
+
     // Deleting a post for every reader (§5.2): the creator any, an administrator its own.
     static func deletePost(_ id: String, postId: String) async {
         guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }

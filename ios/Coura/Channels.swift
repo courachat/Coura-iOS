@@ -470,6 +470,8 @@ enum ChannelEngine {
                     c.endsAt = min(c.endsAt ?? end, end)
                     c.maxMembers = (item["max"] as? NSNumber)?.intValue
                     c.share = item["share"] as? Bool
+                    // Participants may share the room: its permanent link comes with it (Android permanentLink).
+                    c.shareLink = c.share == true ? (item["link"] as? String).flatMap { $0.isEmpty ? nil : $0 } : nil
                     c.voice = item["voice"] as? Bool ?? true
                 }
                 c.about = String((item["about"] as? String ?? "").prefix(512))
@@ -1128,11 +1130,7 @@ struct ChannelView: View {
         }
         .overlay {
             if confirmClear {
-                DeleteConfirmDialog(title: "Clear content", message: "Posts will be cleared from this device. New posts will keep arriving.",
-                                    confirmLabel: "Clear content", onCancel: { confirmClear = false }) {
-                    confirmClear = false
-                    if var ch = store.channel(channelId) { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
-                }
+                ChannelClearDialog(channelId: channelId, creator: mine) { confirmClear = false }
             }
             if confirmDelete {
                 DeleteConfirmDialog(title: "Delete channel", message: "The channel and its posts will disappear for all subscribers too. This cannot be undone.",

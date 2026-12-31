@@ -246,3 +246,56 @@ enum SelectionRules {
         return l.indices.min { l[$0].gridIndex < l[$1].gridIndex }
     }
 }
+
+// "Clear content" of a channel or room (Android): its creator chooses for everyone or for itself; a
+// reader confirms clearing this device.
+struct ChannelClearDialog: View {
+    let channelId: String
+    let creator: Bool
+    let onClose: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    static func clearHere(_ channelId: String) {
+        let store = ChannelStore.shared
+        if var ch = store.channel(channelId) { ch.posts = []; ch.unread = 0; ch.clearedBefore = ChannelEngine.now(); store.upsert(ch) }
+        ChannelSocialStore.shared.forget(channelId)
+    }
+
+    var body: some View {
+        if creator {
+            let fill = scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)
+            ZStack {
+                Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
+                VStack(spacing: 8) {
+                    Text("Clear content").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 12)
+                    Button {
+                        onClose()
+                        // Detached: one delete per post, it must not stop when the screen closes.
+                        let id = channelId
+                        Task.detached { await ChannelCreator.deleteAllPosts(id) }
+                    } label: {
+                        Text("Clear for everyone").font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
+                            .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(fill))
+                    }
+                    .accessibilityIdentifier("clearForEveryone")
+                    Button { Self.clearHere(channelId); onClose() } label: {
+                        Text("Clear for me").font(roboto(13)).foregroundStyle(Palette.textWhite)
+                            .frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(fill))
+                    }
+                    .accessibilityIdentifier("clearForMe")
+                    Button(action: onClose) {
+                        Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 40)
+                    }
+                }
+                .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 12)
+                .background(RoundedRectangle(cornerRadius: 18).fill(Palette.dialogBg))
+                .padding(.horizontal, 24)
+            }
+        } else {
+            DeleteConfirmDialog(title: "Clear content", message: "Posts will be cleared from this device. New posts will keep arriving.",
+                                confirmLabel: "Confirm", onCancel: onClose) {
+                Self.clearHere(channelId); onClose()
+            }
+        }
+    }
+}
