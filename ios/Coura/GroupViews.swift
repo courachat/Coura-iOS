@@ -487,7 +487,7 @@ struct GroupChatView: View {
         // Administrators only (checked on every phone too): one message, or an album through its first.
         let ordered = msgs.sorted { $0.ts < $1.ts }
         let items = ordered.map { SelectionRules.Item(text: $0.text, file: $0.file, poll: $0.poll, gridId: $0.file?.gridId, gridIndex: $0.file?.gridIndex ?? 0) }
-        if let k = SelectionRules.pinTarget(items), let g = groups.group(groupId), g.adminId == account.couraId {
+        if let k = SelectionRules.pinTarget(items), let g = groups.group(groupId), g.isAdmin(account.couraId ?? "") {
             let m = ordered[k]
             let isPinned = g.pinnedIds().contains(m.id)
             list.append(.init(id: "pin", label: isPinned ? "Unpin" : "Pin", icon: isPinned ? "coura_pin_filled" : "coura_pin", rank: 3) {

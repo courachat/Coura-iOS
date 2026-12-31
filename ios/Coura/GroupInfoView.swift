@@ -206,7 +206,7 @@ struct GroupInfoView: View {
         }
         .fullScreenCover(isPresented: $fullscreen) {
             if let img = photos.image(groupId) {
-                ProfilePhotoFullscreen(image: img, editable: groups.group(groupId)?.adminId == account.couraId,
+                ProfilePhotoFullscreen(image: img, editable: groups.group(groupId)?.isAdmin(account.couraId ?? "") ?? false,
                                        onDismiss: { fullscreen = false }, onEdit: { fullscreen = false; picking = true }, onDelete: {
                     fullscreen = false
                     photos.deleteGroup(groupId, account: account, members: groups.group(groupId)?.members ?? [])
@@ -222,7 +222,7 @@ struct GroupInfoView: View {
         }
         .overlay {
             if confirmClear {
-                GroupClearDialog(amIAdmin: group?.adminId == account.couraId,
+                GroupClearDialog(amIAdmin: group?.isAdmin(account.couraId ?? "") ?? false,
                                  onForEveryone: { confirmClear = false; clearForEveryone() },
                                  onForMe: { confirmClear = false; groups.clear(groupId) },
                                  onCancel: { confirmClear = false })

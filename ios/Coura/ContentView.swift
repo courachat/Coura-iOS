@@ -133,13 +133,13 @@ struct SessionRunner: ViewModifier {
             guard let gid = c.body["groupId"] as? String, let g = groups.group(gid) else { return true }
             guard g.members.contains(c.from) else { return true }
             // Cleared for everyone: by its administrator only.
-            if c.type == "group_clear_discussion" { if c.from == g.adminId { groups.clear(gid) }; return true }
+            if c.type == "group_clear_discussion" { if g.isAdmin(c.from) { groups.clear(gid) }; return true }
             let mid = (c.type == "group_msg_deleted" ? c.body["deletedMsgId"] : c.body["id"]) as? String ?? ""
             guard let target = groups.message(mid, group: gid) else { return false }
             switch c.type {
             // Pinned by an administrator, for every member.
             case "group_pin":
-                if g.adminId == c.from {
+                if g.isAdmin(c.from) {
                     let pin = c.body["pin"] as? Bool ?? true
                     if groups.applyPin(mid, group: gid, pinned: pin, at: at, durSec: (c.body["dur"] as? NSNumber)?.int64Value ?? 0) && pin {
                         let name = chats.conversation(c.from).map { $0.name } ?? c.from
