@@ -881,11 +881,11 @@ struct ChannelView: View {
     private func menuItems(_ c: ChannelRec?) -> [(String, String)] {
         let mute = ("mute", (c?.muted ?? false) ? "ctx.channel.unmute" : "Mute")
         if mine {
-            return [("search", "Search"), ("info", "Channel info"), ("stats", "Statistics"), ("share", "Share the link"),
+            return [("search", "Search"), ("info", "Channel info"), ("stats", "Statistics"), ("share", "Share channel"),
                     mute, ("clear", "Clear content"), ("fingerprint", "Channel fingerprint"), ("delete", "Delete channel")]
         }
         var items: [(String, String)] = [("search", "Search"), ("info", "Channel info")]
-        if c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share the link")) }
+        if c?.adminLink != nil || (c?.share == true && c?.shareLink != nil) { items.append(("share", "Share channel")) }
         items += [("clear", "Clear content"), mute, ("fingerprint", "Channel fingerprint"), ("leave", "Leave channel")]
         return items
     }
