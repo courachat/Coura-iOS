@@ -122,7 +122,11 @@ enum HMACHex {
     }
 }
 
-extension Notification.Name { static let channelDmsChanged = Notification.Name("coura.channelDmsChanged") }
+extension Notification.Name {
+    static let channelDmsChanged = Notification.Name("coura.channelDmsChanged")
+    // A link conversation just got established (Android LinkHandshakeManager.established).
+    static let linkEstablished = Notification.Name("coura.linkEstablished")
+}
 
 // "Write to the team" (Android TeamChatScreen): the official channel joined in the background, then
 // the private conversation with its creator.

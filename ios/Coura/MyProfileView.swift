@@ -78,13 +78,17 @@ struct MyProfileView: View {
         }
         .background(Palette.infoPage.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        // Asked once, on first open, when there is none (Android showNamePrompt).
+        .onAppear { if linkName.isEmpty && !linkNameAsked { askName = "open" } }
+        // The link shown on the one-time tab was used: nothing left to do here (Android).
+        .onReceive(NotificationCenter.default.publisher(for: .linkEstablished)) { _ in if tab == 1 { dismiss() } }
         .overlay {
             if let kind = askName {
                 LinkNamePrompt { name in
                     askName = nil
                     linkNameAsked = true
                     if let name, !name.isEmpty { linkName = name }
-                    shareOneTime(kind)
+                    if kind != "open" { shareOneTime(kind) }
                 }
             }
         }

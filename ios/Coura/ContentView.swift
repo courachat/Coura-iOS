@@ -262,12 +262,14 @@ struct SessionRunner: ViewModifier {
                     // renamed it myself; a permanent line says so (never a notification).
                     for (cid, old, new) in LinkEngine.shared.takeNameChanges() {
                         if let conv = chats.conversation(cid) {
-                            if conv.name == old || conv.name == String(localized: "Contact", bundle: AppLanguage.bundle) { chats.saveContact(id: cid, name: new) }
+                            if conv.name == old || conv.name == String(localized: "Contact", bundle: AppLanguage.bundle)
+                                || conv.name == String(localized: "Link contact", bundle: AppLanguage.bundle) { chats.saveContact(id: cid, name: new) }
                             chats.addNotice(String(localized: "This contact changed their display name.", bundle: AppLanguage.bundle), peer: cid)
                         }
                     }
                     for c in LinkEngine.shared.takeEstablished() {
-                        chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : c.declaredName)
+                        chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Link contact", bundle: AppLanguage.bundle) : c.declaredName)
+                        NotificationCenter.default.post(name: .linkEstablished, object: c.id)
                         // "🔗 Connected with …" (Android link_connected_with).
                         let who = c.declaredName.isEmpty ? String(localized: "a new contact", bundle: AppLanguage.bundle) : c.declaredName
                         if account.space.isDisplayed { Toast.shared.show(String(format: String(localized: "🔗 Connected with %@", bundle: AppLanguage.bundle), who)) }
