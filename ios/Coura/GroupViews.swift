@@ -827,6 +827,17 @@ struct GroupChatView: View {
             let ok = await GroupMessenger.sendText(text, groupId: groupId, members: members, messageId: msgId, ts: ts,
                                                    me: me, relays: RelayPool(), replyTo: replyTo, preview: preview, ttl: ttl, mentions: mentions)
             groups.setStatus(ok ? "sent" : "error", message: msgId, group: groupId)
+            // Sent before its link's preview was ready: fetched now, then sent to each member on its
+            // own (Android group_link_preview_update).
+            if ok, preview == nil, LinkPreview.enabled, let url = LinkPreview.firstUrl(text),
+               let p = await LinkPreview.fetch(url, accountSk: sk)?.0 {
+                groups.setPreview(p, message: msgId, group: groupId)
+                var body: [String: Any] = ["type": "group_link_preview_update", "targetMsgId": msgId]
+                for (k, v) in p.fields { body[k] = v }
+                for m in members where m != id {
+                    _ = try? await Messenger.sendPayload(body, to: m, myPubkeyHex: pub, privkey: sk, relays: RelayPool())
+                }
+            }
         }
     }
 }
