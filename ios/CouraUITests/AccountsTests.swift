@@ -23,7 +23,13 @@ final class AccountsTests: XCTestCase {
     }
     private func openAccounts() {
         XCTAssertTrue(app.buttons["menu"].waitForExistence(timeout: 20))
-        app.buttons["menu"].tap(); sleep(1)
+        // A notification banner (the room poll of another test) may cover the header and take the
+        // tap: tapped again once it has gone.
+        for _ in 0..<4 {
+            app.buttons["menu"].tap(); sleep(1)
+            if any("menu-settings").waitForExistence(timeout: 3) { break }
+            sleep(4)
+        }
         tap("menu-settings")
         tap("settings-account")
     }
