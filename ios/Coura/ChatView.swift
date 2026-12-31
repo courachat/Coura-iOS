@@ -597,7 +597,8 @@ struct ChatView: View {
 
     // A file or a voice message: shown at once from its local copy, then encrypted, uploaded
     // and sent (Android sendMsg with attachments / sendVoiceMessage).
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false,
+                          caption: String = "") {
         guard let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         // A voice message: disguised first when asked; if that fails nothing is sent (Android sendDisguised).
         if let secs = voiceSeconds, !name.hasPrefix("disguised_"), case let mode = VoiceDisguise.sendMode(peerId), mode != VoiceDisguise.off {
@@ -613,13 +614,11 @@ struct ChatView: View {
         let name = name.hasPrefix("disguised_") ? "voice.aac" : name
         if keyMode.enabled {
             guard !keyMode.key.isEmpty else { Toast.shared.show("Enter a key, or turn key mode off."); return }
-            sendKeyedFile(data, name: name, mime: mime, id: id, pub: pub, sk: sk)
+            sendKeyedFile(data, name: name, mime: mime, id: id, pub: pub, sk: sk, caption: caption)
             return
         }
-        let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        if !caption.isEmpty { draft = "" }
-        let replyTo = replyTarget?.id
-        replyTarget = nil
+        // A file never answers a message (Android: only a text carries replyToId).
+        let replyTo: String? = nil
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
@@ -687,9 +686,7 @@ struct ChatView: View {
 
     // Key mode: the file encrypted and uploaded as usual, its key and name sent under the shared key
     // (Android uploadAndSendKeyedFile / sendKeyedFileMessage).
-    private func sendKeyedFile(_ data: Data, name: String, mime: String, id: String, pub: String, sk: Data) {
-        let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !caption.isEmpty { draft = "" }
+    private func sendKeyedFile(_ data: Data, name: String, mime: String, id: String, pub: String, sk: Data, caption: String = "") {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
@@ -718,9 +715,18 @@ struct ChatView: View {
         if !pending.isEmpty {
             let files = pending
             pending = []
+            // The text typed: the caption of the last file sent, photos and videos going first (Android).
+            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            replyTarget = nil
             // View-once for each of them when the switch is on (sendFile turns it off after one).
             let once = viewOnceMode
-            AttachmentTray.dispatch(files) { f, grid in viewOnceMode = once; sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original) }
+            var left = files.count
+            AttachmentTray.dispatch(files) { f, grid in
+                left -= 1
+                viewOnceMode = once
+                sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original, caption: left == 0 ? caption : "")
+            }
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -749,6 +755,15 @@ struct ChatView: View {
                                                  store: account.store, relays: RelayPool(), messageId: msgId, ts: ts, replyTo: replyTo, ttl: ttl,
                                                  preview: keyed == nil ? preview : nil, isKeyed: keyed != nil)
                 chats.setStatus("sent", message: msgId, peer: peerId)
+                // The text went without waiting for its link's preview: fetched now (only by me, the
+                // sender), then sent on its own (Android link_preview_update).
+                if keyed == nil, preview == nil, LinkPreview.enabled, let url = LinkPreview.firstUrl(text),
+                   let p = await LinkPreview.fetch(url, accountSk: sk)?.0 {
+                    chats.setPreview(p, message: msgId, peer: peerId)
+                    var body: [String: Any] = ["type": "link_preview_update", "targetMsgId": msgId]
+                    for (k, v) in p.fields { body[k] = v }
+                    _ = try? await Messenger.sendPayload(body, to: peerId, myPubkeyHex: pub, privkey: sk, relays: RelayPool())
+                }
             } catch {
                 chats.setStatus("error", message: msgId, peer: peerId)
             }

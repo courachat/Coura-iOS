@@ -1993,3 +1993,5 @@
 "%@ MB" = "%@ Mo";
 
 "ctx.upload.failedShort" = "Échec";
+
+"✓ %lld files saved" = "✓ %lld fichiers enregistrés";

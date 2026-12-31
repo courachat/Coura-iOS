@@ -45,6 +45,8 @@ struct LinkIncoming {
     var delivered: [String] = []
     var cleared: [String] = []
     var callSignals: [(from: String, payload: [String: Any])] = []
+    // A link preview sent after its text (Android LinkMessenger "link_preview_update").
+    var previewUpdates: [(from: String, target: String, preview: LinkPreview)] = []
 }
 
 @MainActor
@@ -420,7 +422,11 @@ final class LinkEngine: ObservableObject {
                 }
                 return
             }
-            if type == "wake_info" || type == "link_preview_update" || type.hasPrefix("link_") { return }
+            if type == "link_preview_update" {
+                if let t = j["targetMsgId"] as? String, !t.isEmpty, let p = LinkPreview.from(j) { out.previewUpdates.append((convId, t, p)) }
+                return
+            }
+            if type == "wake_info" || type.hasPrefix("link_") { return }
             if type == "clear_conv" { out.cleared.append(convId); return }
             if ["deleted", "edited", "react", "pin", "poll_vote", "poll_close", "conversation-ttl-update"].contains(type) {
                 out.controls.append(Inbox.Control(from: convId, type: type, body: j, ts: ts)); return

@@ -20,3 +20,5 @@
 
 // The short "Failed" on a photo whose upload failed (Android upload_failed_short).
 "ctx.upload.failedShort" = "Failed";
+
+"✓ %lld files saved" = "✓ %lld files saved";
