@@ -107,6 +107,15 @@ struct GroupChatView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(group?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                         let n = group?.members.count ?? 0
+                        if calls.activeCalls[groupId] != nil && calls.roomId != groupId {
+                            // A call going on here that I am not in: the green badge (Android), not the member count.
+                            HStack(spacing: 4) {
+                                Image("ic_calls").renderingMode(.template).resizable().frame(width: 12, height: 12)
+                                Text("Call in progress").font(roboto(12, .semibold))
+                            }
+                            .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x00a884)))
+                        } else {
                         // Members, then the group's disappearing delay when it has one ("· ⏱ 1 hour").
                         HStack(spacing: 0) {
                             (n == 1 ? Text("1 member") : Text("\(n) members")).font(roboto(12)).foregroundStyle(Palette.textMuted)
@@ -114,6 +123,7 @@ struct GroupChatView: View {
                                 Text("  ·  ⏱ " + String(localized: String.LocalizationValue(ChatPrefs.ttlLabel(ttl)), bundle: AppLanguage.bundle))
                                     .font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
+                        }
                         }
                     }
                     .padding(.leading, 12)
