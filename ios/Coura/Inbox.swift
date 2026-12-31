@@ -213,7 +213,7 @@ final class Inbox: ObservableObject {
                 guard let gid = env.payload["groupId"] as? String, let name = env.payload["groupName"] as? String,
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
                 groupInvites.append(GroupInvite(id: gid, name: name, adminId: env.payload["adminId"] as? String ?? env.from,
-                                                members: members, description: env.payload["description"] as? String ?? "",
+                                                members: members, description: String((env.payload["description"] as? String ?? "").prefix(200)),
                                                 from: env.from, admins: env.payload["admins"] as? [String] ?? []))
             case "group_skdm":
                 guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store),

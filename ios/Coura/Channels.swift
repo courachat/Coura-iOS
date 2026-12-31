@@ -567,9 +567,9 @@ enum ChannelEngine {
     static func attachment(_ f: [String: Any]) -> Attachment? {
         guard let url = f["url"] as? String, url.hasPrefix("https://"), let key = f["key"] as? String, !key.isEmpty else { return nil }
         let type = f["type"] as? String ?? "file"
-        let name = ((f["name"] as? String) ?? "file").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+        let name = String(((f["name"] as? String) ?? "file").prefix(200)).replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
         return Attachment(kind: ["image", "video", "audio", "audiofile"].contains(type) ? type : "file", name: name,
-                          mime: f["mime"] as? String ?? "application/octet-stream", size: (f["size"] as? NSNumber)?.int64Value ?? 0,
+                          mime: String((f["mime"] as? String ?? "application/octet-stream").prefix(100)), size: (f["size"] as? NSNumber)?.int64Value ?? 0,
                           url: url, key: key, inline: nil, local: nil, duration: (f["dur"] as? NSNumber)?.intValue,
                           width: (f["w"] as? NSNumber)?.intValue, height: (f["h"] as? NSNumber)?.intValue,
                           viewOnce: f["vo"] as? Bool == true && type != "file" ? true : nil,

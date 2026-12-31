@@ -156,6 +156,11 @@ struct NewConversationView: View {
     // As triggerLink on Android: the ID must resolve and have keys before the conversation opens.
     static func formatId(_ raw: String) -> String {
         let clean = String(raw.uppercased().filter { $0.isLetter || $0.isNumber })
+        // A dash typed right after a group of three stays: removing it rewrote the field while the
+        // person was typing, which could swallow the next key.
+        if raw.hasSuffix("-"), clean.count == 3 || clean.count == 6 {
+            return formatId(clean) + "-"
+        }
         if clean.count <= 3 { return clean }
         let c = Array(clean)
         if c.count <= 6 { return String(c[0..<3]) + "-" + String(c[3...]) }
