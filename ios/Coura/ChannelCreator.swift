@@ -468,7 +468,7 @@ struct NewChannelView: View {
         let can = !name.trimmingCharacters(in: .whitespaces).isEmpty && !creating
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
+                HStack(spacing: 4) {
                     Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 32, height: 32) }
                     Text("New channel").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                     Spacer()
@@ -484,16 +484,12 @@ struct NewChannelView: View {
                     .accessibilityIdentifier("createChannel")
                 }
                 .padding(.vertical, 16)
-                field($name, "Channel name", 64)
-                field($about, "Description (optional)", 512)
+                field($name, "Channel name", 64, lines: 1...1)
+                field($about, "Description (optional)", 512, lines: 1...6)
                 Text("Post duration").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
                 ForEach(durations, id: \.0) { code, label in
-                    HStack(spacing: 12) {
-                        ZStack {
-                            if retention == code { Circle().fill(Palette.appAccent); Circle().fill(.white).frame(width: 9, height: 9) }
-                            else { Circle().stroke(Palette.textMuted, lineWidth: 2) }
-                        }
-                        .frame(width: 20, height: 20)
+                    HStack(spacing: 0) {
+                        MaterialRadio(selected: retention == code)
                         Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
                         Spacer()
                     }
@@ -508,18 +504,19 @@ struct NewChannelView: View {
                 Text("Invite-only: only people with the link can join the channel. If the link leaks, change it.")
                     .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(4)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 20).padding(.bottom, 24)
         }
         .background(Palette.bgDark2.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func field(_ text: Binding<String>, _ hint: LocalizedStringKey, _ max: Int) -> some View {
+    // Android Field: a 1 pt border, no fill.
+    private func field(_ text: Binding<String>, _ hint: LocalizedStringKey, _ max: Int, lines: ClosedRange<Int>) -> some View {
         TextField("", text: Binding(get: { text.wrappedValue }, set: { text.wrappedValue = String($0.prefix(max)) }),
-                  prompt: Text(hint).foregroundColor(Palette.textMuted), axis: .vertical)
-            .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...5)
-            .padding(.horizontal, 14).padding(.vertical, 13)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                  prompt: Text(hint).foregroundColor(Palette.textMuted), axis: lines.upperBound > 1 ? .vertical : .horizontal)
+            .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(lines)
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
     }
 
     private func create() {
@@ -535,5 +532,17 @@ struct NewChannelView: View {
                 Toast.shared.show(String(localized: "Couldn't create the channel. Check your connection.", bundle: AppLanguage.bundle))
             }
         }
+    }
+}
+
+// Material's radio button: a 2 pt ring, a 10 pt dot when chosen, in its 48 pt touch area.
+struct MaterialRadio: View {
+    let selected: Bool
+    var body: some View {
+        ZStack {
+            Circle().stroke(selected ? Palette.appAccent : Palette.textMuted, lineWidth: 2).frame(width: 18, height: 18)
+            if selected { Circle().fill(Palette.appAccent).frame(width: 10, height: 10) }
+        }
+        .frame(width: 48, height: 48)
     }
 }

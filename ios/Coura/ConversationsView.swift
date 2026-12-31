@@ -726,7 +726,7 @@ struct ConversationRow: View {
                         TimelineView(.periodic(from: .now, by: 60)) { ctx in
                             HStack(spacing: 2) {
                                 Image(systemName: "timer").font(.system(size: 12)).foregroundStyle(Palette.textMuted)
-                                Text(roomTimeLeft(end, now: ctx.date)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                                Text(roomTimeLeft(end)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
                         }
                         .padding(.leading, 2).fixedSize()

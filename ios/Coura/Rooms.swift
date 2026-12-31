@@ -12,7 +12,7 @@ func roomPseudonym(_ pk: String) -> String {
 }
 
 // "18 h", "2 d 5 h", "45 min": what is left before the end, to the minute (Android roomTimeLeft).
-func roomTimeLeft(_ endsAt: Int64, now: Date = Date()) -> String {
+func roomTimeLeft(_ endsAt: Int64, now: Date = Date(timeIntervalSince1970: TrustedClock.now)) -> String {
     let left = max(0, endsAt - Int64(now.timeIntervalSince1970))
     let minutes = max(1, Int((left + 59) / 60))
     let hours = Int((left + 3599) / 3600)
@@ -30,7 +30,7 @@ struct RoomCountdownLine: View {
             HStack(spacing: 5) {
                 Image("mo_timer").renderingMode(.template).resizable().frame(width: 16, height: 16)
                 Text(String(localized: "Ephemeral room", bundle: AppLanguage.bundle) + " · "
-                     + String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(endsAt, now: ctx.date)))
+                     + String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(endsAt)))
                     .font(roboto(14, .semibold))
             }
             .foregroundStyle(Palette.accentBlue)
@@ -214,7 +214,7 @@ struct RoomView: View {
                     Text(c?.name ?? "").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     if let end = c?.endsAt {
                         TimelineView(.periodic(from: .now, by: 60)) { ctx in
-                            Text(String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(end, now: ctx.date)))
+                            Text(String(format: String(localized: "Destroyed in %@", bundle: AppLanguage.bundle), roomTimeLeft(end)))
                                 .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                         }
                     }
@@ -663,7 +663,7 @@ struct NewRoomView: View {
         let can = !name.trimmingCharacters(in: .whitespaces).isEmpty && !creating
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: 4) {
                     Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 32, height: 32) }
                     Text("New ephemeral room").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                     Spacer()
@@ -681,8 +681,8 @@ struct NewRoomView: View {
                 .padding(.horizontal, 20).padding(.vertical, 16)
                 InfoCard {
                     VStack(spacing: 8) {
-                        underlined($name, "Room name", 64, size: 17)
-                        underlined($about, "Description (optional)", 512, size: 15)
+                        RoomUnderlinedField(text: $name, hint: "Room name", max: 64, size: 17, lines: 1...1)
+                        RoomUnderlinedField(text: $about, hint: "Description (optional)", max: 512, size: 15, lines: 1...8)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
@@ -743,19 +743,11 @@ struct NewRoomView: View {
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(secs)))
     }
 
-    private func underlined(_ text: Binding<String>, _ hint: LocalizedStringKey, _ max: Int, size: CGFloat) -> some View {
-        VStack(spacing: 4) {
-            TextField("", text: Binding(get: { text.wrappedValue }, set: { text.wrappedValue = String($0.prefix(max)) }),
-                      prompt: Text(hint).foregroundColor(Palette.textMuted), axis: .vertical)
-                .font(roboto(size)).foregroundStyle(Palette.textWhite).lineLimit(1...4)
-            Rectangle().fill(Palette.border).frame(height: 1)
-        }
-    }
 
     // The choices, then "+" (Android RoomChoiceChips): the custom value shown on it once chosen.
     private func chips(_ options: [(Int64, LocalizedStringKey)], selected: Int64, custom: String? = nil, onCustom: (() -> Void)? = nil,
                        _ pick: @escaping (Int64) -> Void) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], alignment: .leading, spacing: 8) {
+        FlowLayout(spacing: 8) {
             ForEach(options, id: \.0) { value, label in
                 chip(Text(label), on: custom == nil && selected == value) { pick(value) }
             }
@@ -766,22 +758,26 @@ struct NewRoomView: View {
     }
 
     private func chip(_ label: Text, on: Bool, action: @escaping () -> Void) -> some View {
-        label.font(roboto(14, .medium)).foregroundStyle(on ? .white : Palette.textWhite).lineLimit(1)
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Capsule().fill(on ? Palette.appAccent : Palette.surfaceBg2))
+        label.font(roboto(14)).foregroundStyle(on ? .white : Palette.textWhite).lineLimit(1)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 18).fill(on ? Palette.appAccent : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(on ? Palette.appAccent : Palette.border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18))
             .onTapGesture(perform: action)
     }
 
     private func switchRow(_ label: LocalizedStringKey, _ note: LocalizedStringKey?, _ on: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(label).font(roboto(15)).foregroundStyle(Palette.textWhite)
-                if let note { Text(note).font(roboto(13)).foregroundStyle(Palette.textMuted) }
+                if let note { Text(note).font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(2) }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             CouraSwitch(isOn: on)
         }
-        .padding(14)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture { on.wrappedValue.toggle() }
     }
 
     private func create() {
@@ -852,5 +848,52 @@ enum ChannelNicknames {
         let nick = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
         if nick.isEmpty { d[member] = nil } else { d[member] = nick }
         AccountSpace.current.defaults.set(d, forKey: key(channelId))
+    }
+}
+
+// Android UnderlinedField (accent off): the text, then a line that turns blue and thicker on focus.
+struct RoomUnderlinedField: View {
+    @Binding var text: String
+    let hint: LocalizedStringKey
+    let max: Int
+    let size: CGFloat
+    let lines: ClosedRange<Int>
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("", text: Binding(get: { text }, set: { text = String($0.prefix(max)) }),
+                      prompt: Text(hint).foregroundColor(Palette.textMuted), axis: lines.upperBound > 1 ? .vertical : .horizontal)
+                .font(roboto(size)).foregroundStyle(Palette.textWhite).tint(Palette.appAccent).lineLimit(lines)
+                .focused($focused)
+                .padding(.vertical, 6)
+            Rectangle().fill(focused ? Palette.appAccent : Palette.textMuted.opacity(0.6)).frame(height: focused ? 2 : 1)
+        }
+    }
+}
+
+// Android FlowRow: items side by side at their own width, wrapping to the next line.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { y += row + spacing; x = 0; row = 0 }
+            x += s.width + spacing
+            row = Swift.max(row, s.height)
+            widest = Swift.max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { y += row + spacing; x = bounds.minX; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            row = Swift.max(row, s.height)
+        }
     }
 }

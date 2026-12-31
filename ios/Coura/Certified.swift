@@ -65,7 +65,7 @@ struct CertifiedLabel: View {
         Button { open = true } label: {
             HStack(spacing: 4) {
                 Text(channelLabel(id)).font(roboto(size, .medium))
-                Image(systemName: "info.circle").font(.system(size: 13))
+                Image(systemName: "info.circle").font(.system(size: 15))
             }
             .foregroundStyle(Color(hex: 0x1D9BF0))
             .padding(.horizontal, 4).padding(.vertical, 2)
