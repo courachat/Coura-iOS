@@ -1666,7 +1666,8 @@ struct ChannelView: View {
                     c.posts.removeAll { $0.id == localId }
                     ChannelStore.shared.upsert(c)
                 }
-                if !ok || !(await ChannelCreator.publishItem(cid, text: text, files: uploaded)) {
+                let published = ok ? await ChannelCreator.publishItem(cid, text: text, files: uploaded) : false
+                if !published {
                     // Kept with its error, as Android's failed post.
                     if !ok, var c = ChannelStore.shared.channel(cid), let k = c.posts.firstIndex(where: { $0.id == localId }) {
                         c.posts[k].status = "failed"
