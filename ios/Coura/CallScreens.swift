@@ -173,7 +173,7 @@ struct CallScreen: View {
                     Circle().fill(Color(hex: 0x2563EB).opacity(0.12)).frame(width: 120, height: 120)
                     ProfileAvatar(id: peerId, name: name, size: 100, fontSize: 38)
                 }
-                Text(name).font(mono(28, .medium)).kerning(4).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+                Text(name).font(mono(28, .bold)).kerning(4).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                     .padding(.top, 28).padding(.horizontal, 16)
                 Text(statusText(session.status)).font(roboto(14)).foregroundStyle(.white.opacity(0.5)).padding(.top, 10)
                     .accessibilityIdentifier("callStatus")
@@ -238,43 +238,51 @@ struct IncomingCallScreen: View {
     let name: String
     let video: Bool
     @ObservedObject var session = CallSession.shared
-    @State private var pulse = false
+    @ObservedObject private var photos = ProfilePhotos.shared
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(hex: 0x0d1f35), Color(hex: 0x0a1628)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-            VStack(spacing: 0) {
-                Spacer()
-                ZStack {
-                    Circle().fill(Color(hex: 0x2563EB).opacity(0.06)).frame(width: 160, height: 160).scaleEffect(pulse ? 1.12 : 1)
-                    Circle().fill(Color(hex: 0x2563EB).opacity(0.12)).frame(width: 130, height: 130)
-                    ProfileAvatar(id: peerId, name: name, size: 100, fontSize: 38)
+        // "Neither name nor content" (notification settings): the caller stays hidden here too.
+        let hidden = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none"
+        let shown = hidden ? "COURA" : name
+        VStack(spacing: 0) {
+            Spacer().frame(height: 32)
+            ZStack {
+                Circle().fill(Color(hex: 0x1f2a3a))
+                if !hidden, let img = photos.image(peerId) {
+                    Image(uiImage: img).resizable().scaledToFill().frame(width: 120, height: 120).clipShape(Circle())
+                } else {
+                    Text(shown.prefix(1).uppercased()).font(roboto(48, .semibold)).foregroundStyle(.white)
                 }
-                .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: pulse)
-                Text(name).font(mono(28, .medium)).kerning(4).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
-                    .padding(.top, 28).padding(.horizontal, 16)
-                (video ? Text("Incoming video call") : Text("Incoming voice call")).font(roboto(14)).foregroundStyle(.white.opacity(0.5))
-                    .padding(.top, 10)
+            }
+            .frame(width: 120, height: 120)
+            Text(shown).font(roboto(28, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
+                .padding(.top, 24)
+            (video ? Text("Incoming video call") : Text("Incoming voice call")).font(roboto(16)).foregroundStyle(.white.opacity(0.7))
+                .padding(.top, 8)
+            Spacer()
+            HStack(spacing: 0) {
                 Spacer()
-                HStack(spacing: 80) {
-                    Button { session.end() } label: {
-                        Image("mi_call_end").renderingMode(.template).resizable().frame(width: 30, height: 30).foregroundStyle(.white)
-                            .frame(width: 70, height: 70).background(Circle().fill(Color(hex: 0xf25f5c)))
-                    }
-                    .accessibilityIdentifier("declineCall")
-                    Button { CallEngine.shared.answer() } label: {
-                        Image(video ? "mi_videocam" : "mi_call").renderingMode(.template).resizable().frame(width: 30, height: 30)
-                            .foregroundStyle(.white)
-                            .frame(width: 70, height: 70).background(Circle().fill(Color(hex: 0x06d6a0)))
-                    }
-                    .accessibilityIdentifier("answerCall")
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, 70)
+                actionButton("mi_call_end", Color(hex: 0xE53935), "Decline", id: "declineCall") { session.end() }
+                Spacer()
+                actionButton("mi_call", Color(hex: 0x2E7D32), "Reply", id: "answerCall") { CallEngine.shared.answer() }
+                Spacer()
             }
         }
-        .onAppear { pulse = true }
+        .padding(.horizontal, 24).padding(.vertical, 48)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(hex: 0x0d1117).ignoresSafeArea())
+    }
+
+    private func actionButton(_ icon: String, _ color: Color, _ label: LocalizedStringKey, id: String, _ tap: @escaping () -> Void) -> some View {
+        VStack(spacing: 8) {
+            Button(action: tap) {
+                Image(icon).renderingMode(.template).resizable().frame(width: 32, height: 32).foregroundStyle(.white)
+                    .frame(width: 72, height: 72).background(Circle().fill(color))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(id)
+            Text(label).font(roboto(14)).foregroundStyle(.white)
+        }
     }
 }
 
@@ -356,7 +364,7 @@ struct VideoCallScreen: View {
             VStack(spacing: 0) {
                 if controls {
                     VStack(spacing: 4) {
-                        Text(name).font(mono(21, .medium)).kerning(3).foregroundStyle(.white).lineLimit(1)
+                        Text(name).font(mono(21, .bold)).kerning(3).foregroundStyle(.white).lineLimit(1)
                         Text(session.status == .calling ? "Video calling…" : statusTextKey).font(roboto(13)).foregroundStyle(.white.opacity(0.7))
                         if session.status == .connected {
                             CallTimer(since: session.connectedAt).font(mono(14)).foregroundStyle(.white.opacity(0.8))

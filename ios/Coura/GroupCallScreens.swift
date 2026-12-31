@@ -56,7 +56,7 @@ struct GroupCallScreen: View {
                     .frame(maxWidth: .infinity)
                     Spacer().frame(width: 40)
                 }
-                .padding(.horizontal, 4).padding(.top, 8)
+                .padding(.horizontal, 4).padding(.top, 56)
                 Spacer()
                 HStack(spacing: 8) {
                     btn("mi_more_horiz", active: false) { moreMenu.toggle() }
@@ -72,7 +72,7 @@ struct GroupCallScreen: View {
                 }
                 .padding(8)
                 .background(Capsule().fill(Color(hex: 0x141414).opacity(0.85)))
-                .padding(.bottom, 40)
+                .padding(.bottom, 56)
             }
             if moreMenu {
                 Color.black.opacity(0.001).ignoresSafeArea().onTapGesture { moreMenu = false }
@@ -85,7 +85,7 @@ struct GroupCallScreen: View {
                         }
                         .padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x1E1E1E)))
-                        .padding(.leading, 24).padding(.bottom, 126)
+                        .padding(.leading, 24).padding(.bottom, 142)
                         Spacer()
                     }
                 }
@@ -182,12 +182,14 @@ struct CallMiniBubble: View {
     let onMic: () -> Void
     let onCam: () -> Void
     let onEnd: () -> Void
+    // 1 for a one-to-one call, larger for a group call (Android sizeScale 1.3).
+    var sizeScale: CGFloat = 1
     @State private var offset = CGSize(width: 16, height: 120)
     @GestureState private var drag = CGSize.zero
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .semibold))
+            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.textWhite).frame(width: 32, height: 32).background(Circle().fill(Palette.textWhite.opacity(0.1)))
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).font(roboto(12, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
@@ -201,6 +203,7 @@ struct CallMiniBubble: View {
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 28).fill(Palette.surfaceBg))
         .overlay(RoundedRectangle(cornerRadius: 28).stroke(Palette.border, lineWidth: 1.5))
+        .scaleEffect(sizeScale)
         .onTapGesture(perform: onRestore)
         .offset(x: offset.width + drag.width, y: offset.height + drag.height)
         .gesture(DragGesture().updating($drag) { v, s, _ in s = v.translation }
@@ -288,7 +291,7 @@ struct GroupCallOverlay: View {
             if engine.minimized {
                 CallMiniBubble(title: engine.title, since: engine.joinedAt, video: engine.callType == "video", muted: engine.muted,
                                cameraOn: engine.cameraOn, onRestore: { engine.minimized = false }, onMic: { engine.toggleMic() },
-                               onCam: { engine.toggleCamera() }, onEnd: { engine.leave() })
+                               onCam: { engine.toggleCamera() }, onEnd: { engine.leave() }, sizeScale: 1.3)
             } else {
                 GroupCallScreen()
             }
