@@ -158,7 +158,7 @@ struct GroupChatView: View {
             }
             let pinned = group?.pinnedIds() ?? []
             if !pinned.isEmpty {
-                PinnedBanner(texts: pinned.compactMap { id in group?.messages.first { $0.id == id }.map { (id, $0.text) } }) { jumpTo = $0 }
+                PinnedBanner(items: pinned.compactMap { id in group?.messages.first { $0.id == id }.map { PinnedEntry(id: id, text: $0.text, file: $0.file) } }) { jumpTo = $0 }
             }
             ScrollViewReader { proxy in
                 ScrollView {

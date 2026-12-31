@@ -1000,7 +1000,7 @@ struct ChannelView: View {
                 // Pinned posts: the current one; a tap goes to it.
                 let pinned = (c?.pinnedIds ?? []).compactMap { id in c?.posts.first { $0.id == id && !$0.deleted } }
                 if !pinned.isEmpty {
-                    PinnedBanner(texts: pinned.map { ($0.id, $0.shownText.isEmpty ? "📎" : $0.shownText) }, title: "Pinned post") { id in
+                    PinnedBanner(items: pinned.map { PinnedEntry(id: $0.id, text: $0.shownText, file: $0.shownText.isEmpty ? $0.files.first : nil) }, title: "Pinned post") { id in
                         withAnimation { proxy.scrollTo(id, anchor: .center) }
                     }
                 }

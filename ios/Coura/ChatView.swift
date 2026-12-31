@@ -80,7 +80,7 @@ struct ChatView: View {
             // a tap goes to it and moves on to the next.
             let pinned = conv?.pinnedIds() ?? []
             if !pinned.isEmpty {
-                PinnedBanner(texts: pinned.compactMap { id in messages.first { $0.id == id }.map { (id, $0.text) } }) { id in
+                PinnedBanner(items: pinned.compactMap { id in messages.first { $0.id == id }.map { PinnedEntry(id: id, text: $0.text, file: $0.file) } }) { id in
                     jumpTo = id
                 }
             }

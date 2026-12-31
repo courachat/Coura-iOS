@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 // Where a message its author deleted for everyone was (Android DeletedMessageBubble): no content,
 // only that a message was there; a long press selects it, to delete it here like any message.
@@ -637,11 +638,42 @@ func searchMatches<M>(_ messages: [M], _ query: String, text: (M) -> String, id:
 
 // Pinned messages at the top of a conversation (Android PinnedBanner): the current one, a mark
 // per pinned message when there are several; a tap opens it and moves on to the next.
+// One pinned item as the banner shows it (Android pinnedEntry).
+struct PinnedEntry {
+    let id: String
+    let text: String
+    var icon: String? = nil
+    var thumb: URL? = nil
+    var isVideo = false
+    init(id: String, text: String, file: Attachment?) {
+        self.id = id
+        guard let f = file else { self.text = text; return }
+        let pic = f.viewOnce == true ? nil : f.localURL
+        switch f.kind {
+        case "image": self.text = String(localized: "Photo", bundle: AppLanguage.bundle); icon = "photo"; thumb = pic
+        case "video": self.text = String(localized: "Video", bundle: AppLanguage.bundle); icon = "video"; thumb = pic; isVideo = true
+        case "audio":
+            let d = f.duration ?? 0
+            self.text = String(localized: "Voice message", bundle: AppLanguage.bundle) + (d > 0 ? " (\(d / 60):\(String(format: "%02d", d % 60)))" : "")
+            icon = "mic"
+        case "audiofile": self.text = f.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : f.name; icon = "headphones"
+        default: self.text = f.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : f.name; icon = "doc.text"
+        }
+    }
+}
+
 struct PinnedBanner: View {
-    let texts: [(String, String)]
+    let items: [PinnedEntry]
     var title: String = "Pinned message"
     let onOpen: (String) -> Void
     @State private var index = 0
+    init(texts: [(String, String)], title: String = "Pinned message", onOpen: @escaping (String) -> Void) {
+        items = texts.map { PinnedEntry(id: $0.0, text: $0.1, file: nil) }; self.title = title; self.onOpen = onOpen
+    }
+    init(items: [PinnedEntry], title: String = "Pinned message", onOpen: @escaping (String) -> Void) {
+        self.items = items; self.title = title; self.onOpen = onOpen
+    }
+    private var texts: [(String, String)] { items.map { ($0.id, $0.text) } }
     var body: some View {
         let i = min(index, max(0, texts.count - 1))
         let shown = texts[i]
@@ -661,10 +693,14 @@ struct PinnedBanner: View {
                     Text(texts.count > 1 ? "\(String(localized: String.LocalizationValue(title), bundle: AppLanguage.bundle)) \(i + 1)/\(texts.count)"
                                          : String(localized: String.LocalizationValue(title), bundle: AppLanguage.bundle))
                         .font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue).lineLimit(1)
-                    Text(shown.1).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    HStack(spacing: 4) {
+                        if let icon = items[i].icon { Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Palette.textMuted) }
+                        Text(shown.1).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 8)
-                Image("coura_pin").renderingMode(.template).resizable().frame(width: 18, height: 18).foregroundStyle(Palette.textMuted)
+                if let u = items[i].thumb { PinnedThumb(url: u, isVideo: items[i].isVideo) }
+                else { Image("coura_pin").renderingMode(.template).resizable().frame(width: 18, height: 18).foregroundStyle(Palette.textMuted) }
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Palette.bgDark2)
@@ -704,6 +740,30 @@ struct PinDurationDialog: View {
                     .onTapGesture { chosen = secs }
                 }
             }
+        }
+    }
+}
+
+// A pinned photo's or video's small picture (a video's first frame).
+private struct PinnedThumb: View {
+    let url: URL
+    let isVideo: Bool
+    @State private var image: UIImage?
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().scaledToFill() } else { Palette.textMuted.opacity(0.2) }
+        }
+        .frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 6))
+        .task(id: url) {
+            let u = url, video = isVideo
+            image = await Task.detached { () -> UIImage? in
+                if video {
+                    let g = AVAssetImageGenerator(asset: AVURLAsset(url: u)); g.appliesPreferredTrackTransform = true
+                    g.maximumSize = CGSize(width: 120, height: 120)
+                    return (try? g.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
+                }
+                return UIImage(contentsOfFile: u.path)?.preparingThumbnail(of: CGSize(width: 120, height: 120))
+            }.value
         }
     }
 }
