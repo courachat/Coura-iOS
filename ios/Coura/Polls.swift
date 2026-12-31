@@ -350,7 +350,7 @@ struct NewPollView: View {
         var rows = answers.indices.map { (text: answers[$0], media: optMedia[$0], right: quizAnswer == $0) }
         let r = rows.remove(at: from)
         rows.insert(r, at: to)
-        answers = rows.map(\.text)
+        answers = rows.map { $0.text }
         optMedia = [:]
         for (k, row) in rows.enumerated() { if let m = row.media { optMedia[k] = m } }
         if quizAnswer != nil { quizAnswer = rows.firstIndex { $0.right } }
