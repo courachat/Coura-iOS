@@ -454,7 +454,7 @@ struct ChannelCommentsView: View {
 
     private func row(_ cm: ChannelComment, _ c: ChannelRec?) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            if cm.author == channelId { channelAvatar(c?.name ?? "", 32) } else { ProfileAvatar(id: cm.author, name: authorName(cm, c), size: 32, fontSize: 12) }
+            if cm.author == channelId { ChannelAvatarView(channel: c, name: c?.name ?? "", size: 32) } else { ProfileAvatar(id: cm.author, name: authorName(cm, c), size: 32, fontSize: 12) }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(authorName(cm, c)).font(roboto(14, .semibold)).foregroundStyle(cm.author == channelId ? Palette.accentBlue : Palette.textWhite)

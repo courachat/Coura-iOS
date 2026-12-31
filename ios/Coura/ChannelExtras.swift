@@ -8,7 +8,10 @@ enum ChannelPictures {
 
     static func fetch(_ channelId: String, _ pic: Attachment) {
         let job = AccountSpace.current.id + "|" + channelId
-        guard !fetching.contains(job), let url = pic.url, let key = pic.key.flatMap({ Data(base64Encoded: $0) }) else { return }
+        // Never from a server the channel's author chose (Android isAutoDownloadHost): it would see
+        // who follows the channel.
+        guard !fetching.contains(job), let url = pic.url, FileTransfer.isAutoDownloadHost(url),
+              let key = pic.key.flatMap({ Data(base64Encoded: $0) }) else { return }
         fetching.insert(job)
         Task {
             defer { fetching.remove(job) }
@@ -32,11 +35,12 @@ enum ChannelPictures {
 
     // The creator's new picture: uploaded, then meta republished with it.
     static func set(_ channelId: String, image: UIImage, accountSk: Data) async -> Bool {
-        guard let jpeg = ProfilePhotos.compress(image, maxSide: 640, quality: 0.85), let sealed = try? FileTransfer.seal(jpeg),
+        guard let jpeg = ProfilePhotos.compress(image, maxSide: 512, quality: 0.85), let sealed = try? FileTransfer.seal(jpeg),
               let url = await FileTransfer.upload(sealed.body, accountSk: accountSk), var c = ChannelStore.shared.channel(channelId) else { return false }
         let local = FileTransfer.store(jpeg, id: "chpic-" + channelId + "-" + String(url.hashValue & 0xffff), ext: "jpg")
         c.picture = Attachment(kind: "image", name: "picture.jpg", mime: "image/jpeg", size: Int64(jpeg.count), url: url,
-                               key: sealed.key.base64EncodedString(), inline: nil, local: local, duration: nil, width: 640, height: 640)
+                               key: sealed.key.base64EncodedString(), inline: nil, local: local, duration: nil,
+                               width: Int(UIImage(data: jpeg)?.size.width ?? 512), height: Int(UIImage(data: jpeg)?.size.height ?? 512))
         ChannelStore.shared.upsert(c)
         await ChannelCreator.publishMeta(channelId)
         return true
@@ -53,7 +57,7 @@ struct ChannelAvatarView: View {
         if let img = ChannelPictures.image(store.channel(channel?.id ?? "") ?? channel) {
             Image(uiImage: img).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
         } else {
-            channelAvatar(name, size)
+            channelAvatar(name, size, id: channel?.id ?? "", room: (store.channel(channel?.id ?? "") ?? channel)?.isRoom == true)
         }
     }
 }

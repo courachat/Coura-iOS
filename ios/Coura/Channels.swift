@@ -594,7 +594,7 @@ struct JoinChannelView: View {
         VStack(spacing: 0) {
             Spacer()
             if let p = preview {
-                channelAvatar(p.name, 104)
+                channelAvatar(p.name, 104, id: p.channelId, room: isRoomLink)
                 ChannelTitle(id: p.channelId, name: p.name, size: 22, badgeSize: 22).padding(.top, 18)
                 if isCertifiedChannel(p.channelId) { CertifiedLabel(id: p.channelId, size: 14).padding(.top, 4) }
                 if p.endsAt > 0 {
@@ -616,7 +616,7 @@ struct JoinChannelView: View {
                         .multilineTextAlignment(.center).padding(.top, 14)
                 }
             } else if let r = refused {
-                channelAvatar(r.name ?? "", 104)
+                channelAvatar(r.name ?? "", 104, room: isRoomLink)
                 if let n = r.name { Text(n).font(roboto(22, .bold)).foregroundStyle(Palette.textWhite).padding(.top, 18) }
                 Text(ChannelEngine.message(r.reason, room: isRoomLink)).font(roboto(15)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 14)
             } else {
@@ -667,13 +667,27 @@ struct JoinChannelView: View {
     }
 }
 
-// A channel's round picture: its colored initial (the picture itself comes later).
-func channelAvatar(_ name: String, _ size: CGFloat) -> some View {
-    ZStack {
-        Circle().fill(Palette.accentBlue.opacity(0.18))
-        Text(String(name.prefix(1)).uppercased()).font(roboto(size * 0.4, .bold)).foregroundStyle(Palette.accentBlue)
+// A channel without its picture (Android ChannelAvatar): its avatar color with the megaphone, a
+// room with chat bubbles.
+func channelAvatar(_ name: String, _ size: CGFloat, id: String = "", room: Bool = false) -> some View {
+    ChannelPlaceholder(id: id.isEmpty ? name : id, size: size, room: room)
+}
+
+struct ChannelPlaceholder: View {
+    let id: String
+    let size: CGFloat
+    let room: Bool
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            Circle().fill(AvatarColors.background(id, dark: dark))
+            Image(room ? "mo_forum" : "ic_channel_megaphone").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: size * (room ? 0.5 : 0.45), height: size * (room ? 0.5 : 0.45))
+                .foregroundStyle(AvatarColors.text(id, dark: dark).opacity(dark ? 0.85 : 1))
+        }
+        .frame(width: size, height: size)
     }
-    .frame(width: size, height: size)
 }
 
 // A channel (Android ChannelScreen): header, then its posts as bubbles on the channel background,
