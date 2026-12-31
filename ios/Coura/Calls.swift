@@ -230,16 +230,19 @@ struct CallsTab: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 if selected.isEmpty && !searching {
-                    Button { linkSheet = .some(nil) } label: {
+                    // Under Tor: dimmed, the reason at once (Android call_link_disabled_tor).
+                    Button {
+                        if TorService.enabled { Toast.shared.show("🧅 Link creation disabled while Tor is on — IP not protected") } else { linkSheet = .some(nil) }
+                    } label: {
                         HStack(spacing: 0) {
                             ZStack {
-                                Circle().fill(scheme == .dark ? Color(hex: 0x1e3a5f) : Palette.accentBlue.opacity(0.12))
+                                Circle().fill(scheme == .dark ? Color(hex: 0x1e3a5f).opacity(TorService.enabled ? 0.3 : 1) : Palette.accentBlue.opacity(TorService.enabled ? 0.06 : 0.12))
                                 Image("mi_link").renderingMode(.template).resizable().frame(width: 24, height: 24)
-                                    .foregroundStyle(Palette.accentBlue)
+                                    .foregroundStyle(Palette.accentBlue.opacity(TorService.enabled ? 0.3 : 1))
                             }
                             .frame(width: 52, height: 52)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text("Create a call link").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
+                                Text("Create a call link").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite.opacity(TorService.enabled ? 0.3 : 1))
                                 Text("Share a Coura call link").font(roboto(14)).foregroundStyle(Palette.textMuted)
                             }
                             .padding(.leading, 14)
