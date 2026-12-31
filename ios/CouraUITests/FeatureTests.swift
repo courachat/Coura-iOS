@@ -25,7 +25,14 @@ final class FeatureTests: XCTestCase {
             sleep(1)
         }
     }
-    private func back() { if app.buttons["back"].firstMatch.exists { app.buttons["back"].firstMatch.tap(); sleep(1) } }
+    private func back() { if app.buttons["back"].firstMatch.waitForExistence(timeout: 3) { app.buttons["back"].firstMatch.tap(); sleep(1) } }
+    // Back to the chat list, however deep: back until its + button shows (a skipped back left the test in Settings).
+    private func home() {
+        for _ in 0..<8 where !app.buttons["newConversation"].exists {
+            if app.buttons["back"].firstMatch.waitForExistence(timeout: 3) { app.buttons["back"].firstMatch.tap() }
+            sleep(1)
+        }
+    }
 
     func testNewScreens() throws {
         app = XCUIApplication()
@@ -61,7 +68,7 @@ final class FeatureTests: XCTestCase {
         app.swipeUp(); sleep(1)
         tap("addOtherServer")
         shot("123-add-file-server.png")
-        back(); back(); back(); back()
+        home()
 
         // A draft: typed in a conversation, not sent; back in the list it shows "Draft: …".
         app.buttons["newConversation"].tap()
@@ -117,6 +124,7 @@ final class FeatureTests: XCTestCase {
         }
 
         // Profile → one-time link tab → share a QR code: the name question first.
+        home()
         tap("headerAvatar")
         tap("profileTab1")
         shot("124-one-time-tab.png")
