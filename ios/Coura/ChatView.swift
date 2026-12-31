@@ -291,7 +291,7 @@ struct ChatView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0, let o = viewOnceOpen { ViewOnce.discard(o.0, peer: peerId, chats: chats); viewOnceOpen = nil } })) {
             if let o = viewOnceOpen {
-                ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") {
+                ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image", name: o.0.file?.name) {
                     ViewOnce.discard(o.0, peer: peerId, chats: chats)
                     viewOnceOpen = nil
                 }

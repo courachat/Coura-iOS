@@ -369,7 +369,7 @@ struct GroupChatView: View {
             if let sharingFile { ActivityView(items: [sharingFile]).presentationDetents([.medium, .large]) }
         }
         .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0 { discardViewOnce() } })) {
-            if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image") { discardViewOnce() } }
+            if let o = viewOnceOpen { ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image", name: o.0.file?.name) { discardViewOnce() } }
         }
         .sheet(isPresented: $addingMembers) {
             AddMembersView(exclude: Set(group?.members ?? []), onDone: { ids in

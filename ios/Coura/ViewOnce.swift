@@ -70,6 +70,8 @@ struct ViewOnceBubble: View {
 struct ViewOnceView: View {
     let url: URL
     let kind: String
+    // An audio file's name, shown in its bubble.
+    var name: String? = nil
     let onClose: () -> Void
     @State private var player: AVPlayer?
 
@@ -79,6 +81,9 @@ struct ViewOnceView: View {
             Group {
                 if kind == "image", let d = try? Data(contentsOf: url), let img = UIImage(data: d) {
                     Image(uiImage: img).resizable().scaledToFit()
+                } else if kind == "audio" || kind == "audiofile" {
+                    // Same received bubble as in the conversation, floating on black (Android).
+                    ViewOnceAudio(url: url, name: kind == "audiofile" ? name : nil)
                 } else if let player {
                     VideoPlayer(player: player)
                 }
@@ -97,11 +102,15 @@ struct ViewOnceView: View {
             }
         }
         .onAppear {
-            guard kind != "image" else { return }
+            guard kind == "video" else { return }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             let p = AVPlayer(url: url)
             player = p
             p.play()
+        }
+        // Played to the end: closed, and gone (Android setOnCompletionListener).
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { n in
+            if let item = n.object as? AVPlayerItem, item === player?.currentItem { onClose() }
         }
         .onDisappear { player?.pause() }
     }
@@ -177,5 +186,62 @@ struct VoiceDisguiseToggleBadge: View {
             .contentShape(Circle())
             .onTapGesture(perform: onToggle)
             .accessibilityIdentifier("voiceDisguiseBadge")
+    }
+}
+
+// A view-once voice message or audio file, played here only (its own player, not the chat's).
+private struct ViewOnceAudio: View {
+    let url: URL
+    let name: String?
+    @State private var player: AVAudioPlayer?
+    @State private var playing = false
+    @State private var progress: Double = 0
+    @State private var current = 0
+    private let tick = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                guard let p = player else { return }
+                if p.isPlaying { p.pause(); playing = false } else { p.play(); playing = true }
+            } label: {
+                Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 18)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(Circle().fill(Palette.accentBlue))
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 4) {
+                if let name { Text(name).font(roboto(13, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1) }
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Palette.textMuted.opacity(0.3)).frame(height: 4)
+                        Capsule().fill(Palette.accentBlue).frame(width: g.size.width * progress, height: 4)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                        guard let p = player, p.duration > 0 else { return }
+                        let f = min(max(v.location.x / max(g.size.width, 1), 0), 1)
+                        p.currentTime = f * p.duration; progress = f; current = Int(p.currentTime)
+                    })
+                }
+                .frame(height: 16)
+                Text(String(format: "%d:%02d", current / 60, current % 60)).font(roboto(11)).foregroundStyle(Palette.textMuted)
+            }
+            .frame(width: 180)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bubbleReceived))
+        .onAppear {
+            try? AVAudioSession.sharedInstance().setCategory(.playback)
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+            player?.play(); playing = player != nil
+        }
+        .onDisappear { player?.stop() }
+        .onReceive(tick) { _ in
+            guard let p = player else { return }
+            if p.duration > 0 { progress = p.currentTime / p.duration }
+            current = Int(p.currentTime)
+            if playing && !p.isPlaying { playing = false }
+        }
     }
 }
