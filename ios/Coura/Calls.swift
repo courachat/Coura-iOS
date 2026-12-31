@@ -215,6 +215,10 @@ struct CallsTab: View {
     @ObservedObject private var lock = ChatLock.shared
     @Environment(\.colorScheme) private var scheme
     @Binding var selected: Set<String>
+    // Selected call links (Android callLinkSelectedIds), separate from the history; the bar is in
+    // the main header. [openLink]: a link to open from that bar (Info).
+    @Binding var linkSelected: Set<String>
+    @Binding var openLink: String?
     var query = ""
     var searching = false
     var onStartCall: (String, String) -> Void = { _, _ in }
@@ -280,6 +284,7 @@ struct CallsTab: View {
                               onDismiss: { linkSheet = nil })
             }
         }
+        .onChange(of: openLink) { _, id in if let id { linkSheet = .some(id); openLink = nil } }
         .fullScreenCover(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
             if let details {
                 CallDetailsPage(calls: details, onBack: { self.details = nil },
@@ -328,8 +333,16 @@ struct CallsTab: View {
             Spacer()
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
+        .background(linkSelected.contains(l.roomId) ? Palette.accentBlue.opacity(0.12) : .clear)
         .contentShape(Rectangle())
-        .onTapGesture { linkSheet = .some(l.roomId) }
+        .onTapGesture {
+            if linkSelected.isEmpty { linkSheet = .some(l.roomId) }
+            else if linkSelected.contains(l.roomId) { linkSelected.remove(l.roomId) } else { linkSelected.insert(l.roomId) }
+        }
+        .onLongPressGesture(minimumDuration: 0.4) {
+            if linkSelected.contains(l.roomId) { linkSelected.remove(l.roomId) } else { linkSelected.insert(l.roomId) }
+        }
+        .accessibilityIdentifier("callLinkRow")
     }
 
     private func row(_ group: [CallLogEntry]) -> some View {
@@ -564,6 +577,8 @@ struct CallLinkSheet: View {
                 DeleteConfirmDialog(title: "Delete this link?", message: "Links already shared will stop working.",
                                     onCancel: { confirmDelete = false }) {
                     confirmDelete = false
+                    // The call in progress is left first (Android leaveGroupCall).
+                    if GroupCallEngine.shared.roomId != nil { GroupCallEngine.shared.leave() }
                     if let r = record { links.cancel(r.roomId) }
                     onDismiss()
                 }
@@ -580,7 +595,7 @@ struct CallLinkSheet: View {
             Text("INVITATION LINK").font(roboto(11, .semibold)).kerning(0.8).foregroundStyle(Palette.textMuted)
             Text("Valid for 24h").font(roboto(11)).foregroundStyle(Palette.textMuted)
             HStack(spacing: 10) {
-                Text(linkText).font(mono(11)).foregroundStyle(Palette.appAccent).lineSpacing(4)
+                Text(linkText).font(mono(11)).foregroundStyle(Palette.appAccent).lineSpacing(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("callLinkText")
                 if existingRoomId != nil {

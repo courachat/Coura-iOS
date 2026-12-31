@@ -19,6 +19,12 @@ struct MainView: View {
     @State private var contactSelected: Set<String> = []
     @State private var callSelected: Set<String> = []
     @State private var showCallDelete = false
+    // Call link selection (Android callLinkSelectedIds) and what its bar opens.
+    @State private var linkSelected: Set<String> = []
+    @State private var showLinkDelete = false
+    @State private var openCallLink: String?
+    @State private var forwardLink: String?
+    @State private var shareLink: String?
     @State private var confirmContactDelete = false
     @ObservedObject private var calls = CallSession.shared
     @ObservedObject private var linkSignals = CallLinkSignals.shared
@@ -35,10 +41,13 @@ struct MainView: View {
             VStack(spacing: 0) {
                 if tab == "chats" && !convSelected.isEmpty {
                     convSelectionBar
+                } else if tab == "calls" && !linkSelected.isEmpty {
+                    callLinkSelectionBar
                 } else if tab == "calls" && !callSelected.isEmpty {
-                    SelectionHeader(count: callSelected.count, onClose: { callSelected = [] }) {
-                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") { showCallDelete = true }
-                    }
+                    // Only "Delete" makes sense for calls (Android SelectionBar: ✕, the chat bar's background).
+                    MessageSelectionBar(count: callSelected.count, actions: [
+                        .init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { showCallDelete = true }
+                    ], onClose: { callSelected = [] })
                 } else if tab == "contacts" && !contactSelected.isEmpty {
                     SelectionHeader(count: contactSelected.count, onClose: { contactSelected = [] }) {
                         BarIcon(asset: "ic_delete_trash", id: "sel-delete") {
@@ -57,14 +66,19 @@ struct MainView: View {
                 if searching && tab == "calls" && callSelected.isEmpty { SearchPill(text: $query, placeholder: "Search calls…") }
                 ZStack(alignment: .bottomTrailing) {
                     switch tab {
-                    case "calls": CallsTab(selected: $callSelected, query: query, searching: searching,
+                    case "calls": CallsTab(selected: $callSelected, linkSelected: $linkSelected, openLink: $openCallLink,
+                                           query: query, searching: searching,
                                            onStartCall: { id, type in
                                                // A group or a call link: the group call; else a one-to-one call.
                                                if id.hasPrefix("LINK-") { GroupCallEngine.shared.join(id, type: type, title: String(localized: "Call via link", bundle: AppLanguage.bundle)) }
                                                else if let g = groups.group(id) { GroupCallEngine.shared.join(id, type: type, title: g.name) }
                                                else { calls.start(peer: id, type: type) }
                                            },
-                                           onOpenChat: { path.append(.chat($0)) },
+                                           // A group call opens its group; a call link has no chat.
+                                           onOpenChat: { id in
+                                               if id.hasPrefix("GRP-") { path.append(.group(id)) }
+                                               else if !id.hasPrefix("LINK-") { path.append(.chat(id)) }
+                                           },
                                            onNewConversation: { path.append(.newConversation) })
                     case "contacts": ContactsTab(onOpen: { path.append(.contactCard($0)) }, onAdd: { showAddContact = true },
                                                  selected: $contactSelected, query: query)
@@ -91,7 +105,7 @@ struct MainView: View {
                     tab = $0
                     // Opening the Calls tab clears its badge (Android markAllMissedCallsSeen).
                     if $0 == "calls" { callLog.markMissedSeen() }
-                    convSelected = []; contactSelected = []; callSelected = []
+                    convSelected = []; contactSelected = []; callSelected = []; linkSelected = []
                     // A new tab starts without the search (Android).
                     searching = false; query = ""
                 }
@@ -140,9 +154,25 @@ struct MainView: View {
                         showCallDelete = false
                     }
                 }
+                if showLinkDelete {
+                    DeleteConfirmDialog(title: linkSelected.count > 1 ? "Delete \(linkSelected.count) links?" : "Delete this link?",
+                                        message: "Links already shared will stop working.",
+                                        onCancel: { showLinkDelete = false }) {
+                        for id in linkSelected { CallLinks.shared.cancel(id) }
+                        linkSelected = []
+                        showLinkDelete = false
+                    }
+                }
                 if let ids = lockAfterSetup {
                     ChatLockSetupDialog(onDismiss: { lockAfterSetup = nil }, onDone: { lockAfterSetup = nil; lockChats(ids) })
                 }
+            }
+            // A selected call link forwarded as its bare link (the rich call card) or shared.
+            .fullScreenCover(isPresented: Binding(get: { forwardLink != nil }, set: { if !$0 { forwardLink = nil } })) {
+                ForwardView(items: [ForwardItem(text: forwardLink ?? "")], onDismiss: { forwardLink = nil })
+            }
+            .sheet(isPresented: Binding(get: { shareLink != nil }, set: { if !$0 { shareLink = nil } })) {
+                ActivityView(items: [shareLink ?? ""]).presentationDetents([.medium, .large])
             }
             // Leaving the locked chats screen (or the app) hides them again.
             .onChange(of: path) { _, p in if !p.contains(.lockedChats) { lock.revealed = false } }
@@ -275,6 +305,32 @@ struct MainView: View {
             }
             BarIcon(asset: "ic_delete_trash", id: "sel-delete") { showConvDelete = true }
         }
+    }
+
+    // Android's call link selection bar: Info, Copy, Share and Forward with a single link, Delete always.
+    private var callLinkSelectionBar: some View {
+        let one = linkSelected.count == 1 ? linkSelected.first.flatMap { CallLinks.shared.link($0) } : nil
+        let full: String? = one.flatMap { r in account.couraId.map { CallLinks.fullLink(CallLinks.code(host: $0, r)) } }
+        var actions: [MessageSelectionBar.Action] = []
+        if let one, let full {
+            actions.append(.init(id: "info", label: "Info", icon: "mo_info", rank: -1) {
+                linkSelected = []; openCallLink = one.roomId
+            })
+            actions.append(.init(id: "copy", label: "Copy", icon: "coura_copy", rank: 1) {
+                UIPasteboard.general.string = full
+                Toast.shared.show("Link copied!")
+                linkSelected = []
+            })
+            actions.append(.init(id: "share", label: "Share", icon: "ic_share_circles", rank: 5) {
+                linkSelected = []
+                shareLink = String(format: String(localized: "Join my Coura call: %@", bundle: AppLanguage.bundle), full)
+            })
+            actions.append(.init(id: "forward", label: "Forward", icon: "ic_forward", rank: 6) {
+                linkSelected = []; forwardLink = full
+            })
+        }
+        actions.append(.init(id: "delete", label: "Delete", icon: "ic_delete_trash", rank: 0) { showLinkDelete = true })
+        return MessageSelectionBar(count: linkSelected.count, actions: actions, onClose: { linkSelected = [] })
     }
 
     private func menuAction(_ id: String) {
