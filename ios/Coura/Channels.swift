@@ -1078,7 +1078,7 @@ struct ChannelView: View {
                         .padding(.leading, 4)
                     }
                     InputBar(text: $draft, onSend: postText, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                             onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, placeholder: "Post…")
+                             onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, recordingHeight: 48, placeholder: "Post…")
                 }
             } else if let c, !c.isRoom, c.allowDm == true, ["member", "pending"].contains(c.joinState), c.closedByMe != true {
                 // A subscriber who may write: the wide button to the creator (Android DmWideButton).
@@ -1335,7 +1335,7 @@ struct ChannelView: View {
     @ViewBuilder
     private func postBubble(_ p: ChannelPost, _ c: ChannelRec) -> some View {
         let commentCount = social.comments(channelId, post: p.id).count
-        let showComments = ChannelSocial.canComment(c, p) || commentCount > 0
+        let showComments = p.status == nil && (ChannelSocial.canComment(c, p) || commentCount > 0)
         // Android canReact / showReactions: the chips and "+" inside the post, never under a poll.
         let canReact = p.status == nil && (c.reactionsOpen ?? true) && c.closedByMe != true && (mine || c.joinState == "member")
         let hasReactions = social.reactions(channelId, post: p.id).contains { !$0.value.e.isEmpty }
@@ -1493,7 +1493,10 @@ struct ChannelView: View {
         let visual = p.files.indices.filter { (p.files[$0].kind == "image" || p.files[$0].kind == "video") && p.files[$0].viewOnce != true }
         let grid = visual.count >= 2 ? visual : []
         let rest = p.files.indices.filter { !grid.contains($0) }
-        let msg = { (i: Int) in ChatStore.Message(id: p.id + "-" + String(i), text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
+        // A post going out (local, Android "local-"): its files with their upload circle.
+        let going = p.status == "pending" || p.status == "failed"
+        let msg = { (i: Int) in ChatStore.Message(id: p.id + "-" + String(i), text: "", ts: p.ts * 1000, sent: going,
+                                                   status: p.status == "failed" ? "error" : going ? "sending" : "received", file: p.files[i]) }
         let dim = Palette.textWhite.opacity(0.6)
         VStack(alignment: .leading, spacing: 0) {
             if !grid.isEmpty {
@@ -1580,7 +1583,9 @@ struct ChannelView: View {
     private func postText() {
         // Waiting files: one post with them, the text as its caption (Android).
         if !pending.isEmpty {
-            let files = pending
+            // Photos and videos first, then the other files (Android ChannelComposer.sendNow).
+            let isVisual = { (f: PendingFile) in f.mime.hasPrefix("image/") || f.mime.hasPrefix("video/") }
+            let files = pending.filter(isVisual) + pending.filter { !isVisual($0) }
             pending = []
             let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             draft = ""
@@ -1617,17 +1622,47 @@ struct ChannelView: View {
         let once = viewOnceMode
         viewOnceMode = false
         sending = true
+        let cid = channelId
         Task {
             defer { sending = false }
-            var files: [Attachment] = []
+            var prepared: [Attachment] = []
             for x in loaded {
                 guard var a = await FileSender.prepare(x.0, name: x.1, mime: x.2, id: UUID().uuidString.lowercased(), voiceSeconds: voiceSeconds) else { continue }
                 if once && ViewOnce.kinds.contains(a.kind) { a.viewOnce = true; a.thumb = nil }
-                guard let up = await FileSender.upload(a, accountSk: sk) else { continue }
-                files.append(up)
+                prepared.append(a)
             }
-            guard !files.isEmpty, await ChannelCreator.publishItem(channelId, text: caption, files: files) else {
-                Toast.shared.show("⚠ Unstable connection — try again"); return
+            guard !prepared.isEmpty else { return }
+            // At most 20 files per post, as receivers read them; the caption with the last post
+            // (Android MAX_POST_FILES).
+            let chunks = stride(from: 0, to: prepared.count, by: 20).map { Array(prepared[$0..<min($0 + 20, prepared.count)]) }
+            for (n, chunk) in chunks.enumerated() {
+                let text = n == chunks.count - 1 ? caption : ""
+                // The post shows at once, each file with its upload circle (Android addPendingFilesPost).
+                let localId = "local-" + UUID().uuidString.lowercased()
+                if var c = ChannelStore.shared.channel(cid) {
+                    var post = ChannelPost(id: localId, text: text, files: chunk, ts: max(ChannelEngine.now(), (c.posts.last?.ts ?? 0) + 1))
+                    post.status = "pending"
+                    c.posts.append(post)
+                    ChannelStore.shared.upsert(c)
+                }
+                var uploaded: [Attachment] = []
+                for (i, a) in chunk.enumerated() {
+                    guard let up = await FileSender.upload(a, accountSk: sk, progressId: localId + "-" + String(i)) else { break }
+                    uploaded.append(up)
+                }
+                let ok = uploaded.count == chunk.count
+                if ok, var c = ChannelStore.shared.channel(cid) {
+                    c.posts.removeAll { $0.id == localId }
+                    ChannelStore.shared.upsert(c)
+                }
+                if !ok || !(await ChannelCreator.publishItem(cid, text: text, files: uploaded)) {
+                    // Kept with its error, as Android's failed post.
+                    if !ok, var c = ChannelStore.shared.channel(cid), let k = c.posts.firstIndex(where: { $0.id == localId }) {
+                        c.posts[k].status = "failed"
+                        ChannelStore.shared.upsert(c)
+                    }
+                    Toast.shared.show("⚠ Unstable connection — try again"); return
+                }
             }
         }
     }

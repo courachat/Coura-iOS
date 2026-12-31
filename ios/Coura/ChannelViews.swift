@@ -134,12 +134,11 @@ enum ChannelViews {
 struct PostTicks: View {
     let post: ChannelPost
     var body: some View {
+        // Android postTickStatus: clock while publishing or failed, one tick once a relay took it,
+        // two once a member received it; never "seen" (the view count beside it says it).
         HStack(spacing: 3) {
-            if (post.seenCount ?? 0) > 0 {
-                Image(systemName: "eye").font(.system(size: 10))
-                Text("\(post.seenCount ?? 0)").font(roboto(11))
-            }
-            Tick(status: (post.recvCount ?? 0) > 0 || (post.seenCount ?? 0) > 0 ? "delivered" : "sent")
+            Tick(status: post.status == "pending" ? "sending" : post.status == "failed" ? "error"
+                 : (post.recvCount ?? 0) > 0 || (post.seenCount ?? 0) > 0 ? "delivered" : "sent")
         }
         .foregroundStyle(Palette.textWhite.opacity(0.55))
     }
