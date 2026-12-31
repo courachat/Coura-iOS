@@ -544,6 +544,7 @@ struct ChannelSettingsView: View {
 struct ChannelFingerprintView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
     private static let prefix = "coura://channel-fingerprint/"
 
@@ -554,17 +555,36 @@ struct ChannelFingerprintView: View {
         let blocks = fp.split(separator: " ").map(String.init)
         let teal = Color(hex: 0x00a884)
         VStack(spacing: 0) {
-            PageHeader(title: room ? "Room fingerprint" : "Channel fingerprint")
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Image("mo_gpp_good").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                    .foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                Text(room ? "Room fingerprint" : "Channel fingerprint").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 6)
+                Spacer()
+                Button { scanning = true } label: {
+                    Image(systemName: "qrcode.viewfinder").font(.system(size: 20)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 8)
+            .background(Palette.bgDark2)
+            Rectangle().fill(Palette.border).frame(height: 1)
             ScrollView {
-                VStack(spacing: 14) {
-                    Text(c?.name ?? "").font(roboto(15, .semibold)).foregroundStyle(teal)
+                VStack(spacing: 0) {
+                    Text(c?.name ?? "").font(roboto(15, .semibold)).foregroundStyle(teal).multilineTextAlignment(.center).padding(.top, 8)
                     Text(ChannelCreator.isMine(channelId)
                          ? (room ? "Anyone can create a room with the same name and picture as yours, but not with this fingerprint. Give it to your participants outside the room (in person, by phone or in another conversation): by comparing it, they know they are in the right room."
                                  : "Anyone can create a channel with the same name and picture as yours, but not with this fingerprint. Publish it where your subscribers know you (website, social networks): by comparing it, they know they are on the right channel.")
                          : (room ? "Anyone can create a room with the same name and picture, but not with this fingerprint. To check you are in the right room, compare it with the one the creator gives you outside the room (in person, by phone or in another conversation)."
                                  : "Anyone can create a channel with the same name and picture. The fingerprint cannot be copied: it is the same for every subscriber of this channel. Compare it with the one the creator published elsewhere (website, social networks)."))
-                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(4)
-                    QrBox(link: Self.prefix + blocks.joined()).onTapGesture { scanning = true }
+                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(5).padding(.top, 6)
+                    // Same card as My profile: tap the code or "Scan" to scan another phone's.
+                    ScanQrCard(qrSize: 190, enabled: !blocks.isEmpty, onScan: { scanning = true }) {
+                        if !blocks.isEmpty { LogoQr(text: Self.prefix + blocks.joined()) }
+                    }
+                    .padding(.top, 20)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                         ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
                             Text(b).font(mono(14, .bold)).kerning(1).foregroundStyle(teal)
@@ -573,16 +593,27 @@ struct ChannelFingerprintView: View {
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(teal.opacity(0.5), lineWidth: 1))
                         }
                     }
+                    .padding(.top, 16)
                     Button { UIPasteboard.general.string = fp; Toast.shared.show("Code copied!") } label: {
-                        Label("Copy the code", systemImage: "doc.on.doc").font(roboto(13, .medium)).foregroundStyle(teal)
+                        HStack(spacing: 6) {
+                            Image("coura_copy").renderingMode(.template).resizable().frame(width: 15, height: 15)
+                            Text("Copy the code").font(roboto(13, .medium))
+                        }
+                        .foregroundStyle(teal).frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
+                    .padding(.top, 2)
                     if ChannelCreator.isMine(channelId) {
                         ShareLink(item: String(format: String(localized: room ? "Fingerprint of the room “%@” on COURA: %@" : "Fingerprint of the channel “%@” on COURA: %@",
                                                               bundle: AppLanguage.bundle), c?.name ?? "", fp)) {
-                            Text("Share the fingerprint").font(roboto(14, .semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
+                            HStack(spacing: 6) {
+                                Image("coura_share").renderingMode(.template).resizable().frame(width: 16, height: 16)
+                                Text("Share the fingerprint").font(roboto(14, .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 48)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.accentBlue))
                         }
+                        .padding(.top, 8)
                     }
                 }
                 .padding(24)
