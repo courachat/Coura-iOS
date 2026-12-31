@@ -944,6 +944,8 @@ struct ChatNotice: View {
 // "Classic" bubble: 8 dp corners, the bottom one on the sender's side nearly square (2 dp).
 struct MessageBubble: View {
     let message: ChatStore.Message
+    // The text's line height for its size: 1.6× in a conversation, 1.375× in a group or a room (Android).
+    var lineFactor: CGFloat = 1.6
     // In a group: who wrote a received message, in their bright color (13 pt bold, as Android),
     // with their avatar beside the bubble. Inside a run from the same member the avatar keeps its
     // place but is not drawn, so the bubbles stay aligned.
@@ -1020,9 +1022,9 @@ struct MessageBubble: View {
                     FoldedText(text: message.text.isEmpty ? AttributedString(String(localized: "🔒 Encrypted", bundle: AppLanguage.bundle)) : linkified(message.text, sent: message.sent), key: message.text,
                                font: roboto(MessageFontSize.size(settings.messageFontSize)),
                                color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue,
-                               lineSpacing: MessageFontSize.size(settings.messageFontSize) * 0.43)
-                        // Android's 1.6× line height also leaves room above the first line.
-                        .padding(.vertical, MessageFontSize.size(settings.messageFontSize) * 0.2)
+                               lineSpacing: MessageFontSize.size(settings.messageFontSize) * (lineFactor - 1.17))
+                        // Android's line height also leaves room above the first line.
+                        .padding(.vertical, MessageFontSize.size(settings.messageFontSize) * (lineFactor - 1.17) / 2)
                     // The rest of a long text, from a server the sender chose: on a tap.
                     if message.longRef != nil {
                         Button { LongTexts.shared.resolve(message.id, tapped: true) } label: {

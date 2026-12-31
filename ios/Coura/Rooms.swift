@@ -281,7 +281,7 @@ struct RoomView: View {
                                                          status: p.status == "sending" ? "sending" : p.status == "failed" ? "error"
                                                              : (p.seenCount ?? 0) > 0 ? "seen" : (p.recvCount ?? 0) > 0 ? "delivered" : "sent",
                                                          editedAt: p.editedAt.map { $0 * 1000 }, file: p.files.count == 1 || !album(p).isEmpty ? p.files[0] : nil, poll: p.poll,
-                                                         preview: p.preview, opened: p.files.first?.opened),
+                                                         preview: p.preview, opened: p.files.first?.opened), lineFactor: 1.375,
                               senderName: nameOf(author(p)), senderColor: AvatarColors.brightColor(author(p)),
                               avatarId: author(p), showSender: first,
                               quote: p.replyTo == nil ? nil : (target.map { nameOf(author($0)) }, target.map(preview) ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),

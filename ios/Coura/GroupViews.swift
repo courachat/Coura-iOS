@@ -92,7 +92,7 @@ struct GroupChatView: View {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
             } else if searching {
                 ChatSearchBar(query: $query, count: matches.count, pos: searchPos,
-                              onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
+                              onOlder: { if searchPos < matches.count - 1 { searchPos += 1 } }, onNewer: { if searchPos > 0 { searchPos -= 1 } }, onPickDate: { pickDate = true },
                               onClose: { searching = false; query = ""; highlight = nil })
             } else {
             HStack(spacing: 0) {
@@ -103,9 +103,9 @@ struct GroupChatView: View {
                 .accessibilityIdentifier("back")
                 // Avatar, name and size open the group info, as on Android.
                 HStack(spacing: 0) {
-                    ProfileAvatar(id: groupId, name: group?.name ?? "", size: 40, isGroup: true)
+                    ProfileAvatar(id: groupId, name: group?.name ?? "", size: 36, fontSize: 13, isGroup: true)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(group?.name ?? "").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        Text(group?.name ?? "").font(roboto(16, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                         let n = group?.members.count ?? 0
                         if calls.activeCalls[groupId] != nil && calls.roomId != groupId {
                             // A call going on here that I am not in: the green badge (Android), not the member count.
@@ -126,7 +126,7 @@ struct GroupChatView: View {
                         }
                         }
                     }
-                    .padding(.leading, 12)
+                    .padding(.leading, 10)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -145,7 +145,7 @@ struct GroupChatView: View {
                     Image("ic_calls").renderingMode(.template).resizable().frame(width: 24, height: 24)
                         .foregroundStyle(ongoing != nil ? Color(hex: 0x00a884)
                                          : Palette.textWhite.opacity(TorService.enabled || adminsOnly ? 0.3 : 1))
-                        .scaleEffect(ongoing != nil && callPulse ? 1.15 : 1)
+                        .scaleEffect(ongoing != nil && callPulse ? 1.25 : 1)
                         .animation(ongoing != nil ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .default, value: callPulse)
                         .onAppear { callPulse = true }
                         .frame(width: 48, height: 48)
@@ -157,10 +157,11 @@ struct GroupChatView: View {
                 }
                 .accessibilityIdentifier("groupMenu")
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(.horizontal, 4).padding(.vertical, 8)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
-            Divider().overlay(Palette.border)
             }
+            // A thin line under the header, whichever it is (Android HorizontalDivider).
+            Divider().overlay(Palette.border)
             if let call = calls.activeCalls[groupId], calls.roomId != groupId, !calls.dismissed.contains(groupId), let me = account.couraId {
                 GroupActiveCallBanner(groupName: group?.name ?? "", call: call, myId: me, nameOf: displayName,
                                       onJoin: { calls.join(groupId, type: call.callType, title: group?.name ?? "") },
@@ -296,7 +297,7 @@ struct GroupChatView: View {
                 }
             }
             if showMenu {
-                let admin = group?.adminId == account.couraId
+                let admin = group?.isAdmin(account.couraId ?? "") ?? false
                 DropdownMenuView(items: [("info", "Group info")] + (admin ? [("add", "Add a member")] : []) +
                                  [("search", "Search"), ("clear", "Clear the chat"),
                                   ("mute", (group?.isMuted ?? false) ? "Unmute" : "Mute"),
@@ -315,7 +316,7 @@ struct GroupChatView: View {
                 }
             }
             if showClear {
-                GroupClearDialog(amIAdmin: group?.adminId == account.couraId,
+                GroupClearDialog(amIAdmin: group?.isAdmin(account.couraId ?? "") ?? false,
                                  onForEveryone: { showClear = false; groups.clear(groupId); sendToMembers(["type": "group_clear_discussion", "groupId": groupId]) },
                                  onForMe: { showClear = false; groups.clear(groupId) },
                                  onCancel: { showClear = false })
@@ -629,7 +630,7 @@ struct GroupChatView: View {
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
                 SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
-                    MessageBubble(message: chatMessage(m),
+                    MessageBubble(message: chatMessage(m), lineFactor: 1.375,
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
                                   quote: m.replyTo == nil ? nil : (target.map(author), target?.text ?? String(localized: "Message unavailable", bundle: AppLanguage.bundle)),
