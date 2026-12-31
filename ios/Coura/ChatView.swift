@@ -95,9 +95,9 @@ struct ChatView: View {
                                 UnofficialNotice(text: "This account is not the COURA team. The team only contacts you through the official channel.")
                                     .padding(.horizontal, 16).padding(.vertical, 8)
                             }
-                            EncryptionBanner().padding(.top, 8).padding(.bottom, 4)
+                            EncryptionBanner(wallpaper: ChatLooks.wallpaper(for: peerId))
                             ForEach(Array(groupedByDay(messages).enumerated()), id: \.offset) { _, day in
-                                DayLabel(text: day.label)
+                                DayLabel(text: day.label, wallpaper: ChatLooks.wallpaper(for: peerId))
                                 ForEach(day.messages) { m in
                                     bubble(m, all: messages, proxy: proxy).id(m.id)
                                 }
@@ -314,10 +314,7 @@ struct ChatView: View {
     private func bubble(_ m: ChatStore.Message, all: [ChatStore.Message], proxy: ScrollViewProxy) -> some View {
         if m.isSystem == true {
             // A neutral line: small, centered, no bubble (Android system messages).
-            Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
-                .padding(.vertical, 4).frame(maxWidth: .infinity)
+            ChatNotice(text: m.text, wallpaper: ChatLooks.wallpaper(for: peerId))
         } else if m.trace == true {
             DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id), selecting: !selected.isEmpty) {
                 if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
@@ -759,19 +756,20 @@ struct ChatView: View {
         }
     }
 
-    private struct Day { let label: String; let messages: [ChatStore.Message] }
+    private struct Day { let label: String; var messages: [ChatStore.Message] }
     private func groupedByDay(_ messages: [ChatStore.Message]) -> [Day] {
         var days: [Day] = []
         let cal = Calendar.current
+        var lastDate: Date?
         for m in messages {
             let date = Date(timeIntervalSince1970: TimeInterval(m.ts) / 1000)
-            let label = cal.isDateInToday(date) ? "Today" : cal.isDateInYesterday(date) ? "Yesterday"
-                : DateFormatter.localizedString(from: date, dateStyle: .long, timeStyle: .none)
-            if let last = days.last, last.label == label {
-                days[days.count - 1] = Day(label: label, messages: last.messages + [m])
+            if let lastDate, cal.isDate(date, inSameDayAs: lastDate), !days.isEmpty {
+                days[days.count - 1].messages.append(m)
             } else {
-                days.append(Day(label: label, messages: [m]))
+                // As Android dayLabelText: Today, Yesterday, the weekday within a week, then the date.
+                days.append(Day(label: dayLabelText(m.ts), messages: [m]))
             }
+            lastDate = date
         }
         return days
     }
@@ -856,28 +854,56 @@ struct ChatBackground: View {
     }
 }
 
+// The pill behind the conversations' notices (Android chatNoticeTint / channelDayTint): the channels'
+// blue on the COURA wallpaper (nil: a channel or room), a neutral veil on any other.
+enum NoticeTint {
+    static func color(_ scheme: ColorScheme, wallpaper: String?) -> Color {
+        let dark = scheme == .dark
+        if wallpaper == nil || wallpaper == ChatLooks.coura {
+            return dark ? Color(hex: 0x5B8FD6).opacity(0.14) : Color(hex: 0x3F78B5).opacity(0.30)
+        }
+        return dark ? Color.white.opacity(0.12) : Color.black.opacity(0.20)
+    }
+}
+
+// At the top of the history (Android EncryptionBanner): the lock inside the sentence, white on the pill.
 struct EncryptionBanner: View {
     var text: LocalizedStringKey = "End-to-end encrypted conversation. Only the people in this conversation can read your messages."
+    var wallpaper: String? = nil
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "lock").font(.system(size: 12))
-            Text(text)
-                .font(roboto(13, .medium)).multilineTextAlignment(.center)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.appAccent.opacity(0.25)))
-        .padding(.horizontal, 32)
+        (Text(Image(systemName: "lock.fill")).font(.system(size: 11)) + Text(" ") + Text(text))
+            .font(roboto(12, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 10).fill(NoticeTint.color(scheme, wallpaper: wallpaper)))
+            .padding(.horizontal, 32).padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
     }
 }
 
 struct DayLabel: View {
     let text: String
+    var wallpaper: String? = nil
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         Text(LocalizedStringKey(text)).font(roboto(13, .semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 12).fill(NoticeTint.color(scheme, wallpaper: wallpaper)))
+            .padding(.vertical, 4)
+    }
+}
+
+// A system notice in a conversation ("X left the group"…), with the day labels' look (Android ChatNotice).
+struct ChatNotice: View {
+    let text: String
+    var wallpaper: String? = nil
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Text(text).font(roboto(12, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 10).fill(NoticeTint.color(scheme, wallpaper: wallpaper)))
+            .padding(.horizontal, 32).padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
     }
 }
 

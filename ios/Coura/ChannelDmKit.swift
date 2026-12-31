@@ -413,10 +413,7 @@ struct ChannelDmChat: View {
 
     @ViewBuilder private func row(_ d: ChannelDm, proxy: ScrollViewProxy) -> some View {
         if d.isSystem == true {
-            Text(d.text).font(roboto(13, .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
-                .padding(.vertical, 4).frame(maxWidth: .infinity)
+            ChatNotice(text: d.text)
         } else if d.trace == true {
             DeletedTraceBubble(ts: d.ts * 1000, selected: selected.contains(d.id), selecting: !selected.isEmpty) { toggle(d.id) }
         } else {

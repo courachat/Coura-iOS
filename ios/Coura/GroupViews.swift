@@ -163,9 +163,14 @@ struct GroupChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        EncryptionBanner().padding(.top, 8).padding(.bottom, 4)
+                        EncryptionBanner(wallpaper: ChatLooks.wallpaper(for: groupId))
                         let msgs = group?.messages ?? []
                         ForEach(msgs.indices, id: \.self) { i in
+                            // The day's name before its first message (Android DayLabel).
+                            if i == 0 || !Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(msgs[i].ts) / 1000),
+                                                                   inSameDayAs: Date(timeIntervalSince1970: TimeInterval(msgs[i - 1].ts) / 1000)) {
+                                DayLabel(text: dayLabelText(msgs[i].ts), wallpaper: ChatLooks.wallpaper(for: groupId))
+                            }
                             row(msgs, i, proxy: proxy).id(msgs[i].id)
                         }
                     }
@@ -606,10 +611,7 @@ struct GroupChatView: View {
                 if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
             }
         } else if m.senderId.isEmpty {
-            Text(m.text).font(roboto(13, .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
-                .padding(.vertical, 4)
+            ChatNotice(text: m.text, wallpaper: ChatLooks.wallpaper(for: groupId))
         } else {
             let first: Bool = i == 0 || msgs[i - 1].senderId != m.senderId || msgs[i - 1].sent
             let isSelected = selected.contains(m.id)
