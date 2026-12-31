@@ -722,6 +722,8 @@ struct MediaGridBubble: View {
     @ObservedObject private var downloads = MediaDownloads.shared
     // In a channel post: its own time and text show under it.
     var showMeta = true
+    // A channel post's grid: the card's whole width (Android wide media).
+    var width: CGFloat? = nil
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
     private let gap: CGFloat = 2
@@ -730,7 +732,7 @@ struct MediaGridBubble: View {
         // its caption sit in a bubble of their side, as a captioned photo.
         let caption = msgs.last(where: { !$0.text.isEmpty })?.text ?? ""
         let boxed = showMeta && !caption.isEmpty
-        let w: CGFloat = showMeta ? (boxed ? 242 : 248) : 250
+        let w: CGFloat = width ?? (showMeta ? (boxed ? 242 : 248) : 250)
         let half = (w - gap) / 2
         let first = msgs.first!
         let sent = first.sent
@@ -764,7 +766,7 @@ struct MediaGridBubble: View {
             }
             .overlay { downloadAll }
             .overlay { sendStatus }
-            .clipShape(RoundedRectangle(cornerRadius: showMeta ? corner : 10))
+            .clipShape(RoundedRectangle(cornerRadius: showMeta ? corner : (width != nil ? 0 : 10)))
             // A thin edge of the bubble's colour around the pictures (Android 1.5 dp border).
             .overlay { if showMeta { RoundedRectangle(cornerRadius: corner).stroke(fill, lineWidth: 1.5) } }
             if boxed {

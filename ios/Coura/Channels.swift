@@ -1353,26 +1353,11 @@ struct ChannelView: View {
                         Task { await ChannelSocial.vote(channelId, post: p.id, choices: choices, other: other, otherText: text) }
                     }
                     .padding(12)
+                } else if !p.files.isEmpty {
+                    // Android ChannelMediaPost: the files across the card, each with its time, the
+                    // caption with the last one.
+                    mediaFiles(p, c)
                 } else {
-                    // Photos and videos shown as such, one or a grid (Android ChannelMedia); the rest as files.
-                    let media = p.files.indices.filter { p.files[$0].kind == "image" || p.files[$0].kind == "video" }
-                    if !media.isEmpty { postMedia(p, media) }
-                    ForEach(Array(p.files.enumerated()).filter { !media.contains($0.offset) }, id: \.offset) { i, f in
-                        Button { open(p, i) } label: {
-                            // A full-width card (Android WideDocumentHeader): larger icon, the name on two lines, "size · EXT".
-                            HStack(spacing: 12) {
-                                FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 44)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(f.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : f.name).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(2)
-                                    Text([f.size > 0 ? formatSize(f.size) : "", (f.name as NSString).pathExtension.uppercased()].filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(roboto(12)).foregroundStyle(Palette.textWhite.opacity(0.6)).lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 12)
-                        }
-                        .buttonStyle(.plain)
-                    }
                     if !p.text.isEmpty {
                         // The conversation's text: its size from Appearance, line height 1.6× (Android PostBubble).
                         FoldedText(text: linkified(p.shown(c.preferredLang).text, sent: false), key: p.shown(c.preferredLang).text, font: roboto(size),
@@ -1390,8 +1375,12 @@ struct ChannelView: View {
                         }
                     }
                 }
-                // Android's bottom-right row: language, signature, "edited", views, time, ticks.
+                // Android's bottom-right row: language, signature, "edited", views, time, ticks. A post
+                // of files keeps only the first three here: its time is with each file.
                 let dim = Palette.textWhite.opacity(0.55)
+                let filesPost = !p.files.isEmpty && p.poll == nil
+                let signed = c.sign == true && p.author != nil && p.author != channelId
+                if !filesPost || p.versions.count >= 2 || signed || p.editedAt != nil {
                 HStack(spacing: 0) {
                     // A multilingual post: the language shown; a tap lists every version.
                     if p.versions.count >= 2 {
@@ -1406,16 +1395,13 @@ struct ChannelView: View {
                         Text("— " + n).font(roboto(11)).italic().foregroundStyle(dim).padding(.trailing, 6)
                     }
                     if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(dim).padding(.trailing, 4) }
-                    // Its views, for the creator and administrators (Android ViewCount).
-                    if (mine || staff) && p.status == nil, let v = p.seenCount {
-                        Image("mo_visibility").renderingMode(.template).resizable().frame(width: 13, height: 13).foregroundStyle(dim)
-                        Text(v >= 10000 ? "\(v / 1000)k" : "\(v)").font(roboto(11)).foregroundStyle(dim).padding(.leading, 2).padding(.trailing, 16)
+                    if !filesPost {
+                        postMeta(p, c, color: dim)
                     }
-                    pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11)).foregroundStyle(dim)
-                    if mine || (staff && p.author == c.memberPk) { PostTicks(post: p).padding(.leading, 3) }
                 }
-                .padding(.horizontal, 7).padding(.bottom, 3)
+                .padding(.horizontal, filesPost ? 10 : 7).padding(.bottom, filesPost ? 6 : 3)
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 if showReactions {
                     PostReactionsRow(channel: c, post: p, canReact: canReact && selected.isEmpty)
                 }
@@ -1423,7 +1409,13 @@ struct ChannelView: View {
                     commentsRow(p, c, count: commentCount)
                 }
             }
-            .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
+            // A post of files is one card with round corners (Android ChannelMediaPost); a text post
+            // the conversation's received bubble.
+            .background(Group {
+                if !p.files.isEmpty && p.poll == nil { RoundedRectangle(cornerRadius: 12).fill(Palette.bubbleReceived) }
+                else { UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived) }
+            })
+            .clipShape(RoundedRectangle(cornerRadius: !p.files.isEmpty && p.poll == nil ? 12 : 2))
             .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
             // Drawn over the post: selected, or just reached from the pinned banner (Android 0x40 / 0x29 2563eb).
             .overlay(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x2563eb).opacity(selected.contains(p.id) ? 0.25 : highlightPost == p.id ? 0.16 : 0)).allowsHitTesting(false))
@@ -1480,20 +1472,107 @@ struct ChannelView: View {
         }
     }
 
-    // A post's photos and videos: one at its size, several in a grid (Android ChannelMedia).
-    @ViewBuilder private func postMedia(_ p: ChannelPost, _ media: [Int]) -> some View {
-        let cells = media.map { i in ChatStore.Message(id: p.id + "-\(i)", text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
-        Group {
-            if cells.count == 1, let f = cells[0].file, f.viewOnce == true {
-                ViewOnceBubble(message: { var m = cells[0]; m.opened = f.opened; return m }(), file: f, onOpen: { open(p, media[0]) }, showTime: false)
-            } else if cells.count == 1, let f = cells[0].file {
-                let ratio: CGFloat = (f.width ?? 0) > 0 && (f.height ?? 0) > 0 ? min(max(CGFloat(f.height!) / CGFloat(f.width!), 0.5), 1.6) : 0.75
-                MediaBubble(message: cells[0], file: f, onOpen: { open(p, media[0]) }, cell: CGSize(width: 250, height: 250 * ratio))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                MediaGridBubble(msgs: cells, onOpen: { cm in if let k = cells.firstIndex(where: { $0.id == cm.id }) { open(p, media[k]) } }, showMeta: false)
+    // Views (for the staff), time and the author's ticks, in that order (Android PostViewsInline,
+    // TimeText, PostTickInline).
+    @ViewBuilder private func postMeta(_ p: ChannelPost, _ c: ChannelRec, color: Color) -> some View {
+        if (mine || staff) && p.status == nil, let v = p.seenCount {
+            Image("mo_visibility").renderingMode(.template).resizable().frame(width: 13, height: 13).foregroundStyle(color)
+            Text(v >= 10000 ? String(v / 1000) + "k" : String(v)).font(roboto(11)).foregroundStyle(color).padding(.leading, 2).padding(.trailing, 16)
+        }
+        pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11)).foregroundStyle(color)
+        if mine || (staff && p.author == c.memberPk) { PostTicks(post: p).padding(.leading, 3) }
+    }
+
+    // A post's files (Android ChannelMediaPost): two photos or videos or more in one grid across the
+    // card, the rest one under the other at the card's width (voice, audio, document, view-once);
+    // each shows its time, on the picture without a caption; the caption goes with the last file,
+    // the time then on its own line under it.
+    @ViewBuilder private func mediaFiles(_ p: ChannelPost, _ c: ChannelRec) -> some View {
+        let width = UIScreen.main.bounds.width - 56
+        let caption = p.shown(c.preferredLang).text
+        let visual = p.files.indices.filter { (p.files[$0].kind == "image" || p.files[$0].kind == "video") && p.files[$0].viewOnce != true }
+        let grid = visual.count >= 2 ? visual : []
+        let rest = p.files.indices.filter { !grid.contains($0) }
+        let msg = { (i: Int) in ChatStore.Message(id: p.id + "-" + String(i), text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
+        let dim = Palette.textWhite.opacity(0.6)
+        VStack(alignment: .leading, spacing: 0) {
+            if !grid.isEmpty {
+                let cells = grid.map(msg)
+                MediaGridBubble(msgs: cells, onOpen: { cm in if let k = cells.firstIndex(where: { $0.id == cm.id }) { open(p, grid[k]) } },
+                                showMeta: false, width: width)
+                    .overlay(alignment: .bottomTrailing) { if rest.isEmpty && caption.isEmpty { timePills(p, c) } }
+            }
+            ForEach(rest, id: \.self) { i in
+                let f = p.files[i]
+                let withCaption = (i == rest.last) && !caption.isEmpty
+                Group {
+                    if f.viewOnce == true {
+                        ViewOnceBubble(message: { var m = msg(i); m.opened = f.opened; return m }(), file: f, onOpen: { open(p, i) }, showTime: !withCaption)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                    } else if f.kind == "image" || f.kind == "video" {
+                        let ratio: CGFloat = (f.width ?? 0) > 0 && (f.height ?? 0) > 0 ? CGFloat(f.height!) / CGFloat(f.width!) : 0.75
+                        MediaBubble(message: msg(i), file: f, onOpen: { open(p, i) }, cell: CGSize(width: width, height: width * ratio))
+                            .overlay(alignment: .bottomTrailing) { if !withCaption { timePills(p, c) } }
+                    } else if f.kind == "audio" {
+                        // A voice post: the channel's picture beside the waveform.
+                        VoiceBubble(message: msg(i), file: f, avatarId: channelId, avatarName: c.name, onDownload: { open(p, i) })
+                            .padding(.horizontal, 4)
+                    } else if f.kind == "audiofile" {
+                        AudioFileBubble(message: msg(i), file: f, onDownload: { open(p, i) }).padding(.horizontal, 4)
+                    } else {
+                        Button { open(p, i) } label: {
+                            // A full-width card (Android WideDocumentHeader): larger icon, the name on two lines, "size · EXT".
+                            HStack(spacing: 12) {
+                                FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(f.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : f.name).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(2)
+                                    Text([f.size > 0 ? formatSize(f.size) : "", (f.name as NSString).pathExtension.uppercased()].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(roboto(12)).foregroundStyle(Palette.textWhite.opacity(0.6)).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                if !withCaption {
+                                    HStack(spacing: 0) { postMeta(p, c, color: Palette.textWhite.opacity(0.45)) }.frame(maxHeight: .infinity, alignment: .bottom)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14).padding(.vertical, 12)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !caption.isEmpty {
+                // The caption across the card, views and time on their own line under it (Android CaptionWithMeta).
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(linkified(caption, sent: false)).font(roboto(16)).foregroundStyle(Palette.textWhite.opacity(0.9)).tint(linkGreen)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 0) { postMeta(p, c, color: dim) }
+                }
+                .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 6)
             }
         }
+        .frame(width: width, alignment: .leading)
+    }
+
+    // Over a picture without a caption: the views in their own dark pill, then the time (Android).
+    @ViewBuilder private func timePills(_ p: ChannelPost, _ c: ChannelRec) -> some View {
+        HStack(spacing: 6) {
+            if (mine || staff) && p.status == nil, let v = p.seenCount {
+                HStack(spacing: 2) {
+                    Image("mo_visibility").renderingMode(.template).resizable().frame(width: 13, height: 13)
+                    Text(v >= 10000 ? String(v / 1000) + "k" : String(v)).font(roboto(11))
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.5)))
+            }
+            HStack(spacing: 0) {
+                pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11))
+                if mine || (staff && p.author == c.memberPk) { PostTicks(post: p).padding(.leading, 3) }
+            }
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.5)))
+        }
+        .foregroundStyle(.white)
         .padding(4)
     }
 
