@@ -296,7 +296,7 @@ struct ChannelDmChat: View {
                 MessageSelectionBar(count: selected.count, actions: barActions(), onClose: { selected = [] })
             }
             if !pinned.isEmpty {
-                PinnedBanner(texts: pinned.compactMap { pid in dms.first { $0.id == pid }.map { (pid, preview($0)) } }) { pid in
+                PinnedBanner(items: pinned.compactMap { pid in dms.first { $0.id == pid }.map { PinnedEntry(id: pid, text: $0.text, file: $0.text.isEmpty ? $0.files?.first : nil) } }) { pid in
                     highlight = pid
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == pid { highlight = nil } }
                 }

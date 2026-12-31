@@ -172,10 +172,12 @@ struct TeamChatView: View {
             Divider().overlay(Palette.border)
             // Who sees what, at the top (Android's line in place of the empty-conversation text).
             Text(LocalizedStringKey(isChannelDm ? "The channel's creator only sees your pseudonym for this channel, never your ID." : "The team only sees your pseudonym for this channel, never your ID."))
-                .font(roboto(13)).foregroundStyle(.white).multilineTextAlignment(.center)
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                // Android DmIntroLine: a quiet centered note.
+                .font(roboto(12.5)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(2)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Palette.bgDark2.opacity(0.85)))
+                .padding(.horizontal, 32).padding(.vertical, 6)
                 .frame(maxWidth: .infinity)
-                .background(Palette.appAccent.opacity(0.25))
             if state == "failed" {
                 Text("Can't reach the team right now. Check your connection and try again.").font(roboto(14))
                     .foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(24)
