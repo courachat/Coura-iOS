@@ -27,11 +27,11 @@ struct FoldedText: View {
 
     var body: some View {
         if !mayBeLong {
-            Text(text).font(font).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(font).foregroundStyle(color).tint(linkGreen).fixedSize(horizontal: false, vertical: true)
         } else {
             let open = expanded.open.contains(key)
             VStack(alignment: .leading, spacing: 2) {
-                Text(text).font(font).foregroundStyle(color)
+                Text(text).font(font).foregroundStyle(color).tint(linkGreen)
                     .lineLimit(open ? nil : Self.lines)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { g in

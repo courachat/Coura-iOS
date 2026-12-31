@@ -1474,7 +1474,7 @@ struct ChannelView: View {
         let cells = media.map { i in ChatStore.Message(id: p.id + "-\(i)", text: "", ts: p.ts * 1000, sent: false, status: "received", file: p.files[i]) }
         Group {
             if cells.count == 1, let f = cells[0].file, f.viewOnce == true {
-                ViewOnceBubble(message: { var m = cells[0]; m.opened = f.opened; return m }(), file: f, onOpen: { open(p, media[0]) })
+                ViewOnceBubble(message: { var m = cells[0]; m.opened = f.opened; return m }(), file: f, onOpen: { open(p, media[0]) }, showTime: false)
             } else if cells.count == 1, let f = cells[0].file {
                 let ratio: CGFloat = (f.width ?? 0) > 0 && (f.height ?? 0) > 0 ? min(max(CGFloat(f.height!) / CGFloat(f.width!), 0.5), 1.6) : 0.75
                 MediaBubble(message: cells[0], file: f, onOpen: { open(p, media[0]) }, cell: CGSize(width: 250, height: 250 * ratio))

@@ -57,3 +57,83 @@ struct UploadStateLine: View {
         .padding(.horizontal, 10).padding(.bottom, 4)
     }
 }
+
+// The circle on a file going out (Android UploadCircle): the upload's progress with ✕ to cancel it;
+// once failed, the upload arrow sends it again from the start (file servers have no resume).
+struct UploadCircle: View {
+    let messageId: String
+    let failed: Bool
+    let size: CGFloat
+    var iconSize: CGFloat? = nil
+    let onRetry: () -> Void
+    @ObservedObject private var progress = UploadProgress.shared
+    @State private var spin = false
+
+    var body: some View {
+        let icon = iconSize ?? size * 0.56
+        let p = progress.value[messageId] ?? 0
+        ZStack {
+            Circle().fill(Color.white.opacity(0.1))
+            if !failed {
+                // Turns while the file is prepared, then shows the upload alone from 0 to 100 %.
+                if p > 0 {
+                    Circle().trim(from: 0, to: p).stroke(Color.white, lineWidth: 2)
+                        .rotationEffect(.degrees(-90)).padding(3)
+                } else {
+                    Circle().trim(from: 0, to: 0.28).stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(spin ? 360 : 0)).padding(3)
+                        .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } }
+                }
+                Image(systemName: "xmark").font(.system(size: icon * 0.55, weight: .semibold)).foregroundStyle(.white)
+            } else {
+                VStack(spacing: icon * 0.08) {
+                    Image(systemName: "arrow.up").font(.system(size: icon * 0.62, weight: .semibold))
+                    Rectangle().frame(width: icon * 0.62, height: max(2, icon * 0.09))
+                }
+                .foregroundStyle(Color.white.opacity(0.85))
+            }
+        }
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .onTapGesture { if failed { onRetry() } else { progress.cancel(messageId) } }
+        .accessibilityLabel(Text(failed ? "Retry upload" : "Cancel upload"))
+    }
+}
+
+// What a document or audio file going out says in place of its size (Android UploadingBubble).
+struct UploadStatusText: View {
+    let messageId: String
+    let failed: Bool
+    let size: Int64
+    let fg: Color
+    @ObservedObject private var progress = UploadProgress.shared
+    var body: some View {
+        let p = progress.value[messageId] ?? 0
+        Text(failed ? String(localized: "Upload failed", bundle: AppLanguage.bundle)
+             : p > 0 ? String(format: String(localized: "Uploading… %lld%%", bundle: AppLanguage.bundle), Int(p * 100))
+             : String(format: String(localized: "Uploading… %@", bundle: AppLanguage.bundle), formatSize(size)))
+            .font(roboto(11)).foregroundStyle(failed ? Color(hex: 0xff8a80) : fg.opacity(0.6)).lineLimit(1)
+    }
+}
+
+// A video going out: "42%" (or its size, or "Failed") at the bottom left, the time at the bottom
+// right, straight on the veil (Android UploadingVideoBubble).
+struct UploadVideoLabels: View {
+    let messageId: String
+    let failed: Bool
+    let size: Int64
+    let time: String
+    @ObservedObject private var progress = UploadProgress.shared
+    var body: some View {
+        let p = progress.value[messageId] ?? 0
+        HStack(alignment: .bottom) {
+            Text(failed ? String(localized: "ctx.upload.failedShort", bundle: AppLanguage.bundle) : p > 0 ? "\(Int(p * 100))%" : formatSize(size))
+                .font(roboto(12, .semibold))
+            Spacer(minLength: 8)
+            Text(time).font(roboto(11))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+    }
+}

@@ -65,14 +65,13 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if searching && selected.isEmpty {
                 ChatSearchBar(query: $query, count: matches.count, pos: searchPos,
-                              onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
+                              onOlder: { if searchPos < matches.count - 1 { searchPos += 1 } }, onNewer: { if searchPos > 0 { searchPos -= 1 } }, onPickDate: { pickDate = true },
                               onClose: { searching = false; query = ""; highlight = nil })
             } else if selected.isEmpty {
                 ChatHeader(peerId: peerId, name: conv?.shownName ?? peerId, onBack: { dismiss() },
                            onContactInfo: onContactInfo, onMenu: { showMenu = true }, onCall: {
                     if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden") } else { showCallMenu = true }
                 })
-                Divider().overlay(Palette.border)
             } else {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
             }
@@ -792,16 +791,16 @@ struct ChatHeader: View {
             .accessibilityIdentifier("back")
             // Avatar and name open the contact info, as on Android.
             HStack(spacing: 0) {
-                ProfileAvatar(id: peerId, name: name, size: 40, fontSize: 16)
+                ProfileAvatar(id: peerId, name: name, size: 36, fontSize: 13)
                 // The delay in force here, always in view while writing (Android DisappearingSubtitle).
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                    Text(name).font(roboto(16, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     if let ttl = chats.effectiveTtl(peerId) {
                         Text("⏱ " + String(localized: String.LocalizationValue(ChatPrefs.ttlLabel(ttl)), bundle: AppLanguage.bundle))
                             .font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
                     }
                 }
-                .padding(.leading, 12)
+                .padding(.leading, 10)
                 Spacer()
             }
             .contentShape(Rectangle())
@@ -1070,10 +1069,6 @@ struct MessageBubble: View {
             default:
                 DocumentBubble(message: message, file: f, onOpen: { onFile?() })
             }
-            }
-            // My file going out: how far its upload is; failed: a tap sends it again.
-            if album.count < 2 && message.sent && (message.status == "sending" || message.status == "error") {
-                UploadStateLine(messageId: message.id, failed: message.status == "error", sent: message.sent)
             }
         }
     }

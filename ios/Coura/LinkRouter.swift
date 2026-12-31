@@ -431,24 +431,39 @@ struct InviteLinkCard: View {
 
 // Links in a message, clickable (Android LinkifiedText): web addresses and COURA links,
 // underlined; a COURA link opens in the app (see the openURL action in ContentView).
+// Android LINK_REGEX: full http/https/coura addresses, e-mail addresses, and bare domains with a
+// known ending only (so "M. Dupont" is never a link).
+private let commonTlds = ["com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro",
+    "co", "io", "dev", "app", "me", "tv", "xyz", "online", "tech", "ai", "shop",
+    "store", "blog", "cloud", "site", "club",
+    "fr", "de", "uk", "us", "ca", "be", "ch", "es", "it", "nl", "pt", "ru",
+    "cn", "jp", "br", "au", "in", "se", "no", "dk", "fi", "pl", "gr", "at",
+    "ie", "nz", "mx", "ar", "kr", "tw", "hk", "sg", "za", "eu"].joined(separator: "|")
+private let linkRegex: NSRegularExpression? = {
+    let email = #"[a-zA-Z0-9._%+-]+@(?:[a-zA-Z0-9-]+\.)+(?:"# + commonTlds + #")\b"#
+    let pattern = #"((?:https?|coura)://[^\s<>"]+|"# + email
+        + #"|\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:"# + commonTlds + #")\b(?:/[^\s<>"]*)?)"#
+    return try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+}()
+
+// Links in messages: one green in every bubble (Android linkColor); SwiftUI draws links in the tint.
+let linkGreen = Color(hex: 0x06d6a0)
+
 func linkified(_ text: String, sent: Bool) -> AttributedString {
     var out = AttributedString(text)
-    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return out }
     let ns = text as NSString
-    var found: [(NSRange, URL)] = detector.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-        m.url.map { (m.range, $0) }
-    }
-    // coura://… is not a link for the detector.
-    if let re = try? NSRegularExpression(pattern: #"coura://[^\s]+"#) {
-        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            if let u = URL(string: ns.substring(with: m.range)) { found.append((m.range, u)) }
-        }
-    }
-    for (range, url) in found {
-        guard let r = Range(range, in: text), let a = Range(r, in: out) else { continue }
+    for m in linkRegex?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+        let shown = ns.substring(with: m.range)
+        // What opens always has a scheme; the text keeps what was typed (Android urlToOpen).
+        let open = shown.contains("://") ? shown : shown.contains("@") ? "mailto:" + shown : "https://" + shown
+        let decoded = (open.removingPercentEncoding ?? open).lowercased().trimmingCharacters(in: .whitespaces)
+        guard !["javascript:", "data:", "vbscript:", "file:", "jar:"].contains(where: { decoded.hasPrefix($0) }),
+              let url = URL(string: open) ?? open.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
+              let r = Range(m.range, in: text), let a = Range(r, in: out) else { continue }
         out[a].link = url
         out[a].underlineStyle = .single
-        out[a].foregroundColor = sent ? .white : Palette.accentBlue
+        // The same green in every bubble (Android linkColor).
+        out[a].foregroundColor = linkGreen
     }
     let targets = MentionHighlight.targets
     for r in mentionRanges(text, Array(targets.keys)) {

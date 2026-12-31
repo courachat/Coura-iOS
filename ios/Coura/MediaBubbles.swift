@@ -369,7 +369,7 @@ struct VoiceBubble: View {
 
     @ViewBuilder private func avatarOrSpeed(live: Bool, fg: Color) -> some View {
         if live {
-            Text(player.speed == 1 ? "1×" : player.speed == 1.5 ? "1.5×" : "2×").font(roboto(13, .semibold)).foregroundStyle(fg)
+            Text(player.speed == 1 ? "1×" : player.speed == 1.5 ? "1" + (AppLanguage.locale.decimalSeparator ?? ".") + "5×" : "2×").font(roboto(13, .semibold)).foregroundStyle(fg)
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 12).fill(fg.opacity(0.18)))
                 .frame(width: 52, height: 52)
@@ -450,6 +450,9 @@ struct DocumentBubble: View {
         let fg: Color = sent ? .white : Palette.textWhite
         let type = FileKind.type(name: file.name, mime: file.mime)
         let ext = (file.name as NSString).pathExtension.uppercased()
+        // My document going out: its upload state in place of the size, the circle on the right
+        // (Android UploadingBubble).
+        let uploading = sent && (message.status == "sending" || message.status == "error") && file.local != nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 ZStack {
@@ -464,14 +467,23 @@ struct DocumentBubble: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : file.name)
                         .font(roboto(13, .semibold)).foregroundStyle(fg).lineLimit(1)
+                    if uploading {
+                        HStack(spacing: 6) {
+                            UploadStatusText(messageId: message.id, failed: message.status == "error", size: file.size, fg: fg)
+                            Spacer(minLength: 0)
+                            Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                        }
+                    } else {
                     // While it downloads: "Starting…", then the percentage (Android).
                     Text(downloads.running.contains(message.id) || downloads.paused.contains(message.id) ? downloads.progressText(message.id)
                          : downloads.failed.contains(message.id) ? String(localized: "Failed — tap to retry", bundle: AppLanguage.bundle)
                          : [file.size > 0 ? formatSize(file.size) : "", ext].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(roboto(11)).foregroundStyle(downloads.failed.contains(message.id) ? Color(hex: 0xff8a80) : fg.opacity(0.6))
+                    }
                 }
                 Spacer(minLength: 8)
-                if message.text.isEmpty { meta(fg) }
+                if uploading { UploadCircle(messageId: message.id, failed: message.status == "error", size: 32, onRetry: onOpen) }
+                else if message.text.isEmpty { meta(fg) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             if !message.text.isEmpty {
@@ -479,7 +491,7 @@ struct DocumentBubble: View {
                 HStack(alignment: .bottom) {
                     Text(message.text).font(roboto(14)).foregroundStyle(fg.opacity(0.9))
                     Spacer(minLength: 6)
-                    meta(fg)
+                    if !uploading { meta(fg) }
                 }
                 .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 8)
             }
@@ -507,6 +519,9 @@ struct AudioFileBubble: View {
     var body: some View {
         let fg: Color = message.sent ? .white : Palette.textWhite
         let live = player.playingId == message.id
+        // My audio file going out (Android UploadingAudioBubble): play dimmed, its upload state, the circle.
+        let uploading = message.sent && (message.status == "sending" || message.status == "error") && file.local != nil
+        let failed = message.status == "error"
         HStack(spacing: 10) {
             VStack(spacing: 1) {
                 Image("mi_headphones").renderingMode(.template).resizable().frame(width: 19, height: 19)
@@ -517,12 +532,20 @@ struct AudioFileBubble: View {
                 HStack(spacing: 8) {
                     Button { if let u = file.localURL { player.toggle(message.id, url: u) } else { onDownload() } } label: {
                         Image(live && player.isPlaying ? "mi_pause" : "mi_play_arrow").renderingMode(.template).resizable()
-                            .frame(width: 34, height: 34).foregroundStyle(fg)
+                            .frame(width: 34, height: 34).foregroundStyle(uploading ? Color.white.opacity(0.4) : fg)
                     }
+                    .disabled(uploading)
                     ProgressView(value: live ? player.progress : 0).tint(fg).frame(height: 24)
                 }
                 // Not here yet: its download's state, else "name · size" (Android PendingAudioBubble).
-                if file.localURL == nil {
+                if uploading {
+                    HStack(spacing: 6) {
+                        UploadStatusText(messageId: message.id, failed: failed, size: file.size, fg: fg)
+                        Spacer(minLength: 0)
+                        Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                    }
+                    .padding(.leading, 28)
+                } else if file.localURL == nil {
                     let failed = downloads.failed.contains(message.id)
                     Text(downloads.running.contains(message.id) || downloads.paused.contains(message.id) ? downloads.progressText(message.id)
                          : failed ? String(localized: "Failed — tap to retry", bundle: AppLanguage.bundle)
@@ -531,7 +554,7 @@ struct AudioFileBubble: View {
                 } else {
                     Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
                 }
-                if message.text.isEmpty {
+                if message.text.isEmpty && !uploading {
                     HStack(spacing: 2) {
                         Spacer()
                         Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
@@ -539,6 +562,7 @@ struct AudioFileBubble: View {
                     }
                 }
             }
+            if uploading { UploadCircle(messageId: message.id, failed: failed, size: 32, onRetry: onDownload) }
             // The download circle while it is not here (Android: its only addition to the audio bubble).
             if file.localURL == nil {
                 Button(action: onDownload) {
@@ -575,11 +599,16 @@ struct MediaBubble: View {
     @State private var thumb: UIImage?
 
     var body: some View {
+        // Its own proportions, 4:3 when unknown (Android imgRatio), at most 260 wide.
         let ratio: CGFloat = {
-            if let w = file.width, let h = file.height, w > 0, h > 0 { return min(max(CGFloat(h) / CGFloat(w), 0.5), 1.6) }
+            if let w = file.width, let h = file.height, w > 0, h > 0 { return CGFloat(h) / CGFloat(w) }
             return 0.75
         }()
-        let width: CGFloat = 250
+        let width: CGFloat = 260
+        // My photo or video going out: the picture under a veil with the upload circle (Android
+        // UploadingImageBubble / UploadingVideoBubble).
+        let uploading = cell == nil && message.sent && (message.status == "sending" || message.status == "error") && file.localURL != nil
+        let failed = message.status == "error"
         ZStack(alignment: .bottomTrailing) {
             Group {
                 if let thumb {
@@ -626,11 +655,29 @@ struct MediaBubble: View {
             }
             .frame(width: cell?.width ?? width, height: cell?.height ?? width * ratio)
             .clipped()
-            .overlay { if file.kind == "video" && thumb != nil {
+            .overlay { if file.kind == "video" && thumb != nil && !uploading {
                 Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: 36, height: 36).foregroundStyle(.white)
                     .frame(width: 52, height: 52).background(Circle().fill(.black.opacity(0.45)))
             } }
-            if cell == nil && showTime {
+            .overlay { if uploading {
+                ZStack {
+                    Color.black.opacity(0.4)
+                    UploadCircle(messageId: message.id, failed: failed, size: file.kind == "video" ? 52 : 48,
+                                 iconSize: file.kind == "video" ? 26 : 24, onRetry: onOpen)
+                }
+            } }
+            if uploading && file.kind == "video" {
+                // Its state at the bottom left, the time at the bottom right (Android).
+                UploadVideoLabels(messageId: message.id, failed: failed, size: file.size, time: messageTime(message.ts))
+            } else if uploading {
+                if showTime {
+                    Text(failed ? String(localized: "ctx.upload.failedShort", bundle: AppLanguage.bundle) : messageTime(message.ts))
+                        .font(roboto(11)).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
+                        .padding(4)
+                }
+            } else if cell == nil && showTime {
                 HStack(spacing: 2) {
                     if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
                     Text(messageTime(message.ts)).font(roboto(11))
@@ -638,8 +685,8 @@ struct MediaBubble: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(.black.opacity(0.4)))
-                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
+                .padding(4)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cell == nil ? 10 : 0))
@@ -831,7 +878,7 @@ struct CaptionLine: View {
     let fg: Color
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            Text(linkified(message.text, sent: message.sent)).font(roboto(16)).foregroundStyle(fg.opacity(0.9))
+            Text(linkified(message.text, sent: message.sent)).font(roboto(16)).foregroundStyle(fg.opacity(0.9)).tint(linkGreen)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 2) {
                 Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.6))

@@ -32,6 +32,8 @@ struct ViewOnceBubble: View {
     let message: ChatStore.Message
     let file: Attachment
     let onOpen: () -> Void
+    // A channel post shows its own time under it.
+    var showTime = true
 
     private var label: LocalizedStringKey {
         if message.opened == true { return "Opened" }
@@ -45,23 +47,41 @@ struct ViewOnceBubble: View {
 
     var body: some View {
         let ink: Color = message.sent ? .white : Palette.textWhite
-        HStack(spacing: 10) {
-            ZStack {
-                if message.opened == true {
-                    Image(systemName: "checkmark.circle").font(.system(size: 22)).foregroundStyle(ink.opacity(0.7))
+        let opened = message.opened == true
+        // Still going out (or failed to): the upload circle in place of the "1", never a preview.
+        let uploading = message.sent && (message.status == "sending" || message.status == "error")
+        let failed = message.status == "error"
+        VStack(alignment: .trailing, spacing: 0) {
+            HStack(spacing: 5) {
+                if uploading {
+                    UploadCircle(messageId: message.id, failed: failed, size: 30, iconSize: 16, onRetry: onOpen)
+                } else if opened {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 15)).foregroundStyle(ink.opacity(0.7))
+                        .frame(width: 30, height: 30).background(Circle().fill(ink.opacity(0.18)))
                 } else {
-                    Circle().stroke(ink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                    Text("1").font(.system(size: 13, weight: .bold)).foregroundStyle(ink)
+                    // Half solid, half dashed: the same ring as the writing bar's view-once toggle.
+                    ZStack {
+                        Circle().trim(from: 0, to: 0.5).stroke(ink, lineWidth: 1.1).rotationEffect(.degrees(-90))
+                        Circle().trim(from: 0.5, to: 1).stroke(ink, style: StrokeStyle(lineWidth: 1.1, dash: [2, 2])).rotationEffect(.degrees(-90))
+                        Text("1").font(roboto(11, .bold)).foregroundStyle(ink)
+                    }
+                    .frame(width: 22, height: 22)
                 }
+                // The title already says "view once"; opened, in italics and fainter.
+                Text(label).font(roboto(13)).italic(opened).foregroundStyle(ink.opacity(opened ? 0.55 : 0.75))
             }
-            .frame(width: 26, height: 26)
-            // Opened: in italics, fainter (Android ViewOnceBubble).
-            Text(label).font(roboto(15, .medium)).italic(message.opened == true).foregroundStyle(ink.opacity(message.opened == true ? 0.55 : 0.75))
+            .padding(.leading, 10).padding(.trailing, 12).padding(.top, 8)
+            if showTime { HStack(spacing: 2) {
+                Text(failed && uploading ? String(localized: "ctx.upload.failedShort", bundle: AppLanguage.bundle) : messageTime(message.ts))
+                    .font(roboto(11)).foregroundStyle(ink.opacity(0.55))
+                if message.sent && !uploading { Tick(status: message.status) }
+            }
+            .padding(.horizontal, 7).padding(.bottom, 3) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.bottom, showTime ? 0 : 8)
         .frame(maxWidth: 220, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
+        .onTapGesture { if !uploading && !opened { onOpen() } }
         .accessibilityIdentifier("viewOnceBubble")
     }
 }

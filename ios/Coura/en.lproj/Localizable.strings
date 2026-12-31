@@ -17,3 +17,6 @@
 "ctx.help.ttl" = "Disappearing messages";
 "ctx.pin.notePost" = "You can unpin it at any time.";
 "ctx.preview.sender" = "%1$@: %2$@";
+
+// The short "Failed" on a photo whose upload failed (Android upload_failed_short).
+"ctx.upload.failedShort" = "Failed";

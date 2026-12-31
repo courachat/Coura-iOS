@@ -1991,3 +1991,5 @@
 "%@ B" = "%@ o";
 "%@ KB" = "%@ Ko";
 "%@ MB" = "%@ Mo";
+
+"ctx.upload.failedShort" = "Échec";

@@ -468,7 +468,7 @@ struct ChannelCommentsView: View {
                 if let rid = cm.replyTo, let parent = social.comments(channelId, post: postId).first(where: { $0.id == rid }) {
                     Text("↪ " + String(parent.text.prefix(60))).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
                 }
-                Text(linkified(cm.text, sent: false)).font(roboto(14)).foregroundStyle(Palette.textWhite)
+                Text(linkified(cm.text, sent: false)).font(roboto(14)).foregroundStyle(Palette.textWhite).tint(linkGreen)
                 if cm.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textMuted) }
                 if c.map({ ChannelSocial.canComment($0, $0.posts.first { $0.id == postId } ?? ChannelPost(id: "", text: "", files: [], ts: 0)) }) == true {
                     Text("Reply").font(roboto(12)).foregroundStyle(Palette.textMuted)
