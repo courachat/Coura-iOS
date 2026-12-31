@@ -147,7 +147,7 @@ struct ChannelInfoView: View {
                         InfoCard {
                             // A limited room counts its creator too (§15): "5 / 5" once full.
                             let count = ChannelCreator.own(channelId)?.members.count ?? 0
-                            row("mo_group", room ? "Members" : "Subscribers",
+                            row("mo_group", room ? "Participants" : "Subscribers",
                                 value: room && (c?.maxMembers ?? 0) > 0 ? "\(count + 1) / \(c?.maxMembers ?? 0)" : "\(count)") { page = "members" }
                             if room {
                                 // A room's settings, switched from here (Android RoomSwitchRow).
@@ -187,8 +187,6 @@ struct ChannelInfoView: View {
                         }
                         divider
                         row("mo_gpp_good", room ? "Room fingerprint" : "Channel fingerprint") { page = "fingerprint" }
-                        divider
-                        row("mo_record_voice_over", "Disguise my voice") { page = "voice" }
                     }
                     InfoSectionTitle(text: "Sensitive actions")
                     InfoCard {
