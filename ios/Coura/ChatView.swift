@@ -1183,6 +1183,8 @@ struct InputBar: View {
     var allowVoice = true
     // Key mode without a key: said before recording, not after (Android keyMissing); true stops it.
     var voiceBlocked: () -> Bool = { false }
+    // The recording bar's height: 56 in a conversation, 48 in a group (Android).
+    var recordingHeight: CGFloat = 56
     // "Post…" in a channel.
     var placeholder = "Message…"
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
@@ -1315,7 +1317,7 @@ struct InputBar: View {
                 }
             }
         }
-        .padding(.horizontal, 14).frame(height: 56)
+        .padding(.horizontal, recordingHeight < 56 ? 12 : 14).frame(height: recordingHeight)
         .background(RoundedRectangle(cornerRadius: 20).fill(scheme == .dark ? Palette.surfaceBg2 : Palette.bgDark))
         .accessibilityIdentifier("voiceRecordingBar")
     }

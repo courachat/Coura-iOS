@@ -33,6 +33,7 @@ struct GroupChatView: View {
     @State private var searchPos = 0
     @State private var pickDate = false
     @State private var showCallMenu = false
+    @State private var atBottom = true
     @State private var showAttach = false
     @State private var showGallery = false
     @State private var showFiles = false
@@ -184,10 +185,22 @@ struct GroupChatView: View {
                             }
                             row(msgs, i, proxy: proxy).id(msgs[i].id)
                         }
+                        // Whether the end of the group is in view.
+                        Color.clear.frame(height: 1)
+                            .onAppear { atBottom = true }
+                            .onDisappear { atBottom = false }
                     }
                     .padding(.bottom, 8)
                 }
+                // A new message is followed when the end was in view (or it is mine); someone reading
+                // further up is left there (Android firstVisibleItemIndex <= 1).
                 .onChange(of: group?.messages.count ?? 0) { _ in
+                    if let last = groups.group(groupId)?.messages.last, atBottom || last.sent, selected.isEmpty {
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+                // The keyboard coming up keeps the last message above the writing bar (Android imeVisible).
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                     if let last = groups.group(groupId)?.messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
                 // The current search result, centered and highlighted.
@@ -241,7 +254,7 @@ struct GroupChatView: View {
             InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                      onAttach: { showAttach = true }, onCamera: { showCamera = true },
                      onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: groupId, hasAttachments: !pending.isEmpty,
-                     viewOnce: $viewOnceMode)
+                     viewOnce: $viewOnceMode, recordingHeight: 48)
             }
         }
         .background(ChatWallpaper(id: ChatLooks.wallpaper(for: groupId)).ignoresSafeArea())
@@ -718,7 +731,8 @@ struct GroupChatView: View {
     }
 
     // A file or a voice message to the group: shown at once, then encrypted, uploaded and sent.
-    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false) {
+    private func sendFile(_ data: Data, name: String, mime: String, voiceSeconds: Int? = nil, grid: (String, Int, Int)? = nil, original: Bool = false,
+                          caption: String = "") {
         guard let group = groups.group(groupId), let id = account.couraId, let pub = account.pubkeyHex, let sk = account.privateKey() else { return }
         if let secs = voiceSeconds, !name.hasPrefix("disguised_"), case let mode = VoiceDisguise.sendMode(groupId), mode != VoiceDisguise.off {
             Task.detached {
@@ -731,8 +745,6 @@ struct GroupChatView: View {
             return
         }
         let name = name.hasPrefix("disguised_") ? "voice.aac" : name
-        let caption = voiceSeconds == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        if !caption.isEmpty { draft = "" }
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let me = GroupMessenger.Identity(id: id, pubkeyHex: pub, privkey: sk, store: account.store)
@@ -774,9 +786,18 @@ struct GroupChatView: View {
         if !pending.isEmpty {
             let files = pending
             pending = []
+            // The text typed: the caption of the last file sent, photos and videos first (Android).
+            let caption = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = ""
+            replyTarget = nil
             // View-once for each of them when the switch is on (sendFile turns it off after one).
             let once = viewOnceMode
-            AttachmentTray.dispatch(files) { f, grid in viewOnceMode = once; sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original) }
+            var left = files.count
+            AttachmentTray.dispatch(files) { f, grid in
+                left -= 1
+                viewOnceMode = once
+                sendFile(f.data, name: f.name, mime: f.mime, grid: grid, original: f.original, caption: left == 0 ? caption : "")
+            }
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
