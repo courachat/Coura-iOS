@@ -106,6 +106,8 @@ final class Inbox: ObservableObject {
     // Group messages that arrived before their sender's key (Android parks them the same way):
     // tried again after each new key.
     private var parked: [(groupId: String, sender: String, body: Data, id: String, ts: Int64)] = []
+    // Group messages from someone not in the roster here yet (see "group_message").
+    private var held: [(groupId: String, sender: String, body: Data, id: String, ts: Int64)] = []
 
     // Members of the groups known on this phone, set before each refresh: a known group only takes
     // keys and messages from its members (GroupManager.handleIncomingSkdm).
@@ -234,8 +236,14 @@ final class Inbox: ObservableObject {
                 // The sender is the envelope's authenticated author, never a claimed field.
                 guard let gid = env.payload["groupId"] as? String,
                       let body = (env.payload["msg"] as? String).flatMap({ Data(base64Encoded: $0) }) else { continue }
-                guard allowed(gid, env.from) else { continue }
                 let mid = env.payload["id"] as? String ?? id
+                // Only members post (the group id is in invite links). Someone just added, whose
+                // arrival is not in the roster here yet, is held rather than dropped and read as soon
+                // as they are (Android bufferPendingGroupMessage / releaseParkedFrom).
+                guard allowed(gid, env.from) else {
+                    if held.filter({ $0.sender == env.from }).count < 200 { held.append((gid, env.from, body, mid, ts)) }
+                    continue
+                }
                 if !openGroupMessage(gid: gid, sender: env.from, body: body, id: mid, ts: ts, store: store) {
                     parked.append((gid, env.from, body, mid, ts))
                 }
@@ -276,6 +284,18 @@ final class Inbox: ObservableObject {
                 if let gid = env.payload["groupId"] as? String { membersLeft.append((gid, env.from)) }
             default:
                 continue
+            }
+        }
+        // Held messages whose sender is in the roster now; the others kept for 30 days at most.
+        if !held.isEmpty {
+            let waiting = held
+            held = []
+            for h in waiting {
+                guard allowed(h.groupId, h.sender) else {
+                    if Int64(TrustedClock.now * 1000) - h.ts < 30 * 86_400_000 { held.append(h) }
+                    continue
+                }
+                if !openGroupMessage(gid: h.groupId, sender: h.sender, body: h.body, id: h.id, ts: h.ts, store: store) { parked.append(h) }
             }
         }
         if newKeys && !parked.isEmpty {
