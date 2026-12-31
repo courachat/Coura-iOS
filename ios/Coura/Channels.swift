@@ -603,7 +603,7 @@ struct JoinChannelView: View {
                     RoomCountdownLine(endsAt: p.endsAt).padding(.top, 4)
                 } else if p.subscribers != nil || !isCertifiedChannel(p.channelId) {
                     Text(p.subscribers.map { $0 == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\($0) subscribers", bundle: AppLanguage.bundle) }
-                         ?? String(localized: "Channel", bundle: AppLanguage.bundle))
+                         ?? channelLabel(p.channelId))
                         .font(roboto(14)).foregroundStyle(Palette.textMuted).padding(.top, 4)
                 }
                 // Before subscribing: where being fooled matters most.
@@ -613,8 +613,9 @@ struct JoinChannelView: View {
                 if !p.about.isEmpty {
                     Text(p.about).font(roboto(15)).foregroundStyle(Palette.textWhite.opacity(0.8)).multilineTextAlignment(.center).padding(.top, 14)
                 }
-                if p.creatorRelays {
-                    Text(LocalizedStringKey(isRoomLink ? "This room uses relays chosen by its creator." : "This channel uses relays chosen by its creator.")).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                // Relays chosen by the creator see the reader's IP address without Tor (§6).
+                if p.creatorRelays && !TorService.enabled {
+                    Text(LocalizedStringKey(p.endsAt > 0 ? "This room uses relays chosen by its creator." : "This channel uses relays chosen by its creator.")).font(roboto(13)).foregroundStyle(Palette.textMuted)
                         .multilineTextAlignment(.center).padding(.top, 14)
                 }
             } else if let r = refused {
