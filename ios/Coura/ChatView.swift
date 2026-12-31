@@ -909,6 +909,7 @@ struct MessageBubble: View {
     var onAlbumOpen: ((ChatStore.Message) -> Void)? = nil
     var selected = false
     @ObservedObject private var search = ChatSearchHighlight.shared
+    @ObservedObject private var longTexts = LongTexts.shared
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
@@ -961,7 +962,11 @@ struct MessageBubble: View {
                     // The rest of a long text, from a server the sender chose: on a tap.
                     if message.longRef != nil {
                         Button { LongTexts.shared.resolve(message.id, tapped: true) } label: {
-                            Label("Download", systemImage: "arrow.down.circle").font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue)
+                            HStack(spacing: 4) {
+                                Image("coura_save").renderingMode(.template).resizable().frame(width: 16, height: 16)
+                                Text(longTexts.inFlight.contains(message.id) ? "Starting…" : "Download").font(roboto(13, .semibold))
+                            }
+                            .foregroundStyle(message.sent ? .white : Palette.accentBlue)
                         }
                         .buttonStyle(.plain).padding(.top, 4)
                     }

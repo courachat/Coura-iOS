@@ -48,13 +48,14 @@ enum LongText {
 
 // The received long texts still showing their beginning: fetched and swapped in.
 @MainActor
-final class LongTexts {
+final class LongTexts: ObservableObject {
     // This account's own (AccountSpace).
     static var shared: LongTexts { AccountSpace.current.object(LongTexts.self) { LongTexts() } }
     let space = AccountSpace.current
     private weak var chats: ChatStore?
     private weak var groups: GroupStore?
-    private var inFlight = Set<String>()
+    // Fetching now: its button reads "Starting…" (Android LongTextMore).
+    @Published private(set) var inFlight = Set<String>()
     private var lastScan = Date.distantPast
 
     // Called on every round; the scan for texts still waiting runs every 5 minutes.
