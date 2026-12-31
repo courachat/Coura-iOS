@@ -816,6 +816,7 @@ struct ChannelAdminsView: View {
 struct ChannelBlockedView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
+    @State private var showAll = false
     var body: some View {
         let blocked = store.channel(channelId)?.blocked ?? []
         VStack(spacing: 0) {
@@ -831,17 +832,18 @@ struct ChannelBlockedView: View {
                     }
                     .font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
-                    ForEach(blocked, id: \.self) { pk in
+                    ForEach(showAll ? blocked : Array(blocked.prefix(5)), id: \.self) { pk in
                         HStack(spacing: 12) {
                             ProfileAvatar(id: pk, name: channelPseudonym(pk, channelId: channelId), size: 40, fontSize: 14)
                             Text(channelPseudonym(pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
                             Spacer()
-                            Button { Task { await ChannelCreator.update(channelId) { $0.blocked = ($0.blocked ?? []).filter { $0 != pk } } } } label: {
+                            Button { Task { await ChannelCreator.unblock(channelId, member: pk) } } label: {
                                 Text("Unblock").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
                             }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)
                     }
+                    if !showAll && blocked.count > 5 { ChannelSeeMoreRow(hidden: blocked.count - 5) { showAll = true } }
                 }
             }
         }

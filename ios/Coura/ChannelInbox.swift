@@ -323,93 +323,136 @@ struct ChannelRequestsView: View {
     }
 }
 
-// The creator's member list (§7.1): each pseudonym, administrators marked; a tap names or removes
-// an administrator, or blocks the member.
+// The creator's member list (§7.1), as Android ChannelMembersPage: join requests on top, then the
+// members (blocked ones only on their own page), each with its ⋮ menu; five first, then "See more";
+// the newcomers' bulk removal and the blocked people's page below.
 struct ChannelMembersView: View {
     let channelId: String
     @ObservedObject var store = ChannelStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var members: [OwnMember] = []
+    @State private var requests: [OwnMember] = []
     @State private var selected: String?
     @State private var naming: String?
     @State private var removing: String?
     @State private var makingAdmin: String?
     @State private var showAll = false
+    @State private var showBlocked = false
+
+    private func reload() {
+        let o = ChannelCreator.own(channelId)
+        members = o?.members ?? []
+        requests = (o?.pending ?? []).sorted { $0.joinedAt < $1.joinedAt }
+    }
 
     var body: some View {
         let c = store.channel(channelId)
+        let room = c?.isRoom == true
+        let blockedList = c?.blocked ?? []
+        let active = members.filter { !blockedList.contains($0.pk) }
+        let nicks = ChannelNicknames.all(channelId)
+        let membersTitle = (room ? String(localized: "Participants", bundle: AppLanguage.bundle) : String(localized: "Subscribers", bundle: AppLanguage.bundle))
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text("Members").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Text(membersTitle + " (\(active.count))").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2)
             Divider().overlay(Palette.border)
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(showAll ? members : Array(members.prefix(5)), id: \.pk) { m in
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    // Join requests (a channel that approves new members, §6).
+                    if !requests.isEmpty {
+                        InfoSectionTitle(text: String(localized: "Requests", bundle: AppLanguage.bundle) + " (\(requests.count))")
+                        ForEach(requests, id: \.pk) { r in
+                            HStack(spacing: 12) {
+                                ProfileAvatar(id: r.pk, name: channelPseudonymRaw(r.pk, channelId: channelId), size: 40, fontSize: 14)
+                                Text(channelPseudonym(r.pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                                Button { act(r.pk, accept: false) } label: {
+                                    Text("Decline").font(roboto(14, .medium)).foregroundStyle(Palette.danger).padding(.horizontal, 8).frame(height: 36)
+                                }
+                                Button { act(r.pk, accept: true) } label: {
+                                    Text("Accept").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent).padding(.horizontal, 8).frame(height: 36)
+                                }
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 6)
+                        }
+                        InfoSectionTitle(text: membersTitle)
+                    }
+                    ForEach(showAll ? active : Array(active.prefix(5)), id: \.pk) { m in
                         let admin = (c?.admins ?? []).contains { $0.pk == m.pk && $0.until == nil }
-                        let blocked = (c?.blocked ?? []).contains(m.pk)
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40, fontSize: 14)
+                            ProfileAvatar(id: m.pk, name: channelPseudonymRaw(m.pk, channelId: channelId), size: 40, fontSize: 14)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(blocked ? Palette.textMuted : Palette.textWhite)
+                                HStack(spacing: 6) {
+                                    Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                    if admin {
+                                        Text("Admin").font(roboto(11)).foregroundStyle(Palette.accentBlue)
+                                            .padding(.horizontal, 6).padding(.vertical, 1)
+                                            .background(RoundedRectangle(cornerRadius: 6).fill(Palette.accentBlue.opacity(0.12)))
+                                    }
+                                }
                                 // A renamed member keeps its own name in view next to the date (Android).
-                                let nicked = ChannelNicknames.all(channelId)[m.pk] != nil
-                                Text((nicked ? channelPseudonymRaw(m.pk, channelId: channelId) + " · " : "")
+                                Text((nicks[m.pk] != nil ? channelPseudonymRaw(m.pk, channelId: channelId) + " · " : "")
                                      + Date(timeIntervalSince1970: TimeInterval(m.joinedAt)).formatted(date: .numeric, time: .omitted))
                                     .font(roboto(12)).foregroundStyle(Palette.textMuted)
                             }
                             Spacer()
-                            if admin {
-                                Text("Admin").font(roboto(12, .semibold)).foregroundStyle(Palette.accentBlue)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue.opacity(0.12)))
+                            Button { selected = m.pk } label: {
+                                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 18)).foregroundStyle(Palette.textMuted)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("memberMenu")
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
-                        .onTapGesture { selected = m.pk }
+                        .padding(.leading, 20).padding(.trailing, 8).padding(.vertical, 6)
                     }
                     // Five at first, the rest on demand (Android SeeMoreRow).
-                    if !showAll && members.count > 5 {
-                        Button { showAll = true } label: {
-                            Text(String(format: String(localized: "See more (%lld)", bundle: AppLanguage.bundle), members.count - 5))
-                                .font(roboto(15, .medium)).foregroundStyle(Palette.accentBlue)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 12)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    if !showAll && active.count > 5 { ChannelSeeMoreRow(hidden: active.count - 5) { showAll = true } }
                     // A wave of newcomers, out at once (Android removeMembersSince).
-                    if c?.isRoom != true && !members.isEmpty {
-                        Button {
-                            Task {
-                                await ChannelCreator.removeMembersSince(channelId, since: ChannelEngine.now() - 24 * 3600)
-                                members = ChannelCreator.own(channelId)?.members ?? []
-                            }
-                        } label: {
-                            Text("Remove everyone who joined in the last 24 h").font(roboto(15)).foregroundStyle(Palette.danger)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
+                    Button {
+                        Task {
+                            await ChannelCreator.removeMembersSince(channelId, since: ChannelEngine.now() - 24 * 3600)
+                            reload()
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        Text("Remove everyone who joined in the last 24 h").font(roboto(14, .medium)).foregroundStyle(Palette.danger)
+                            .padding(.horizontal, 20).padding(.vertical, 14)
                     }
+                    .buttonStyle(.plain)
+                    // Blocked people, with their own page to unblock them.
+                    Divider().overlay(Palette.border).padding(.vertical, 6)
+                    Button { showBlocked = true } label: {
+                        HStack(spacing: 16) {
+                            Image(systemName: "nosign").font(.system(size: 20)).foregroundStyle(Palette.textWhite).frame(width: 24)
+                            Text((room ? String(localized: "Blocked participants", bundle: AppLanguage.bundle) : String(localized: "Blocked subscribers", bundle: AppLanguage.bundle)) + " (\(blockedList.count))")
+                                .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 14).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { members = ChannelCreator.own(channelId)?.members ?? [] }
+        .navigationDestination(isPresented: $showBlocked) { ChannelBlockedView(channelId: channelId) }
+        .onAppear { reload() }
+        .onChange(of: store.channel(channelId)?.blocked ?? []) { _ in reload() }
         .overlay {
             if let pk = selected {
                 let admin = (c?.admins ?? []).contains { $0.pk == pk && $0.until == nil }
                 let dmBlocked = (ChannelCreator.own(channelId)?.dmBlocked ?? []).contains(pk)
                 // Android's menus: a room, removing or blocking only; a channel, its nickname, private
                 // messages unblocked, administrator, then removing and blocking (not an administrator).
-                let items: [(String, String)] = c?.isRoom == true
+                let items: [(String, String)] = room
                     ? [("remove", "Remove from room"), ("block", "Block")]
                     : [("rename", "Rename")] + (dmBlocked ? [("dmunblock", "Unblock private messages")] : [])
                         + (admin ? [("admin", "Remove administrator")]
@@ -423,25 +466,25 @@ struct ChannelMembersView: View {
                         else if admin { Task { await ChannelCreator.setAdmin(channelId, member: pk, admin: false) } }
                         else { makingAdmin = pk }
                     }
-                    if id == "block" { Task { await ChannelCreator.block(channelId, member: pk) } }
+                    if id == "block" { Task { await ChannelCreator.block(channelId, member: pk); reload() } }
                     if id == "remove" { removing = pk }
                     if id == "rename" { naming = pk }
                     if id == "dmunblock" { ChannelCreator.setDmBlocked(channelId, memberPk: pk, blocked: false) }
                 }
             }
             if let pk = removing {
-                let room = c?.isRoom == true
-                DeleteConfirmDialog(title: room ? "Remove from room" : "Remove from channel",
+                DeleteConfirmDialog(title: "Remove \(channelPseudonym(pk, channelId: channelId))?",
                                     message: room ? "The room will disappear from their app and the room's current links will refuse them."
                                                   : "The channel will disappear from their app and the channel's current links will refuse them.",
-                                    confirmLabel: room ? "Remove from room" : "Remove from channel", onCancel: { removing = nil }) {
+                                    confirmLabel: "Remove", onCancel: { removing = nil }) {
                     removing = nil
-                    Task { await ChannelCreator.removeMember(channelId, memberPk: pk); members = ChannelCreator.own(channelId)?.members ?? [] }
+                    Task { await ChannelCreator.removeMember(channelId, memberPk: pk); reload() }
                 }
             }
             if let pk = makingAdmin {
-                GroupTextDialog(title: "Make administrator", hint: "Administrator name", initial: "", maxLength: 32,
-                                note: "This name appears under their posts when signing is on.", onCancel: { makingAdmin = nil }) { value in
+                // The name its posts may be signed with, its pseudonym to start with (Android).
+                GroupTextDialog(title: "Make administrator", hint: "Administrator name", initial: channelPseudonymRaw(pk, channelId: channelId), maxLength: 32,
+                                note: "This name appears under their posts when signing is on.", saveLabel: "Confirm", onCancel: { makingAdmin = nil }) { value in
                     makingAdmin = nil
                     Task {
                         await ChannelCreator.setAdmin(channelId, member: pk, admin: true)
@@ -459,10 +502,32 @@ struct ChannelMembersView: View {
                                 maxLength: 32, note: "Only you can see this nickname. It is just a personal reminder.", onCancel: { naming = nil }) { value in
                     naming = nil
                     ChannelNicknames.set(channelId, member: pk, name: value)
-                    members = ChannelCreator.own(channelId)?.members ?? []
+                    reload()
                 }
             }
         }
+    }
+
+    private func act(_ pk: String, accept: Bool) {
+        requests.removeAll { $0.pk == pk }
+        Task {
+            if accept { await ChannelCreator.approve(channelId, memberPk: pk) } else { await ChannelCreator.decline(channelId, memberPk: pk) }
+            reload()
+        }
+    }
+}
+
+// Android SeeMoreRow: "See more (12)".
+struct ChannelSeeMoreRow: View {
+    let hidden: Int
+    let onTap: () -> Void
+    var body: some View {
+        Button(action: onTap) {
+            Text(String(format: String(localized: "See more (%lld)", bundle: AppLanguage.bundle), hidden))
+                .font(roboto(14, .semibold)).foregroundStyle(Palette.appAccent)
+                .padding(.horizontal, 20).padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
     }
 }
 

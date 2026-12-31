@@ -233,6 +233,7 @@ struct GroupTextDialog: View {
     var multiline = false
     // The line under the title (a group's name and description are seen by every member).
     var note: LocalizedStringKey = "Visible to all members"
+    var saveLabel: LocalizedStringKey = "Save"
     let onCancel: () -> Void
     let onSave: (String) -> Void
     @State private var text = ""
@@ -269,7 +270,7 @@ struct GroupTextDialog: View {
                             .background(RoundedRectangle(cornerRadius: 10).fill(Palette.surfaceBg2))
                     }
                     Button { onSave(text.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
-                        Text("Save").font(roboto(14, .semibold)).foregroundStyle(.white)
+                        Text(saveLabel).font(roboto(14, .semibold)).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 42)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Palette.accentBlue))
                     }

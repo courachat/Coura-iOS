@@ -327,6 +327,19 @@ enum ChannelCreator {
         await rotateKey(id)
     }
 
+    // Back as a member at once (Android unblockMember): meta and open links stop refusing it, and
+    // its app gets every key, those made while it was blocked included.
+    static func unblock(_ id: String, member: String) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return }
+        c.blocked = (c.blocked ?? []).filter { $0 != member }
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+        for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) }
+        if o.members.contains(where: { $0.pk == member }) {
+            await sendToMember(c, o, memberPk: member, body: ["t": "welcome", "keys": keysJson(c), "relays": c.relays])
+        }
+    }
+
     // Everyone who joined since then (a wave of newcomers), at once. How many went.
     @discardableResult
     static func removeMembersSince(_ id: String, since: Int64) async -> Int {
