@@ -157,7 +157,7 @@ struct KeyBar: View {
                 guard !key.isEmpty else { return }
                 // A secret: off the clipboard after a minute, and never synced to other devices.
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
-                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                 Toast.shared.show("Key copied")
             } label: {
                 Image(systemName: "doc.on.doc").font(.system(size: 14)).foregroundStyle(Palette.textWhite)

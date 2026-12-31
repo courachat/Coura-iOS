@@ -109,7 +109,7 @@ struct RecoveryCodeView: View {
                     }
                     Button {
                         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: account.recoveryCode ?? ""]],
-                                                      options: [.expirationDate: Date().addingTimeInterval(60), .localOnly: true])
+                                                      options: [.expirationDate: Date().addingTimeInterval(120), .localOnly: true])
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { copied = false }
                     } label: {

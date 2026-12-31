@@ -111,7 +111,7 @@ struct IdentityView: View {
                             .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(4).padding(.top, 6)
                         secondary("📋 Copy code") {
                             UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: code ?? ""]],
-                                                          options: [.expirationDate: Date().addingTimeInterval(60), .localOnly: true])
+                                                          options: [.expirationDate: Date().addingTimeInterval(120), .localOnly: true])
                         }
                         .disabled(code == nil)
                         .padding(.top, 8)
