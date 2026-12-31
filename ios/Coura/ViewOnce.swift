@@ -55,7 +55,8 @@ struct ViewOnceBubble: View {
                 }
             }
             .frame(width: 26, height: 26)
-            Text(label).font(roboto(15, .medium)).foregroundStyle(ink.opacity(message.opened == true ? 0.7 : 1))
+            // Opened: in italics, fainter (Android ViewOnceBubble).
+            Text(label).font(roboto(15, .medium)).italic(message.opened == true).foregroundStyle(ink.opacity(message.opened == true ? 0.55 : 0.75))
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .frame(maxWidth: 220, alignment: .leading)

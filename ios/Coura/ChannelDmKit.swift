@@ -418,7 +418,7 @@ struct ChannelDmChat: View {
                 .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
                 .padding(.vertical, 4).frame(maxWidth: .infinity)
         } else if d.trace == true {
-            DeletedTraceBubble(ts: d.ts * 1000, selected: selected.contains(d.id)) { toggle(d.id) }
+            DeletedTraceBubble(ts: d.ts * 1000, selected: selected.contains(d.id), selecting: !selected.isEmpty) { toggle(d.id) }
         } else {
             let m = asMessage(d)
             let target = d.replyTo.flatMap { rid in dms.first { $0.id == rid } }

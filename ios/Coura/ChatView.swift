@@ -319,7 +319,7 @@ struct ChatView: View {
                 .background(Capsule().fill(Palette.appAccent.opacity(0.25)))
                 .padding(.vertical, 4).frame(maxWidth: .infinity)
         } else if m.trace == true {
-            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id)) {
+            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id), selecting: !selected.isEmpty) {
                 if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
             }
         } else {

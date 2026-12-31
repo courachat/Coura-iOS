@@ -6,7 +6,10 @@ import AVFoundation
 struct DeletedTraceBubble: View {
     let ts: Int64
     let selected: Bool
+    // Something is selected: a tap selects it too (Android onTap in selection mode).
+    var selecting = false
     let onSelect: () -> Void
+    @AppStorage(BubbleShape.key) private var shapeId = "classic"
     var body: some View {
         HStack {
             HStack(spacing: 6) {
@@ -15,14 +18,15 @@ struct DeletedTraceBubble: View {
                 Text(Date(timeIntervalSince1970: Double(ts) / 1000), style: .time).font(roboto(11)).foregroundStyle(Palette.textMuted)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bubbleReceived))
+            // The bubble shape chosen in Appearance (Android BubbleShapeState).
+            .background(BubbleShape.shape(shapeId, sent: false, runStart: true).fill(Palette.bubbleReceived))
             Spacer(minLength: 60)
         }
         .padding(.horizontal, 12).padding(.vertical, 3)
         .background(selected ? Palette.accentBlue.opacity(0.12) : .clear)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.4, perform: onSelect)
-        .onTapGesture { if selected { onSelect() } }
+        .onTapGesture { if selected || selecting { onSelect() } }
     }
 }
 

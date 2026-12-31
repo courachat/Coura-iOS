@@ -602,7 +602,7 @@ struct GroupChatView: View {
         if !albumMsgs.isEmpty && albumMsgs.first?.id != m.id {
             EmptyView()
         } else if m.trace == true {
-            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id)) {
+            DeletedTraceBubble(ts: m.ts, selected: selected.contains(m.id), selecting: !selected.isEmpty) {
                 if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
             }
         } else if m.senderId.isEmpty {
