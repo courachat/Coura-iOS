@@ -104,6 +104,9 @@ struct LinkPreview: Codable, Equatable {
 // link really in the text, http(s), bounded texts, the domain always recomputed from the address,
 // the image only from https (and fetched, as every image, from COURA's file servers).
 enum ChannelLinkPreview {
+    // Made while the post was typed (ChannelComposePreview), and links whose preview its author closed.
+    @MainActor static var composed: [String: LinkPreview] = [:]
+    @MainActor static var dismissed: Set<String> = []
     static func read(_ lp: [String: Any]?, text: String) -> LinkPreview? {
         guard let lp, let url = (lp["url"] as? String).map({ String($0.prefix(2000)) }), url.hasPrefix("http://") || url.hasPrefix("https://"),
               !url.contains(" "), text.contains(url), let host = URL(string: url)?.host else { return nil }
@@ -122,8 +125,10 @@ enum ChannelLinkPreview {
         return o
     }
 
-    static func make(_ text: String, accountSk: Data?) async -> LinkPreview? {
+    @MainActor static func make(_ text: String, accountSk: Data?) async -> LinkPreview? {
         guard LinkPreview.enabled, let sk = accountSk, let url = LinkPreview.firstUrl(text) else { return nil }
+        if dismissed.contains(url) { return nil }
+        if let p = composed[url] { return p }
         return await LinkPreview.fetch(url, accountSk: sk)?.0
     }
 }
@@ -197,5 +202,42 @@ struct PendingPreviewRow: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Palette.bgDark2)
+    }
+}
+
+// Over a channel's or room's writing bar (Android ChannelLinkPreviewBar): the first link's preview,
+// fetched by this phone only while typing; ✕ sends the post without it.
+struct ChannelComposePreview: View {
+    let text: String
+    @State private var url: String?
+    @State private var loading = false
+    @State private var preview: LinkPreview?
+    @State private var image: Data?
+    var body: some View {
+        Group {
+            if let url, !ChannelLinkPreview.dismissed.contains(url), loading || preview != nil {
+                PendingPreviewRow(loading: loading, preview: preview, image: image) {
+                    ChannelLinkPreview.dismissed.insert(url)
+                    preview = nil; image = nil; self.url = nil
+                }
+            }
+        }
+        .task(id: LinkPreview.firstUrl(text)) {
+            let u = LinkPreview.enabled ? LinkPreview.firstUrl(text) : nil
+            guard let u else { url = nil; preview = nil; image = nil; loading = false; return }
+            if u == url || ChannelLinkPreview.dismissed.contains(u) { return }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let sk = AccountSpace.current.privateKey() else { return }
+            url = u; preview = nil; image = nil; loading = true
+            let r = await LinkPreview.fetch(u, accountSk: sk)
+            guard !Task.isCancelled else { return }
+            loading = false
+            preview = r?.0; image = r?.1
+            if let p = r?.0 { ChannelLinkPreview.composed[u] = p }
+        }
+        .onChange(of: text.isEmpty) { _, empty in
+            // Sent (the field emptied): the next post starts afresh.
+            if empty { ChannelLinkPreview.composed = [:]; ChannelLinkPreview.dismissed = []; url = nil; preview = nil; image = nil }
+        }
     }
 }

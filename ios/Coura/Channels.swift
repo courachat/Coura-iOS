@@ -1039,6 +1039,7 @@ struct ChannelView: View {
             if staff && c?.closedByMe != true {
                 // As Android's ChatInputBar for the creator and administrators: files, camera, voice,
                 // view-once, polls (in the + sheet), and the post's language when multilingual.
+                if pending.isEmpty { ChannelComposePreview(text: draft) }
                 if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
                 HStack(alignment: .bottom, spacing: 0) {
                     if c?.multiLang == true {

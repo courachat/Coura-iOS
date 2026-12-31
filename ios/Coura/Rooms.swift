@@ -453,6 +453,7 @@ struct RoomView: View {
             ReplyComposerBar(author: String(localized: "Edit", bundle: AppLanguage.bundle), preview: t.text) { editTarget = nil; draft = "" }
         }
         // The group's writing bar: files, camera, voice when the room allows it (Android ChannelComposer).
+        if editTarget == nil && pending.isEmpty { ChannelComposePreview(text: draft) }
         if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
         InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
                  onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
