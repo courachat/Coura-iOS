@@ -193,6 +193,10 @@ struct NewPollView: View {
     @State private var qMedia: PollPick?
     @State private var optMedia: [Int: PollPick] = [:]
     @State private var uploading = false
+    // Reordering (Android): the answer held by its handle, the row height, the drag already applied.
+    @State private var dragging: Int?
+    @State private var rowHeight: CGFloat = 52
+    @State private var dragUsed: CGFloat = 0
 
     private var filled: [String] { answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     private var ready: Bool {
@@ -249,9 +253,35 @@ struct NewPollView: View {
                                 }
                             }), String(format: String(localized: "Answer %lld", bundle: AppLanguage.bundle), i + 1), PollSpec.maxOption, multiline: false)
                             .accessibilityIdentifier("pollAnswer\(i)")
-                            PollAttachSlot(pick: Binding(get: { optMedia[i] }, set: { optMedia[i] = $0 }), enabled: !lockMain)
+                            if !answers[i].trimmingCharacters(in: .whitespaces).isEmpty || optMedia[i] != nil {
+                                PollAttachSlot(pick: Binding(get: { optMedia[i] }, set: { optMedia[i] = $0 }), enabled: !lockMain)
+                            }
+                            // Reordering: hold the handle, then drag up or down.
+                            if !answers[i].trimmingCharacters(in: .whitespaces).isEmpty && !lockMain {
+                                Image(systemName: "line.3.horizontal").font(.system(size: 20)).foregroundStyle(Palette.textMuted)
+                                    .frame(width: 32, height: 40).contentShape(Rectangle())
+                                    .gesture(LongPressGesture(minimumDuration: 0.3).sequenced(before: DragGesture(minimumDistance: 0))
+                                        .onChanged { v in
+                                            guard case .second(true, let drag) = v else { return }
+                                            if dragging == nil {
+                                                dragging = i; dragUsed = 0
+                                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            }
+                                            guard let from = dragging, let drag else { return }
+                                            let steps = Int((drag.translation.height - dragUsed) / max(rowHeight, 1))
+                                            let to = min(max(from + steps, 0), answers.count - 1)
+                                            if to != from && !answers[to].trimmingCharacters(in: .whitespaces).isEmpty {
+                                                moveAnswer(from, to)
+                                                dragging = to
+                                                dragUsed += CGFloat(to - from) * rowHeight
+                                            }
+                                        }
+                                        .onEnded { _ in dragging = nil; dragUsed = 0 })
+                            }
                         }
                         .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(dragging == i ? Palette.surfaceBg2 : .clear))
+                        .background(GeometryReader { g in Color.clear.onAppear { if g.size.height > 0 { rowHeight = g.size.height } } })
                     }
                     let left = PollSpec.maxOptions - filled.count
                     if left > 0 {
@@ -313,6 +343,17 @@ struct NewPollView: View {
             }
             .buttonStyle(.plain).padding(.bottom, 16)
         }
+    }
+
+    // An answer moved: its picture and the quiz's right answer go with it.
+    private func moveAnswer(_ from: Int, _ to: Int) {
+        var rows = answers.indices.map { (text: answers[$0], media: optMedia[$0], right: quizAnswer == $0) }
+        let r = rows.remove(at: from)
+        rows.insert(r, at: to)
+        answers = rows.map(\.text)
+        optMedia = [:]
+        for (k, row) in rows.enumerated() { if let m = row.media { optMedia[k] = m } }
+        if quizAnswer != nil { quizAnswer = rows.firstIndex { $0.right } }
     }
 
     private func load() {
