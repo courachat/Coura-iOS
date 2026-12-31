@@ -771,3 +771,22 @@ private struct PinnedThumb: View {
         }
     }
 }
+
+// The pin icon at a text's size, tinted like the text (Android PinGlyph).
+@MainActor private var pinGlyphs: [CGFloat: UIImage] = [:]
+@MainActor func pinGlyph(_ size: CGFloat) -> Image {
+    if let g = pinGlyphs[size] { return Image(uiImage: g) }
+    guard let src = UIImage(named: "coura_pin_filled") else { return Image(systemName: "pin.fill") }
+    let img = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
+        src.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+    }.withRenderingMode(.alwaysTemplate)
+    pinGlyphs[size] = img
+    return Image(uiImage: img)
+}
+
+// A line starting with "📌 " (Android PIN_MARK): the pin drawn as an icon in the text's colour.
+@MainActor func pinAwareText(_ s: String, size: CGFloat) -> Text {
+    guard s.hasPrefix("📌") else { return Text(s) }
+    let rest = String(s.dropFirst()).trimmingCharacters(in: .whitespaces)
+    return Text(pinGlyph(size)).baselineOffset(-size * 0.12) + Text(" " + rest)
+}

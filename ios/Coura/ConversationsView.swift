@@ -688,7 +688,7 @@ struct ConversationRow: View {
                                 Image(systemName: icon).font(.system(size: kind == "poll" ? 15 : 12))
                                     .foregroundStyle(Palette.textWhite.opacity(0.65))
                             }
-                            Text(shownPreview)
+                            pinAwareText(shownPreview, size: 13)
                                 .font(roboto(14))
                                 .foregroundStyle(Palette.textWhite.opacity(0.65))
                                 .lineLimit(1)

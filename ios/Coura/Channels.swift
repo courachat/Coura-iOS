@@ -1391,7 +1391,7 @@ struct ChannelView: View {
                         Image(systemName: "eye").font(.system(size: 11)).foregroundStyle(Palette.textWhite.opacity(0.55))
                         Text(v >= 10000 ? "\(v / 1000)k" : "\(v)").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)).padding(.trailing, 12)
                     }
-                    Text(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
+                    pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
                     if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

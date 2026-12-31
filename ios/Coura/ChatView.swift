@@ -899,7 +899,7 @@ struct ChatNotice: View {
     var wallpaper: String? = nil
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Text(text).font(roboto(12, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
+        pinAwareText(text, size: 12).font(roboto(12, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 10).fill(NoticeTint.color(scheme, wallpaper: wallpaper)))
             .padding(.horizontal, 32).padding(.vertical, 6)
@@ -1000,7 +1000,7 @@ struct MessageBubble: View {
                 }
                 HStack(spacing: 4) {
                     // "edited" before the time once its author changed the text.
-                    if pinnedMark { Text("📌").font(.system(size: 11)) }
+                    if pinnedMark { pinGlyph(11).foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted) }
                     if message.editedAt != nil {
                         Text("edited").font(roboto(12)).padding(.trailing, 4)
                             .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
