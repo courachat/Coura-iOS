@@ -513,7 +513,7 @@ enum ChannelEngine {
                 let poll = PollSpec.parse(item["poll"] as? [String: Any])?.json
                 guard !text.isEmpty || !files.isEmpty else { continue }
                 c.posts.append(ChannelPost(id: inner.id, text: text, files: files, ts: at, author: inner.pubkey, poll: poll,
-                                           lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map { $0.mapValues { String($0.prefix(20000)) } }))
+                                           lang: item["lang"] as? String, langs: (item["langs"] as? [String: String]).map(cleanPostLangs)))
                 // A long post: its whole text and versions are in a file, fetched now (§5.1).
                 if let l = ChannelLong.ref(item) { c.posts[c.posts.count - 1].longRef = l; ChannelLong.fetchSoon(id, post: inner.id) }
                 if c.isRoom, let r = item["reply_to"] as? String, r.count == 64, r.allSatisfy(\.isHexDigit) { c.posts[c.posts.count - 1].replyTo = r.lowercased() }
@@ -528,7 +528,7 @@ enum ChannelEngine {
                 if c.posts[i].longRef != nil { ChannelLong.fetchSoon(id, post: target) }
                 if let f = item["files"] as? [[String: Any]] { c.posts[i].files = f.compactMap(attachment) }
                 if let pl = item["poll"] as? [String: Any] { c.posts[i].poll = PollSpec.parse(pl)?.json }
-                if let l = item["langs"] as? [String: String] { c.posts[i].langs = l; c.posts[i].lang = item["lang"] as? String }
+                if let l = item["langs"] as? [String: String] { c.posts[i].langs = cleanPostLangs(l); c.posts[i].lang = item["lang"] as? String }
                 c.posts[i].editedAt = at
             // The creator closes or opens one post's comments; its author closes a poll.
             case "block":

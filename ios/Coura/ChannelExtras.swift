@@ -157,7 +157,8 @@ extension ChannelCreator {
         if !files.isEmpty { item["files"] = files.map(fileRef) }
         if let poll { item["poll"] = poll.dict }
         if let lang { item["lang"] = lang }
-        if !langs.isEmpty { item["langs"] = langs.mapValues { String($0.prefix(20000)) } }
+        let langs = cleanPostLangs(langs)
+        if !langs.isEmpty { item["langs"] = langs }
         // A text post with a link: its preview, made by its author (Android "lp").
         let lp = files.isEmpty && poll == nil ? await ChannelLinkPreview.make(body, accountSk: ChannelLong.uploadKey(c)) : nil
         if let lp { item["lp"] = ChannelLinkPreview.dict(lp) }
@@ -226,4 +227,16 @@ extension ChannelCreator {
         ChannelStore.shared.upsert(c)
         await publishMeta(id)
     }
+}
+
+// A post's other-language versions (§5.1, Android cleanLangs): codes of 2 or 3 letters, at most 19,
+// empty texts dropped, each at most 20 000 characters. Sent and received alike.
+func cleanPostLangs(_ langs: [String: String]) -> [String: String] {
+    var out: [String: String] = [:]
+    for (k, v) in langs.sorted(by: { $0.key < $1.key }) {
+        let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard k.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil, !t.isEmpty, out.count < 19 else { continue }
+        out[k] = String(t.prefix(20000))
+    }
+    return out
 }

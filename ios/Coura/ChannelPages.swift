@@ -24,7 +24,7 @@ extension ChannelCreator {
         let t = max(ChannelEngine.now(), (c.posts[i].editedAt ?? c.posts[i].ts) + 1)
         var item: [String: Any] = ["t": "edit", "target": postId, "text": clean]
         if !c.posts[i].files.isEmpty { item["files"] = c.posts[i].files.map(fileRef) }
-        let versions = langs.map { $0.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.mapValues { String($0.prefix(20000)) } }
+        let versions = langs.map(cleanPostLangs)
         if let versions { item["langs"] = versions }
         if let lang, lang.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil { item["lang"] = lang }
         if c.isRoom {
