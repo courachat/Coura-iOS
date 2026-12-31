@@ -1329,14 +1329,17 @@ struct ChannelView: View {
                     if !media.isEmpty { postMedia(p, media) }
                     ForEach(Array(p.files.enumerated()).filter { !media.contains($0.offset) }, id: \.offset) { i, f in
                         Button { open(p, i) } label: {
-                            HStack(spacing: 10) {
-                                FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 36)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(f.name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                                    Text(formatSize(f.size)).font(roboto(12)).foregroundStyle(Palette.textMuted)
+                            // A full-width card (Android WideDocumentHeader): larger icon, the name on two lines, "size · EXT".
+                            HStack(spacing: 12) {
+                                FileTypeIcon(type: FileKind.type(name: f.name, mime: f.mime), size: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(f.name.isEmpty ? String(localized: "File", bundle: AppLanguage.bundle) : f.name).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(2)
+                                    Text([f.size > 0 ? formatSize(f.size) : "", (f.name as NSString).pathExtension.uppercased()].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(roboto(12)).foregroundStyle(Palette.textWhite.opacity(0.6)).lineLimit(1)
                                 }
+                                Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 12).padding(.top, 8)
+                            .padding(.horizontal, 14).padding(.vertical, 12)
                         }
                         .buttonStyle(.plain)
                     }
