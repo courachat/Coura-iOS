@@ -28,6 +28,14 @@ final class MediaDownloads: ObservableObject {
         return "\(p)%"
     }
 
+    // Over a photo or a video (Android PendingMediaFrames): "42% · Paused" when paused.
+    func mediaText(_ id: String) -> String {
+        if paused.contains(id) {
+            return String(format: String(localized: "%lld%% · Paused", bundle: AppLanguage.bundle), percent[id] ?? 0)
+        }
+        return progressText(id)
+    }
+
     private func pause(_ id: String) {
         guard let t = tasks.removeValue(forKey: id) else { return }
         paused.insert(id)
@@ -563,25 +571,34 @@ struct MediaBubble: View {
                                     .overlay(Color.black.opacity(0.2))
                             }
                         }
+                        // The circle in the middle: progress while it downloads, else the arrow (retry once failed).
                         .overlay {
-                            VStack(spacing: 6) {
+                            ZStack {
+                                Circle().fill(Color.black.opacity(0.4)).frame(width: 52, height: 52)
                                 if downloads.running.contains(message.id) {
-                                    ProgressView().tint(Palette.textWhite)
-                                    Text(downloads.progressText(message.id)).font(roboto(12, .medium))
-                                } else if downloads.paused.contains(message.id) {
-                                    Image("mi_download").renderingMode(.template).resizable().frame(width: 26, height: 26)
-                                    Text(downloads.progressText(message.id)).font(roboto(12, .medium))
-                                }
-                                else if downloads.failed.contains(message.id) {
-                                    // Android download_failed_retry: the same tap fetches it again.
-                                    Image(systemName: "arrow.clockwise").font(.system(size: 22))
-                                    Text("Failed — tap to retry").font(roboto(12, .medium))
+                                    let p = Double(downloads.percent[message.id] ?? 0) / 100
+                                    if p > 0 {
+                                        Circle().trim(from: 0, to: p).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                            .rotationEffect(.degrees(-90)).frame(width: 44, height: 44)
+                                    } else { ProgressView().tint(.white) }
+                                } else if downloads.failed.contains(message.id) {
+                                    Image(systemName: "arrow.clockwise").font(.system(size: 22, weight: .semibold))
                                 } else {
                                     Image("mi_download").renderingMode(.template).resizable().frame(width: 26, height: 26)
-                                    if file.size > 0 { Text(formatSize(file.size)).font(roboto(12, .medium)) }
                                 }
                             }
-                            .foregroundStyle(Palette.textWhite)
+                            .foregroundStyle(.white)
+                        }
+                        // Its state or size at the bottom left.
+                        .overlay(alignment: .bottomLeading) {
+                            Text(downloads.running.contains(message.id) || downloads.paused.contains(message.id) ? downloads.mediaText(message.id)
+                                 : downloads.failed.contains(message.id) ? String(localized: "Failed", bundle: AppLanguage.bundle)
+                                 : file.kind == "video" && (file.duration ?? 0) > 0 ? formatSize(file.size) + " · " + fmtTime(file.duration ?? 0)
+                                 : formatSize(file.size))
+                                .font(roboto(12, .semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.4)))
+                                .padding(8)
                         }
                 }
             }
