@@ -159,10 +159,11 @@ struct LinkPreviewCard: View {
             // who reads the chat and when. The title and text still show.
             guard image == nil, let iu = preview.imageUrl, FileTransfer.isAutoDownloadHost(iu) else { return }
             let cache = FileTransfer.mediaDir.appendingPathComponent("lp_" + SHA256.hash(data: Data(iu.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined())
-            if let d = try? Data(contentsOf: cache), let img = UIImage(data: d) { image = img; return }
+            // Kept encrypted on the phone (Android LinkPreviewImageCache).
+            if let d = Sealed.read(cache), let img = UIImage(data: d) { image = img; return }
             if let d = await FileTransfer.download(iu), let img = UIImage(data: d) {
                 image = img
-                try? d.write(to: cache, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                try? Sealed.write(d, to: cache)
             }
         }
     }
