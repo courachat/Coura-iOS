@@ -47,6 +47,7 @@ struct RoomView: View {
     @ObservedObject var polls = PollStore.shared
     @ObservedObject var social = ChannelSocialStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var showShare = false
     @State private var draft = ""
     @State private var menu = false
     @State private var confirmDestroy = false
@@ -138,7 +139,8 @@ struct RoomView: View {
                     .padding(.top, 6)
                 }
             }
-            composer()
+            // Only while one may write (Android canWrite): not ended or closed, admitted, not refused.
+            if canWrite(store.channel(channelId)) { composer() }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if ChannelOpen.infoFor == channelId { ChannelOpen.infoFor = nil; showRoomInfo = true } }
@@ -199,6 +201,7 @@ struct RoomView: View {
                 Task { if !(await ChannelCreator.editPoll(channelId, postId: p.id, spec: spec)) { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) } }
             }
         }
+        .navigationDestination(isPresented: $showShare) { ChannelShareView(channelId: channelId) }
     }
 
     // Avatar, name and countdown (a tap opens the room's info), the bell, then ⋮ (Android).
@@ -208,8 +211,9 @@ struct RoomView: View {
                 Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
             }
             .accessibilityIdentifier("back")
+            // Only the title opens the info page, as in a channel (Android).
+            ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
             HStack(spacing: 0) {
-                ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(c?.name ?? "").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     if let end = c?.endsAt {
@@ -233,7 +237,7 @@ struct RoomView: View {
                     .foregroundStyle(Palette.textWhite).frame(width: 44, height: 48)
             }
         }
-        .padding(.horizontal, 4).padding(.vertical, 4)
+        .padding(.horizontal, 8).padding(.vertical, 10)
         .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
     }
 
@@ -275,7 +279,7 @@ struct RoomView: View {
         VStack(spacing: 0) {
             // Shown on screen: its "seen" goes in the next receipt (§15).
             Color.clear.frame(height: 0).onAppear { if !mine { ChannelViews.markSeen(channelId, post: p.id) } }
-            SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = p }) {
+            SwipeToReply(enabled: selected.isEmpty && canWrite(store.channel(channelId)) && !p.id.hasPrefix("local-"), onReply: { editTarget = nil; replyTarget = p }) {
                 // Ticks on my own, as in a group: sent, received by at least one participant, seen by one (§15, §5.9).
                 MessageBubble(message: ChatStore.Message(id: p.id, text: shownText(p), ts: p.ts * 1000, sent: mine,
                                                          status: p.status == "sending" ? "sending" : p.status == "failed" ? "error"
@@ -444,6 +448,13 @@ struct RoomView: View {
         withAnimation { proxy.scrollTo(list[searchPos], anchor: .center) }
     }
 
+    // Android canWrite: the room still on and not closed, my request accepted (or mine), not refused.
+    private func canWrite(_ c: ChannelRec?) -> Bool {
+        guard let c else { return false }
+        let awaiting = !isCreator && c.joinState != "member"
+        return c.closedByMe != true && Int64(TrustedClock.now) < (c.endsAt ?? Int64.max) && !awaiting && c.joinState != "refused"
+    }
+
     // The writing bar: the message answered or edited above it, polls beside the field.
     @ViewBuilder private func composer() -> some View {
         if let t = replyTarget {
@@ -456,7 +467,7 @@ struct RoomView: View {
         if editTarget == nil && pending.isEmpty { ChannelComposePreview(text: draft) }
         if !pending.isEmpty { AttachmentTray(files: $pending, viewOnce: $viewOnceMode) }
         InputBar(text: $draft, onSend: send, onAttach: { attaching = true }, onCamera: { showCamera = true },
-                 onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true)
+                 onVoice: { data, secs in sendVoice(data, secs) }, disguiseConv: channelId, hasAttachments: !pending.isEmpty, viewOnce: $viewOnceMode, allowVoice: store.channel(channelId)?.voice ?? true, recordingHeight: 48)
     }
 
     private func send() {
@@ -504,7 +515,7 @@ struct RoomView: View {
                 if pinnedNow { Task { await ChannelCreator.pinPost(channelId, postId: p.id, pinned: false) } } else { pinAsk = p.id }
             })
         }
-        if author(p) == me {
+        if author(p) == me && canWrite(c) {
             if let spec = PollSpec.parse(json: p.poll) {
                 let open = spec.closedAt == nil && (spec.endTime.map { $0 > nowMs / 1000 } ?? true)
                 let anyVote = roomVotes(p.id).contains { !$0.choices.isEmpty || $0.other }
@@ -559,7 +570,8 @@ struct RoomView: View {
     private func pick(_ id: String, _ c: ChannelRec?) {
         menu = false
         switch id {
-        case "share": sharing = ChannelCreator.permanentLink(channelId) ?? c?.shareLink
+        // The share page with its QR code (Android ChannelShareModal), not the bare share sheet.
+        case "share": showShare = true
         case "mute": if var ch = c { ch.muted.toggle(); store.upsert(ch) }
         case "approve":
             let on = ChannelCreator.own(channelId)?.approve != true
