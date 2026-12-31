@@ -328,7 +328,7 @@ private struct VideoPage: View {
 
 // The system preview (QLPreviewController) as a plain child view: without a navigation bar of its
 // own there is no share button, the file stays inside COURA.
-private struct QuickLookPage: UIViewControllerRepresentable {
+struct QuickLookPage: UIViewControllerRepresentable {
     let url: URL
     func makeCoordinator() -> Coordinator { Coordinator(url: url) }
     func makeUIViewController(context: Context) -> UIViewController {
@@ -377,5 +377,38 @@ enum SelectionExport {
         if msgs.contains(where: { $0.file?.viewOnce == true }) { Toast.shared.show("⚠ View-once messages can't be forwarded") }
         let items = msgs.filter { $0.file?.viewOnce != true }.map { ForwardItem(text: $0.text, file: $0.file) }
         return items.isEmpty ? nil : items
+    }
+}
+
+// A file just decrypted from a .coura: shown here, its Save giving back the original unencrypted.
+struct DecryptedFileViewer: View {
+    let url: URL
+    let onClose: () -> Void
+    @State private var exporting = false
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            QuickLookPage(url: url).ignoresSafeArea(edges: .bottom).padding(.top, 56)
+            HStack(spacing: 0) {
+                Button(action: onClose) {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 48, height: 48)
+                }
+                Text(url.lastPathComponent).font(roboto(15, .semibold)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 8)
+                Button { exporting = true } label: {
+                    Image("coura_save").renderingMode(.template).resizable().scaledToFit().frame(width: 22, height: 22)
+                        .foregroundStyle(.white).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("decryptedSave")
+            }
+            .padding(.horizontal, 4)
+            .background(Color.black)
+        }
+        .fileExporter(isPresented: $exporting, document: FileDoc(url: url), contentType: .data, defaultFilename: url.lastPathComponent) { r in
+            switch r {
+            case .success: Toast.shared.show("File saved without encryption.")
+            case .failure: Toast.shared.show("Upload failed")
+            }
+        }
     }
 }

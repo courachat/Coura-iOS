@@ -389,7 +389,9 @@ struct DecryptFileView: View {
             if let p = importPicked(url, into: dir) { file = p; error = "" }
         }
         // The system viewer: images, videos, PDFs, documents; its share button saves the original.
-        .quickLookPreview($preview)
+        .fullScreenCover(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
+            if let preview { DecryptedFileViewer(url: preview, onClose: { self.preview = nil }) }
+        }
     }
 
     private func decrypt() {
