@@ -86,6 +86,7 @@ struct ChannelStatsView: View {
     @State private var export: ExportDoc?
     @State private var exportName = ""
     @State private var exportType: UTType = .pdf
+    @Environment(\.colorScheme) private var scheme
     private let periods: [(Int, String)] = [(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "ctx.stats.all")]
 
     var body: some View {
@@ -105,15 +106,15 @@ struct ChannelStatsView: View {
                                     .contentShape(Rectangle()).onTapGesture { days = d }
                             }
                         }
-                        .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+                        .padding(3).background(RoundedRectangle(cornerRadius: 12).fill(scheme == .dark ? Palette.bgDark2 : Color(hex: 0xE5E7EB)))
                         let prev = data.hasPrevious
                         HStack(spacing: 12) {
-                            tile("Subscribers", "\(data.subscribers)", prev ? Double(data.subscribers - data.subscribersBefore) : nil)
-                            tile("Average views", "\(data.avgViews)", prev ? Double(data.avgViews - data.avgViewsBefore) : nil)
+                            tile("Subscribers", Self.int(data.subscribers), prev ? Double(data.subscribers - data.subscribersBefore) : nil)
+                            tile("Average views", Self.int(data.avgViews), prev ? Double(data.avgViews - data.avgViewsBefore) : nil)
                         }
                         HStack(spacing: 12) {
                             tile("Interactions per post", Self.decimal(data.avgInteractions), prev ? data.avgInteractions - data.avgInteractionsBefore : nil)
-                            tile("Posts", "\(data.posts)", prev ? Double(data.posts - data.postsBefore) : nil)
+                            tile("Posts", Self.int(data.posts), prev ? Double(data.posts - data.postsBefore) : nil)
                         }
                         if prev { Text("vs the previous period").font(roboto(11)).foregroundStyle(Palette.textMuted).padding(.leading, 4) }
                         chart(data).padding(.top, 4)
@@ -130,12 +131,17 @@ struct ChannelStatsView: View {
                 }
             }
         }
-        .background(Palette.infoPage.ignoresSafeArea())
+        .background((scheme == .dark ? Palette.bgDark : Color(hex: 0xF4F5F6)).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .fileExporter(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }), document: export,
                       contentType: exportType, defaultFilename: exportName) { r in
-            if case .success = r { Toast.shared.show("File saved.") }
+            switch r { case .success: Toast.shared.show("File saved."); case .failure: Toast.shared.show("Upload failed") }
         }
+    }
+
+    static func int(_ v: Int) -> String {
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: v)) ?? String(v)
     }
 
     static func decimal(_ v: Double) -> String {
@@ -146,7 +152,9 @@ struct ChannelStatsView: View {
     private func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bgDark2))
+            // White with a soft shadow in the light theme, a lighter surface in the dark (Android).
+            .background(RoundedRectangle(cornerRadius: 16).fill(scheme == .dark ? Palette.bgDark2 : .white)
+                .shadow(color: scheme == .dark ? .clear : Color.black.opacity(0.13), radius: 3, y: 1))
     }
 
     private func tile(_ label: LocalizedStringKey, _ value: String, _ change: Double?) -> some View {
@@ -165,8 +173,8 @@ struct ChannelStatsView: View {
         card {
             Text("Subscribers over time").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
             HStack(spacing: 12) {
-                Text("▲ \(data.joins) " + String(localized: "arrivals", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsGreen)
-                Text("▼ \(data.leaves) " + String(localized: "departures", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsRed)
+                Text("▲ " + Self.int(data.joins) + " " + String(localized: "arrivals", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsGreen)
+                Text("▼ " + Self.int(data.leaves) + " " + String(localized: "departures", bundle: AppLanguage.bundle)).font(roboto(12)).foregroundStyle(statsRed)
             }
             .padding(.top, 4)
             let values = data.buckets.map(\.subscribers)
@@ -175,7 +183,7 @@ struct ChannelStatsView: View {
             } else {
                 let maxV = max(values.max() ?? 1, 1), minV = values.min() ?? 0
                 HStack(alignment: .top, spacing: 6) {
-                    VStack { Text("\(maxV)"); Spacer(); Text("\(minV)") }.font(roboto(10)).foregroundStyle(Palette.textMuted).frame(height: 140)
+                    VStack { Text(Self.int(maxV)); Spacer(); Text(Self.int(minV)) }.font(roboto(10)).foregroundStyle(Palette.textMuted).frame(height: 140)
                     Canvas { ctx, size in
                         let span = CGFloat(max(maxV - minV, 1))
                         for f in [0.0, 0.5, 1.0] {
@@ -242,7 +250,7 @@ struct ChannelStatsView: View {
         DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(secs)), dateStyle: .medium, timeStyle: .none)
     }
     static func topLine(_ t: ChannelStatsData.Top) -> String {
-        date(t.post.ts) + "  ·  👁 \(t.views)  ·  💬 \(t.comments)" + (t.reactions > 0 ? "  ·  ❤ \(t.reactions)" : "") + (t.votes > 0 ? "  ·  📊 \(t.votes)" : "")
+        date(t.post.ts) + "  ·  👁 " + int(t.views) + "  ·  💬 \(t.comments)" + (t.reactions > 0 ? "  ·  ❤ \(t.reactions)" : "") + (t.votes > 0 ? "  ·  📊 \(t.votes)" : "")
     }
 
     // Export: a PDF report or the daily figures as CSV.
@@ -262,32 +270,92 @@ struct ChannelStatsView: View {
     }
 
     private static func pdf(_ c: ChannelRec, _ d: ChannelStatsData, period: String) -> Data {
-        let w: CGFloat = 595, h: CGFloat = 842, m: CGFloat = 40
-        let dark = UIColor(red: 0.07, green: 0.09, blue: 0.15, alpha: 1), muted = UIColor(red: 0.42, green: 0.45, blue: 0.5, alpha: 1)
-        return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: w, height: h)).pdfData { ctx in
+        let pageW: CGFloat = 595, pageH: CGFloat = 842, m: CGFloat = 40, width = pageW - 2 * m
+        let ink = UIColor(red: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0, alpha: 1)
+        let muted = UIColor(red: 0x6B / 255.0, green: 0x72 / 255.0, blue: 0x80 / 255.0, alpha: 1)
+        let green = UIColor(red: 0x16 / 255.0, green: 0xA3 / 255.0, blue: 0x4A / 255.0, alpha: 1)
+        let red = UIColor(red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0, alpha: 1)
+        let blue = UIColor(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0, alpha: 1)
+        let grid = UIColor(red: 0xE5 / 255.0, green: 0xE7 / 255.0, blue: 0xEB / 255.0, alpha: 1)
+        func loc(_ k: String) -> String { String(localized: String.LocalizationValue(k), bundle: AppLanguage.bundle) }
+        func font(_ size: CGFloat, _ bold: Bool) -> UIFont { bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size) }
+        // Text whose top sits at y; one line, cut with "…" when wider than w.
+        func text(_ t: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ color: UIColor, bold: Bool = false,
+                  w: CGFloat? = nil, lines: Int = 1, right: Bool = false) {
+            let p = NSMutableParagraphStyle(); p.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+            if right { p.alignment = .right }
+            let s = NSAttributedString(string: t, attributes: [.font: font(size, bold), .foregroundColor: color, .paragraphStyle: p])
+            let bw = w ?? (right ? x - m : pageW - m - x)
+            let r = CGRect(x: right ? x - bw : x, y: y, width: bw, height: (size * 1.3) * CGFloat(lines))
+            s.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        }
+        return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageW, height: pageH)).pdfData { ctx in
             ctx.beginPage()
+            let g = ctx.cgContext
             var y = m
-            func line(_ t: String, _ size: CGFloat, _ colorIn: UIColor? = nil, bold: Bool = false, after: CGFloat = 6) {
-                let color = colorIn ?? dark
-                let s = NSAttributedString(string: t, attributes: [.font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size), .foregroundColor: color])
-                let r = s.boundingRect(with: CGSize(width: w - 2 * m, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, context: nil)
-                if y + r.height > h - m { ctx.beginPage(); y = m }
-                s.draw(with: CGRect(x: m, y: y, width: w - 2 * m, height: r.height), options: .usesLineFragmentOrigin, context: nil)
-                y += ceil(r.height) + after
+            text(loc("Channel statistics"), m, y, 20, ink, bold: true); y += 30
+            text(c.name + " · " + loc(period) + " (" + date(d.from) + " – " + date(d.to) + ") · " + String(format: loc("Exported %@"), date(Int64(TrustedClock.now))),
+                 m, y, 10, muted); y += 26
+            // Key figures, four boxes.
+            let box = (width - 30) / 4
+            let figures: [(String, String, Double)] = [
+                (loc("Subscribers"), int(d.subscribers), Double(d.subscribers - d.subscribersBefore)),
+                (loc("Average views"), int(d.avgViews), Double(d.avgViews - d.avgViewsBefore)),
+                (loc("Interactions per post"), decimal(d.avgInteractions), d.avgInteractions - d.avgInteractionsBefore),
+                (loc("Posts"), int(d.posts), Double(d.posts - d.postsBefore))]
+            for (i, f) in figures.enumerated() {
+                let x = m + CGFloat(i) * (box + 10)
+                g.setFillColor(UIColor(red: 0xF3 / 255.0, green: 0xF4 / 255.0, blue: 0xF6 / 255.0, alpha: 1).cgColor)
+                g.addPath(UIBezierPath(roundedRect: CGRect(x: x, y: y, width: box, height: 74), cornerRadius: 8).cgPath); g.fillPath()
+                text(f.1, x + 10, y + 8, 20, ink, bold: true, w: box - 20)
+                text(f.0, x + 10, y + 34, 9, muted, w: box - 20, lines: 2)
+                if d.hasPrevious {
+                    text((f.2 > 0 ? "▲ " : f.2 < 0 ? "▼ " : "= ") + (f.2 != 0 ? decimal(abs(f.2)) : ""), x + 10, y + 56, 9,
+                         f.2 > 0 ? green : f.2 < 0 ? red : muted, bold: true, w: box - 20)
+                }
             }
-            func loc(_ k: String) -> String { String(localized: String.LocalizationValue(k), bundle: AppLanguage.bundle) }
-            line(loc("Channel statistics"), 20, bold: true, after: 2)
-            line(c.name + " · " + loc(period) + " · " + String(format: loc("Exported %@"), date(d.to)), 10, muted, after: 16)
-            line(loc("Subscribers") + ": \(d.subscribers)", 13)
-            line(loc("Average views") + ": \(d.avgViews)", 13)
-            line(loc("Interactions per post") + ": " + decimal(d.avgInteractions), 13)
-            line(loc("Posts") + ": \(d.posts)", 13, after: 14)
-            line(loc("Subscribers over time"), 15, bold: true, after: 4)
-            line("▲ \(d.joins) " + loc("arrivals") + "    ▼ \(d.leaves) " + loc("departures"), 12, muted, after: 14)
-            line(loc("Top posts"), 15, bold: true, after: 6)
-            for (i, t) in d.top.enumerated() {
-                line("\(i + 1). " + t.label, 12, bold: true, after: 2)
-                line(topLine(t), 10, muted, after: 8)
+            y += 84
+            if d.hasPrevious { text(loc("vs the previous period"), m, y, 8, muted); y += 16 }
+            y += 10
+            // Subscribers curve, arrivals and departures.
+            text(loc("Subscribers over time"), m, y, 13, ink, bold: true); y += 20
+            text("▲ \(d.joins) " + loc("arrivals") + "    ▼ \(d.leaves) " + loc("departures"), m, y, 10, muted); y += 20
+            let values = d.buckets.map(\.subscribers)
+            if values.count >= 2 {
+                let h: CGFloat = 150, maxV = max(values.max() ?? 1, 1), minV = values.min() ?? 0, span = CGFloat(max(maxV - minV, 1))
+                g.setStrokeColor(grid.cgColor); g.setLineWidth(1)
+                for f in [0.0, 0.5, 1.0] as [CGFloat] { g.move(to: CGPoint(x: m + 30, y: y + h * f)); g.addLine(to: CGPoint(x: m + width, y: y + h * f)) }
+                g.strokePath()
+                text(String(maxV), m, y - 2, 8, muted, w: 28); text(String(minV), m, y + h - 9, 8, muted, w: 28)
+                let dx = (width - 30) / CGFloat(values.count - 1)
+                g.setStrokeColor(blue.cgColor); g.setLineWidth(2)
+                for (i, v) in values.enumerated() {
+                    let p = CGPoint(x: m + 30 + CGFloat(i) * dx, y: y + h - CGFloat(v - minV) / span * h)
+                    if i == 0 { g.move(to: p) } else { g.addLine(to: p) }
+                }
+                g.strokePath()
+                y += h + 14
+                let mh: CGFloat = 30, maxMove = CGFloat(max(d.buckets.map { max($0.joins, $0.leaves) }.max() ?? 1, 1))
+                let w = (width - 30) / CGFloat(d.buckets.count)
+                g.setStrokeColor(grid.cgColor); g.setLineWidth(1)
+                g.move(to: CGPoint(x: m + 30, y: y + mh)); g.addLine(to: CGPoint(x: m + width, y: y + mh)); g.strokePath()
+                for (i, b) in d.buckets.enumerated() {
+                    let x = m + 30 + CGFloat(i) * w + w * 0.15, bw = max(w * 0.7, 0.8)
+                    if b.joins > 0 { g.setFillColor(green.cgColor); let bh = mh * CGFloat(b.joins) / maxMove; g.fill(CGRect(x: x, y: y + mh - bh, width: bw, height: bh)) }
+                    if b.leaves > 0 { g.setFillColor(red.cgColor); g.fill(CGRect(x: x, y: y + mh, width: bw, height: mh * CGFloat(b.leaves) / maxMove)) }
+                }
+                y += 2 * mh + 8
+                text(date(d.buckets.first?.start ?? d.from), m + 30, y, 8, muted)
+                text(date(d.to), m + width, y, 8, muted, w: 200, right: true)
+                y += 24
+            } else { y += 6 }
+            // Best posts.
+            text(loc("Top posts"), m, y, 13, ink, bold: true); y += 22
+            for (i, t) in d.top.enumerated() where y <= pageH - m - 30 {
+                text("\(i + 1).", m, y, 11, blue, bold: true, w: 20)
+                text(t.label, m + 20, y, 11, ink, w: width - 20)
+                text(topLine(t), m + 20, y + 18, 9, muted, w: width - 20)
+                y += 38
             }
         }
     }
