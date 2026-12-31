@@ -856,7 +856,7 @@ struct ChannelView: View {
                 list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) { selected = []; editingPost = p })
             }
             if !c.isRoom {
-                list.append(.init(id: "comments", label: p.commentsClosed == true ? "Open comments" : "Close comments", icon: "mo_forum", rank: 9) {
+                list.append(.init(id: "comments", label: p.commentsClosed == true ? "Open comments" : "Close comments", icon: "", rank: 9) {
                     selected = []
                     Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) }
                 })
@@ -864,13 +864,13 @@ struct ChannelView: View {
         }
         if let spec = poll, open {
             if spec.revote && polls.votes("ch:" + channelId, p.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
-                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "", rank: 8) {
                     selected = []
                     Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
                 })
             }
             if canPost && own {
-                list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 8) {
+                list.append(.init(id: "closePoll", label: "Close the poll", icon: "", rank: 8) {
                     selected = []
                     confirmClosePoll = p.id
                 })

@@ -509,7 +509,7 @@ struct RoomView: View {
                 let open = spec.closedAt == nil && (spec.endTime.map { $0 > nowMs / 1000 } ?? true)
                 let anyVote = roomVotes(p.id).contains { !$0.choices.isEmpty || $0.other }
                 if open {
-                    list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 8) { selected = []; closePollAsk = p.id })
+                    list.append(.init(id: "closePoll", label: "Close the poll", icon: "", rank: 8) { selected = []; closePollAsk = p.id })
                 }
                 if open && !anyVote && nowMs - p.ts * 1000 < Reactions.editWindowMs {
                     list.append(.init(id: "edit", label: "Edit", icon: "coura_edit", rank: 4) { selected = []; editingPoll = p })
@@ -525,7 +525,7 @@ struct RoomView: View {
         if let spec = PollSpec.parse(json: p.poll) {
             let open = spec.closedAt == nil && (spec.endTime.map { $0 > nowMs / 1000 } ?? true)
             if open && spec.revote && roomVotes(p.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
-                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "", rank: 8) {
                     selected = []
                     Task { await ChannelSocial.vote(channelId, post: p.id, choices: [], other: false, otherText: "") }
                 })

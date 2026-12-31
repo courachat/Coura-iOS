@@ -479,7 +479,7 @@ struct ChatView: View {
         if msgs.count == 1, let m = msgs.first, let spec = PollSpec.parse(json: m.poll), let me = account.couraId {
             let open = spec.endTime.map { $0 > Int64(TrustedClock.now) } ?? true
             if open && spec.revote && polls.votes("c:" + peerId, m.id).contains(where: { $0.voter == me && (!$0.choices.isEmpty || $0.other) }) {
-                list.append(.init(id: "retract", label: "Take back my vote", icon: "mo_poll", rank: 8) {
+                list.append(.init(id: "retract", label: "Take back my vote", icon: "", rank: 8) {
                     selected = []
                     vote(m, choices: [], other: false, otherText: "")
                 })
@@ -494,7 +494,7 @@ struct ChatView: View {
                 })
             }
             if open && m.sent {
-                list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 9) {
+                list.append(.init(id: "closePoll", label: "Close the poll", icon: "", rank: 8) {
                     selected = []
                     pollCloseAsk = m
                 })

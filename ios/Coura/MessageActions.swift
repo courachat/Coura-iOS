@@ -67,8 +67,10 @@ struct MessageSelectionBar: View {
         GeometryReader { geo in
             let slots = max(1, Int((geo.size.width - 8 - 48 - 40) / 48))
             let ordered = actions.sorted { ($0.rank == 0 ? Int.max : $0.rank) < ($1.rank == 0 ? Int.max : $1.rank) }
-            let fits = ordered.count <= slots
-            let kept = fits ? ordered : Array(actions.sorted { $0.rank < $1.rank }.prefix(slots - 1))
+            // An action without an icon always goes in the ⋮ menu (Android BarAction with no icon).
+            let iconable = actions.filter { !$0.icon.isEmpty }
+            let fits = iconable.count == actions.count && ordered.count <= slots
+            let kept = fits ? ordered : Array(iconable.sorted { $0.rank < $1.rank }.prefix(max(0, slots - 1)))
             let keptIds = Set(kept.map(\.id))
             let inMenu = actions.filter { !keptIds.contains($0.id) }.sorted { $0.rank < $1.rank }
             HStack(spacing: 0) {
