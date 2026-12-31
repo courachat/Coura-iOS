@@ -779,9 +779,8 @@ struct MediaGridBubble: View {
                 .padding(.horizontal, 5).padding(.vertical, 2).padding(.top, 4)
             }
         }
-        .padding(boxed ? 3 : 0)
-        .background { if boxed { BubbleShape.shape(shapeId, sent: sent).fill(fill) } }
-        .frame(width: boxed ? w + 6 : w)
+        // The bubble around it (with its caption) is the message's own (ChatView fileContent).
+        .frame(width: w)
     }
 
     // My album going out (Android GridSendStatus): files sent / total with a ring for the bytes, the
