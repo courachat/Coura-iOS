@@ -29,7 +29,9 @@ struct SettingsView: View {
          .init(id: "privacy", label: "Privacy", icon: "ic_set_privacy"),
          .init(id: "chats", label: "Chats", icon: "ic_set_chats")],
         [.init(id: "network", label: "Network and servers", icon: "ic_set_network"),
-         .init(id: "account", label: Accounts.shared.hasMultiple ? "Switch account" : "Add an account", icon: "ic_set_account"),
+         // One account: add one (a person); two: switch (opposite arrows), as Android.
+         .init(id: "account", label: Accounts.shared.hasMultiple ? "Switch account" : "Add an account",
+               icon: Accounts.shared.hasMultiple ? "ic_set_switch" : "ic_set_account"),
          .init(id: "recovery", label: "Backup and recovery", icon: "ic_set_recovery")],
         [.init(id: "invite", label: "Invite a friend", icon: "ic_set_invite"),
          .init(id: "help", label: "Help", icon: "ic_set_help")],
@@ -80,7 +82,14 @@ struct SettingsView: View {
                         Button { onOpen("profile") } label: {
                             HStack(spacing: 14) {
                                 ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 48, photoKey: ProfilePhotos.myKey)
-                                Text("My profile").font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text("My profile").font(roboto(19, .semibold)).foregroundStyle(Palette.textWhite)
+                                    // Which account this is, once a second one exists (Android
+                                    // AccountManager.getLabel), never a display name.
+                                    if Accounts.shared.hasMultiple {
+                                        Text(Accounts.shared.label(Accounts.shared.shown.id)).font(roboto(13)).foregroundStyle(Palette.textMuted)
+                                    }
+                                }
                                 Spacer()
                             }
                             .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
@@ -88,7 +97,6 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("settings-profile")
                     }
-                    .padding(.top, 2)
                     ForEach(groups.indices, id: \.self) { i in
                         InfoCard {
                             ForEach(groups[i]) { s in
@@ -112,7 +120,7 @@ struct SettingsView: View {
                         Text("End-to-end encryption · Decentralized · Zero trace").font(roboto(10))
                             .foregroundStyle(scheme == .dark ? Color.white.opacity(0.4) : Palette.textMuted)
                     }
-                    .padding(.vertical, 8)
+                    .padding(.top, 8).padding(.bottom, 22)
                 }
                 .padding(.top, 16)
             }
