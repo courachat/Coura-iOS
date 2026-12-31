@@ -503,6 +503,7 @@ struct AudioFileBubble: View {
     let file: Attachment
     var onDownload: () -> Void
     @ObservedObject private var player = VoicePlayer.shared
+    @ObservedObject private var downloads = MediaDownloads.shared
     var body: some View {
         let fg: Color = message.sent ? .white : Palette.textWhite
         let live = player.playingId == message.id
@@ -520,7 +521,16 @@ struct AudioFileBubble: View {
                     }
                     ProgressView(value: live ? player.progress : 0).tint(fg).frame(height: 24)
                 }
-                Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
+                // Not here yet: its download's state, else "name · size" (Android PendingAudioBubble).
+                if file.localURL == nil {
+                    let failed = downloads.failed.contains(message.id)
+                    Text(downloads.running.contains(message.id) || downloads.paused.contains(message.id) ? downloads.progressText(message.id)
+                         : failed ? String(localized: "Failed — tap to retry", bundle: AppLanguage.bundle)
+                         : [file.name.isEmpty ? "audio" : file.name, file.size > 0 ? formatSize(file.size) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(roboto(11)).foregroundStyle(failed ? Color(hex: 0xff8a80) : fg.opacity(0.65)).lineLimit(1)
+                } else {
+                    Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
+                }
                 if message.text.isEmpty {
                     HStack(spacing: 2) {
                         Spacer()
@@ -528,6 +538,18 @@ struct AudioFileBubble: View {
                         if message.sent { Tick(status: message.status) }
                     }
                 }
+            }
+            // The download circle while it is not here (Android: its only addition to the audio bubble).
+            if file.localURL == nil {
+                Button(action: onDownload) {
+                    ZStack {
+                        Circle().fill(fg.opacity(0.15)).frame(width: 32, height: 32)
+                        if downloads.running.contains(message.id) { ProgressView().tint(fg).scaleEffect(0.7) }
+                        else if downloads.failed.contains(message.id) { Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .semibold)).foregroundStyle(fg) }
+                        else { Image("mi_download").renderingMode(.template).resizable().frame(width: 18, height: 18).foregroundStyle(fg) }
+                    }
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
