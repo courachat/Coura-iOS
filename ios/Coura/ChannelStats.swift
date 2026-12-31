@@ -127,7 +127,7 @@ struct ChannelStatsView: View {
                             } label: { Label("Export", systemImage: "square.and.arrow.down").font(roboto(14)).foregroundStyle(Palette.appAccent) }
                         }
                     }
-                    .padding(16)
+                    .padding(24)
                 }
             }
         }

@@ -1750,7 +1750,7 @@ struct LanguageChip: View {
     var body: some View {
         Button { open = true } label: {
             HStack(spacing: 3) {
-                Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(Palette.accentBlue)
+                Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(Palette.accentBlue)
                 Text((shown.isEmpty ? "?" : shown).uppercased()).font(roboto(11, .bold)).foregroundStyle(Palette.accentBlue)
             }
             .padding(.horizontal, 5).padding(.vertical, 4)
