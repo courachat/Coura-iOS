@@ -791,7 +791,18 @@ struct ChannelView: View {
             }
         .fullScreenCover(item: $viewer) { v in
             // A protected channel: nothing leaves, except for its creator.
-            FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, feed: v.feed, title: v.title, onClose: { viewer = nil })
+            FileViewer(items: v.items, index: v.index, canExport: mine || store.channel(channelId)?.protect != true, feed: v.feed, title: v.title,
+                       onForward: { m in viewer = nil; if let f = m.file { forwardTexts = [ForwardItem(text: "", file: f)] } },
+                       // Deleting a file from its viewer deletes its post: for everyone by the creator,
+                       // on this phone otherwise (Android deleteFilePost).
+                       onDelete: { m in
+                           viewer = nil
+                           guard let dash = m.id.lastIndex(of: "-") else { return }
+                           let pid = String(m.id[..<dash])
+                           if mine { Task { await ChannelCreator.deletePost(channelId, postId: pid) } }
+                           else { selected = [pid]; hideSelected() }
+                       },
+                       onClose: { viewer = nil })
         }
     }
 
