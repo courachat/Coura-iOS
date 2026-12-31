@@ -857,6 +857,8 @@ struct NewGroupView: View {
     @State private var selected: [String] = []
     @State private var creating = false
     @State private var creationError = false
+    // The name field takes the focus as the screen opens (Android).
+    @FocusState private var nameFocused: Bool
 
     private var canCreate: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !selected.isEmpty && !creating }
 
@@ -868,7 +870,7 @@ struct NewGroupView: View {
                     Image(systemName: "xmark").font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.textWhite)
                         .frame(width: 32, height: 32)
                 }
-                Text("New group").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 12)
+                Text("New group").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
                 Spacer()
                 Button(action: create) {
                     (creating ? Text("...") : Text("Create →")).font(roboto(14, .semibold))
@@ -884,25 +886,33 @@ struct NewGroupView: View {
             HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(Palette.border)
-                    Image(systemName: "person.2").font(.system(size: 16)).foregroundStyle(.white)
+                    Image("mo_group").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Color.white.opacity(0.8))
                 }
                 .frame(width: 44, height: 44)
                 TextField("", text: $name, prompt: Text("Group name").foregroundColor(Palette.textMuted))
-                    .font(roboto(16)).foregroundStyle(Palette.textWhite)
+                    .font(roboto(16)).foregroundStyle(Palette.textWhite).focused($nameFocused)
                     .onChange(of: name) { _, v in if v.count > 30 { name = String(v.prefix(30)) } }
                     .accessibilityIdentifier("groupName")
                 Text("\(30 - name.count)").font(roboto(12)).foregroundStyle(Palette.textMuted)
             }
             .padding(.horizontal, 20).padding(.vertical, 8)
 
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "text.alignleft").font(.system(size: 16)).foregroundStyle(Palette.textMuted).padding(.top, 2)
-                TextField("", text: $description, prompt: Text("Description (optional)").foregroundColor(Palette.textMuted), axis: .vertical)
-                    .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...4)
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "text.alignleft").font(.system(size: 16)).foregroundStyle(Palette.textMuted).padding(.top, 2)
+                    TextField("", text: $description, prompt: Text("Description (optional)").foregroundColor(Palette.textMuted), axis: .vertical)
+                        .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...6).lineSpacing(3)
+                        // 200 at most, as Group info edits it later (Android).
+                        .onChange(of: description) { _, v in if v.count > 200 { description = String(v.prefix(200)) } }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                // Only once something is written, as the name's own count.
+                if !description.isEmpty {
+                    Text(String(localized: "\(200 - description.count) left", bundle: AppLanguage.bundle)).font(roboto(11)).foregroundStyle(Palette.textMuted)
+                }
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
             .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
 
             Rectangle().fill(Palette.border).frame(height: 1)
@@ -973,6 +983,7 @@ struct NewGroupView: View {
             }
         }
         .background(Palette.bgDark2.ignoresSafeArea())
+        .onAppear { nameFocused = true }
         .overlay { if creationError { creationErrorDialog } }
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -988,7 +999,7 @@ struct NewGroupView: View {
                 HStack(spacing: 10) {
                     Button { creationError = false } label: {
                         Text("Cancel").font(roboto(14)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 12).fill(scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)))
                     }
                     Button { creationError = false; create() } label: {
                         Text("Retry").font(roboto(14, .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 44)
