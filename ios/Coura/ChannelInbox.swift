@@ -68,21 +68,43 @@ struct ChannelInboxView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var dms: [ChannelDm] = []
     @State private var open: String?
+    @State private var selected: Set<String> = []
+    @State private var confirmDelete = false
 
     var body: some View {
         let byMember = Dictionary(grouping: dms.filter { $0.member != nil && $0.deleted != true && $0.isSystem != true }, by: { $0.member! })
         let members = byMember.keys.sorted { (byMember[$0]?.map(\.ts).max() ?? 0) > (byMember[$1]?.map(\.ts).max() ?? 0) }
+        let nicks = ChannelNicknames.all(channelId)
         VStack(spacing: 0) {
+            if !selected.isEmpty {
+                // Selection (Android): back, the count, select all (or none), delete.
+                HStack(spacing: 0) {
+                    Button { selected = [] } label: {
+                        Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                    Text("\(selected.count)").font(roboto(18, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                    Spacer()
+                    Button { selected = selected.count == members.count ? [] : Set(members) } label: {
+                        Image(systemName: "checklist").font(.system(size: 19)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                    Button { confirmDelete = true } label: {
+                        Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                    }
+                }
+                .padding(.horizontal, 4).padding(.vertical, 4)
+                .background(Palette.surfaceBg)
+            } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text("Messages").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Text("Messages from subscribers").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
                 Spacer()
             }
             .padding(.horizontal, 4).padding(.vertical, 4)
             .background(Palette.bgDark2)
+            }
             Divider().overlay(Palette.border)
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -93,9 +115,15 @@ struct ChannelInboxView: View {
                     ForEach(members, id: \.self) { m in
                         let last = byMember[m]?.max(by: { $0.ts < $1.ts })
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m, name: channelPseudonym(m, channelId: channelId), size: 44, fontSize: 15)
+                            ProfileAvatar(id: m, name: nicks[m] ?? channelPseudonym(m, channelId: channelId), size: 44, fontSize: 15)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if selected.contains(m) {
+                                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                                            .frame(width: 18, height: 18).background(Circle().fill(Palette.accentBlue))
+                                    }
+                                }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(channelPseudonym(m, channelId: channelId)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
+                                Text(nicks[m] ?? channelPseudonym(m, channelId: channelId)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
                                 Text(last.map { $0.trace == true ? String(localized: "This message was deleted", bundle: AppLanguage.bundle) : $0.text.isEmpty ? ($0.files?.first.map { Notifier.shared.fileText($0) } ?? "") : $0.text } ?? "").font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
                             Spacer()
@@ -108,13 +136,34 @@ struct ChannelInboxView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
-                        .onTapGesture { open = m }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(selected.contains(m) ? Palette.accentBlue.opacity(0.2) : .clear)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if selected.isEmpty { open = m } else if selected.contains(m) { selected.remove(m) } else { selected.insert(m) }
+                        }
+                        .onLongPressGesture(minimumDuration: 0.4) {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            if selected.contains(m) { selected.remove(m) } else { selected.insert(m) }
+                        }
                     }
                 }
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
+        .overlay {
+            if confirmDelete {
+                DeleteConfirmDialog(title: selected.count > 1 ? "Delete \(selected.count) chats?" : "Delete this chat?",
+                                    message: "Messages are erased from this device only.",
+                                    onCancel: { confirmDelete = false }) {
+                    confirmDelete = false
+                    let gone = selected
+                    selected = []
+                    ChannelDms.save(channelId, ChannelDms.list(channelId).filter { !gone.contains($0.member ?? "") })
+                    dms = ChannelDms.list(channelId)
+                }
+            }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $open) { m in CreatorDmView(channelId: channelId, member: m) }
         .onReceive(NotificationCenter.default.publisher(for: .channelDmsChanged)) { n in
