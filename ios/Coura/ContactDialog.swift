@@ -12,6 +12,7 @@ struct ContactDialog: View {
     @State private var id = ""
     @State private var error = ""
     @FocusState private var nameFocused: Bool
+    @FocusState private var idFocused: Bool
 
     var body: some View {
         let dark = scheme == .dark
@@ -20,7 +21,7 @@ struct ContactDialog: View {
             VStack(alignment: .leading, spacing: 0) {
                 (existingName != nil ? Text("Rename contact") : Text("New contact")).font(roboto(18, .bold)).foregroundStyle(Palette.textWhite)
                 Text("Save an ID with a nickname").font(roboto(13)).foregroundStyle(Palette.textMuted).padding(.top, 4)
-                field {
+                field(nameFocused) {
                     TextField("", text: $name, prompt: Text("Nickname (e.g. Pappy)").foregroundColor(Palette.textMuted))
                         .font(roboto(15)).foregroundStyle(Palette.textWhite)
                         .textInputAutocapitalization(.words)
@@ -36,11 +37,12 @@ struct ContactDialog: View {
                 .padding(.top, 20)
                 // A link contact has no COURA ID to show (its conversation id is internal).
                 if !LinkEngine.isLink(prefillId) {
-                field {
+                field(idFocused) {
                     TextField("", text: $id, prompt: Text("COURA ID (e.g. ABC-DEF-GHI)").foregroundColor(Palette.textMuted))
                         .font(mono(15)).kerning(1).foregroundStyle(existingName != nil ? Palette.textMuted : Palette.textWhite)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .disabled(existingName != nil)
+                        .focused($idFocused)
                         .onChange(of: id) { _, v in
                             // A rename keeps the id exactly as it is.
                             guard existingName == nil else { return }
@@ -83,10 +85,12 @@ struct ContactDialog: View {
         }
     }
 
-    private func field<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    // The field being typed in is outlined in blue (Android focusedBorderColor).
+    private func field<C: View>(_ focused: Bool, @ViewBuilder _ content: () -> C) -> some View {
         content()
             .padding(.horizontal, 16).frame(height: 56)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(nameFocused ? Palette.border : Palette.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(focused ? Palette.appAccent : Palette.border, lineWidth: focused ? 2 : 1))
+            .tint(Palette.appAccent)
     }
 
     private func save() {

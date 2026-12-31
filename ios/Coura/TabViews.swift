@@ -19,7 +19,7 @@ struct ContactsTab: View {
         let contacts = chats.conversations
             // Link contacts too, named or not (Android ContactRow.Link).
             .filter { ($0.name != $0.id || LinkEngine.isLink($0.id)) && !lock.isLocked($0.id) }
-            .filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
+            .filter { q.isEmpty || $0.shownName.localizedCaseInsensitiveContains(q) || (!LinkEngine.isLink($0.id) && $0.id.localizedCaseInsensitiveContains(q)) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         ZStack(alignment: .bottomTrailing) {
             if contacts.isEmpty {
@@ -31,20 +31,20 @@ struct ContactsTab: View {
                             let isSelected = selected.contains(c.id)
                             HStack(spacing: 0) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    ProfileAvatar(id: c.id, name: c.shownName, size: 48, fontSize: 17)
+                                    ProfileAvatar(id: c.id, name: c.shownName, size: 48, fontSize: 16)
                                     if isSelected {
-                                        Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
+                                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
                                             .frame(width: 16, height: 16).background(Circle().fill(Palette.accentBlue))
                                     }
                                 }
                                 .frame(width: 48, height: 48)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.shownName).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                                    Text(c.shownName).font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                                     // A contact met through a link has no ID to show (Android contact_via_link).
                                     if LinkEngine.isLink(c.id) {
                                         Text("Link contact").font(roboto(12)).foregroundStyle(Palette.textMuted)
                                     } else {
-                                        Text(c.id).font(mono(14)).kerning(1.5).foregroundStyle(Palette.textMuted)
+                                        Text(c.id).font(mono(12)).foregroundStyle(Palette.textMuted)
                                     }
                                 }
                                 .padding(.leading, 14)
@@ -203,7 +203,7 @@ struct SquareFab: View {
                 if let asset {
                     Image(asset).renderingMode(original ? .original : .template).resizable().frame(width: 22, height: 22)
                 } else if let systemName {
-                    Image(systemName: systemName).font(.system(size: 24, weight: .regular))
+                    if systemName == "plus" { Text("+").font(roboto(28, .light)) } else { Image(systemName: systemName).font(.system(size: 24, weight: .regular)) }
                 }
             }
             .foregroundStyle(.white)
