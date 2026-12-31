@@ -51,6 +51,8 @@ final class ScreensTests: XCTestCase {
         shot("91-settings.png")
         tap("settings-profile")
         shot("92-profile.png")
+        // The one-time link's name, asked once on first open (Android): skipped.
+        if any("alertDismiss").waitForExistence(timeout: 3) { any("alertDismiss").tap(); sleep(1) }
         back()
 
         tap("settings-privacy")

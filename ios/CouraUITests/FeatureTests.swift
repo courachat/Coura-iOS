@@ -30,8 +30,11 @@ final class FeatureTests: XCTestCase {
     private func home() {
         for _ in 0..<8 where !app.buttons["newConversation"].exists {
             if app.buttons["back"].firstMatch.waitForExistence(timeout: 3) { app.buttons["back"].firstMatch.tap() }
+            else if app.buttons["tab-chats"].exists { app.buttons["tab-chats"].tap() }
             sleep(1)
         }
+        // Not there: what the screen shows, for the log.
+        if !app.buttons["newConversation"].exists { shot("199-not-home.png") }
     }
 
     func testNewScreens() throws {
@@ -123,16 +126,19 @@ final class FeatureTests: XCTestCase {
             }
         }
 
-        // Profile → one-time link tab → share a QR code: the name question first.
+        // Profile: the one-time link's name asked once on first open (Android), then the one-time
+        // link tab and its QR card to share.
         home()
         tap("headerAvatar")
+        if any("alertDismiss").waitForExistence(timeout: 5) {
+            shot("125-link-name-question.png")
+            any("alertDismiss").tap(); sleep(1)
+        }
         tap("profileTab1")
         shot("124-one-time-tab.png")
         let share = app.buttons["Share a QR code"].firstMatch
         if share.waitForExistence(timeout: 5) {
-            share.tap(); sleep(2)
-            shot("125-link-name-question.png")
-            if any("alertDismiss").exists { any("alertDismiss").tap(); sleep(3) }
+            share.tap(); sleep(3)
             shot("126-qr-card-share.png")
         }
     }
