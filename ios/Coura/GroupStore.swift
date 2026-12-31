@@ -27,6 +27,8 @@ final class GroupStore: ObservableObject {
         var longRef: String? = nil
         // Where a message its author deleted for everyone was (Chats → Keep a trace): no content.
         var trace: Bool? = nil
+        // A neutral line that is not the list preview (Android: pins and delays, never updateLastMessage).
+        var noPreview: Bool? = nil
     }
     struct Group: Codable, Identifiable, Equatable {
         let id: String         // "GRP-" + 32 hex
@@ -56,6 +58,8 @@ final class GroupStore: ObservableObject {
                 .sorted { $0.value.at > $1.value.at }.map { $0.key }
         }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
+        // Its place and time in the list: a line that is not the preview does not move it (Android ts).
+        var listTs: Int64 { messages.last { $0.noPreview != true }?.ts ?? 0 }
     }
 
     @Published var groups: [Group] = []
@@ -208,9 +212,11 @@ final class GroupStore: ObservableObject {
         return true
     }
 
-    // A neutral line of the group (no sender), never unread.
-    func addNotice(_ text: String, group id: String) {
-        add(Message(id: "sys-" + UUID().uuidString, senderId: "", text: text, ts: Int64(TrustedClock.now * 1000), sent: false, status: "read"),
+    // A neutral line of the group (no sender), never unread. The list preview unless told otherwise
+    // (Android insertGroupSystemMessage; a pin or a delay is not: insertGroupPinNotice/TtlNotice).
+    func addNotice(_ text: String, group id: String, preview: Bool = true) {
+        add(Message(id: "sys-" + UUID().uuidString, senderId: "", text: text, ts: Int64(TrustedClock.now * 1000), sent: false, status: "read",
+                    noPreview: preview ? nil : true),
             group: id, countsUnread: false)
     }
 

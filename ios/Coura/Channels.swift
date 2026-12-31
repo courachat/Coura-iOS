@@ -1141,7 +1141,11 @@ struct ChannelView: View {
             }
         }
         .navigationDestination(isPresented: $showInfo) { ChannelInfoView(channelId: channelId, onRemoved: { dismiss() }, onSearch: { searching = true }) }
-        .onAppear { if ChannelOpen.infoFor == channelId { ChannelOpen.infoFor = nil; showInfo = true } }
+        .onAppear {
+            if ChannelOpen.infoFor == channelId { ChannelOpen.infoFor = nil; showInfo = true }
+            // Draft, as in a conversation (Android getChannelDraft): restored on open.
+            if draft.isEmpty { draft = Drafts.shared.text(channelId) }
+        }
         .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
             ActivityView(items: [sharing ?? ""]).presentationDetents([.medium, .large])
         }
@@ -1216,6 +1220,8 @@ struct ChannelView: View {
         .onDisappear {
             ChatSearchHighlight.shared.set("")
             ExpandedTexts.shared.forget()
+            // Left unsent: "Draft: …" in the list (Android saveChannelDraft).
+            Drafts.shared.set(draft, for: channelId)
             if Notifier.shared.openConversation == channelId { Notifier.shared.openConversation = nil }
             // What was seen here goes in the next receipt (§5.9).
             let id = channelId

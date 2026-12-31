@@ -424,7 +424,7 @@ struct GroupChatView: View {
     private func setPin(_ mid: String, pinned: Bool, dur: Int64) {
         let at = Int64(TrustedClock.now * 1000)
         if groups.applyPin(mid, group: groupId, pinned: pinned, at: at, durSec: dur) && pinned {
-            groups.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), group: groupId)
+            groups.addNotice("📌 " + String(localized: "You pinned a message", bundle: AppLanguage.bundle), group: groupId, preview: false)
         }
         sendToMembers(["type": "group_pin", "groupId": groupId, "id": mid, "pin": pinned, "at": at, "dur": dur])
     }

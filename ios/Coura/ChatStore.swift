@@ -22,6 +22,9 @@ final class ChatStore: ObservableObject {
         var expiresAt: Int64? = nil
         // A neutral line of the conversation ("You pinned a message"), not a bubble.
         var isSystem: Bool? = nil
+        // A neutral line that is also the list preview (Android insertLinkSystemMessage: "🔗 Connected",
+        // a changed name, a locked chat's missed call). Pins, delays and safety codes never are.
+        var inPreview: Bool? = nil
         // A file or a voice message (the text is then its caption).
         var file: Attachment? = nil
         // A poll (PollSpec JSON), shown as its card.
@@ -67,6 +70,8 @@ final class ChatStore: ObservableObject {
         var inList: Bool { started ?? !messages.isEmpty }
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
+        // Its place and time in the list: a line that is not the preview does not move it (Android ts).
+        var listTs: Int64 { messages.last { $0.isSystem != true || $0.inPreview == true }?.ts ?? 0 }
         // A message as the list shows it (Android buildMessagePreview): a poll's question, a file's
         // type or name, "Message sent/received" for a keyed one, a readable label for a COURA link.
         static func preview(_ m: Message) -> String {
@@ -82,10 +87,10 @@ final class ChatStore: ObservableObject {
         }
 
         var lastText: String {
-            messages.last { $0.isSystem != true }.map { m in Self.preview(m) } ?? ""
+            messages.last { $0.isSystem != true || $0.inPreview == true }.map { m in Self.preview(m) } ?? ""
         }
         // The last message's type, for its icon in the list (Android lastMsgType).
-        var lastKind: String? { messages.last { $0.isSystem != true }.flatMap { m in previewKind(file: m.file, poll: m.poll, trace: m.trace) } }
+        var lastKind: String? { messages.last { $0.isSystem != true || $0.inPreview == true }.flatMap { m in previewKind(file: m.file, poll: m.poll, trace: m.trace) } }
     }
 
     @Published private(set) var conversations: [Conversation] = []
@@ -250,11 +255,11 @@ final class ChatStore: ObservableObject {
         save()
     }
 
-    // A neutral line at the end of the conversation (never unread, never the list preview).
-    func addNotice(_ text: String, peer: String) {
+    // A neutral line at the end of the conversation (never unread; the list preview only when asked).
+    func addNotice(_ text: String, peer: String, preview: Bool = false) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
         let ts = max(Int64(TrustedClock.now * 1000), (conversations[i].messages.last?.ts ?? 0) + 1)
-        conversations[i].messages.append(Message(id: "sys-" + UUID().uuidString, text: text, ts: ts, sent: false, status: "delivered", isSystem: true))
+        conversations[i].messages.append(Message(id: "sys-" + UUID().uuidString, text: text, ts: ts, sent: false, status: "delivered", isSystem: true, inPreview: preview ? true : nil))
         save()
     }
 

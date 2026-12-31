@@ -35,6 +35,9 @@ final class CallEngine: NSObject, ObservableObject {
     private var pendingOffer: String?
     private var currentOffer: String?
     private var recentlyEnded: (peer: String, sdp: String, at: Date)?
+    // A locked chat's call (Android onSilentMissedCall): a line and a bare notification, once per offer.
+    var onLockedCall: (String) -> Void = { _ in }
+    private var lockedOffers = Set<String>()
     private var remoteSet = false
     private var pendingIce: [(String, LKRTCIceCandidate)] = []
     private var timer: Task<Void, Never>?
@@ -144,7 +147,11 @@ final class CallEngine: NSObject, ObservableObject {
             close(); session.peerId = nil
         }
         // A locked chat's call rings nowhere (Android isSilenced); the caller sees no answer.
-        if ChatLock.shared.isLocked(from) { return }
+        if ChatLock.shared.isLocked(from) {
+            // Once per call, not per repeated offer.
+            if lockedOffers.insert(sdp).inserted { onLockedCall(from) }
+            return
+        }
         if session.active { Task { _ = await signal(from, ["type": "call-reject"]) }; return }
         peer = from
         remoteSet = false

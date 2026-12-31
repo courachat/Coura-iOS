@@ -143,7 +143,7 @@ struct SessionRunner: ViewModifier {
                     let pin = c.body["pin"] as? Bool ?? true
                     if groups.applyPin(mid, group: gid, pinned: pin, at: at, durSec: (c.body["dur"] as? NSNumber)?.int64Value ?? 0) && pin {
                         let name = chats.conversation(c.from).map { $0.name } ?? c.from
-                        groups.addNotice("📌 " + String(localized: "\(name) pinned a message", bundle: AppLanguage.bundle), group: gid)
+                        groups.addNotice("📌 " + String(localized: "\(name) pinned a message", bundle: AppLanguage.bundle), group: gid, preview: false)
                     }
                 }
             // A member's vote; the author closing their own poll (Android group_poll_vote / _close).
@@ -264,11 +264,15 @@ struct SessionRunner: ViewModifier {
                         if let conv = chats.conversation(cid) {
                             if conv.name == old || conv.name == String(localized: "Contact", bundle: AppLanguage.bundle)
                                 || conv.name == String(localized: "Link contact", bundle: AppLanguage.bundle) { chats.saveContact(id: cid, name: new) }
-                            chats.addNotice(String(localized: "This contact changed their display name.", bundle: AppLanguage.bundle), peer: cid)
+                            chats.addNotice(String(localized: "This contact changed their display name.", bundle: AppLanguage.bundle), peer: cid, preview: true)
                         }
                     }
                     for c in LinkEngine.shared.takeEstablished() {
+                        let isNew = chats.conversation(c.id)?.messages.isEmpty ?? true
                         chats.saveContact(id: c.id, name: c.declaredName.isEmpty ? String(localized: "Link contact", bundle: AppLanguage.bundle) : c.declaredName)
+                        // A real line, which is also its preview: the conversation shows in the list
+                        // right away (Android insertLinkSystemMessage "🔗 Connected").
+                        if isNew { chats.addNotice(String(localized: "🔗 Connected", bundle: AppLanguage.bundle), peer: c.id, preview: true) }
                         NotificationCenter.default.post(name: .linkEstablished, object: c.id)
                         // "🔗 Connected with …" (Android link_connected_with).
                         let who = c.declaredName.isEmpty ? String(localized: "a new contact", bundle: AppLanguage.bundle) : c.declaredName
@@ -534,6 +538,12 @@ struct SessionRunner: ViewModifier {
         GroupCallEngine.shared.isContact = CallEngine.shared.isContact
         GroupCallEngine.shared.nameOf = { [chats] peer in chats.conversation(peer)?.name ?? peer }
         GroupCallEngine.shared.groupName = { [groups] gid in groups.group(gid)?.name }
+        // A locked chat's call: never rings; a "Missed call" line and a bare notification (Android
+        // onSilentMissedCall).
+        CallEngine.shared.onLockedCall = { [chats] peer in
+            chats.addNotice(String(localized: "Missed call", bundle: AppLanguage.bundle), peer: peer, preview: true)
+            Notifier.shared.lockedNotice("call-" + peer)
+        }
         GroupCallEngine.shared.onLockedCall = { [groups] gid in
             groups.addNotice(String(localized: "Missed group call", bundle: AppLanguage.bundle), group: gid)
             Notifier.shared.lockedNotice("gcall-" + gid)

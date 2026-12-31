@@ -418,26 +418,28 @@ struct ConversationList: View {
     // The exact secret code typed in the search.
     var onSecretCode: () -> Void = {}
     @State private var filter = "all"
+    @Environment(\.colorScheme) private var scheme
 
     // Search, as Android's list does: the name, the ID, or the last message shown in the row.
     private func matches(_ item: Item) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
+        let d = drafts.text(item.id)
+        if item.id.localizedCaseInsensitiveContains(q) || (!d.isEmpty && d.localizedCaseInsensitiveContains(q)) { return true }
         switch item {
         case .chat(let c):
-            return c.name.localizedCaseInsensitiveContains(q) || c.id.localizedCaseInsensitiveContains(q)
-                || c.lastText.localizedCaseInsensitiveContains(q)
+            return c.shownName.localizedCaseInsensitiveContains(q) || (d.isEmpty && c.lastText.localizedCaseInsensitiveContains(q))
         case .group(let g):
-            return g.name.localizedCaseInsensitiveContains(q) || preview(g).localizedCaseInsensitiveContains(q)
+            return g.name.localizedCaseInsensitiveContains(q) || (d.isEmpty && preview(g).localizedCaseInsensitiveContains(q))
         case .channel(let c):
-            return c.name.localizedCaseInsensitiveContains(q) || c.lastPreview.localizedCaseInsensitiveContains(q)
+            return c.name.localizedCaseInsensitiveContains(q) || (d.isEmpty && channelPreview(c).localizedCaseInsensitiveContains(q))
         }
     }
 
     private enum Item: Identifiable {
         case chat(ChatStore.Conversation), group(GroupStore.Group), channel(ChannelRec)
         var id: String { switch self { case .chat(let c): return c.id; case .group(let g): return g.id; case .channel(let c): return c.id } }
-        var ts: Int64 { switch self { case .chat(let c): return c.lastTs; case .group(let g): return g.lastTs; case .channel(let c): return c.lastActivity * 1000 } }
+        var ts: Int64 { switch self { case .chat(let c): return c.listTs; case .group(let g): return g.listTs; case .channel(let c): return c.lastActivity * 1000 } }
         var pinned: Bool { switch self { case .chat(let c): return c.isPinned; case .group(let g): return g.isPinned; case .channel(let c): return c.listPinned ?? false } }
         var isChannel: Bool { if case .channel = self { return true } else { return false } }
         // An ephemeral room: its own chip, out of "Channels" (Android FILTER_ROOMS).
@@ -463,7 +465,7 @@ struct ConversationList: View {
     }
 
     private func preview(_ g: GroupStore.Group) -> String {
-        guard let m = g.messages.last else { return "" }
+        guard let m = g.messages.last(where: { $0.noPreview != true }) else { return "" }
         // A poll or a file shows as such (Android buildMessagePreview).
         if m.trace == true { return String(localized: "This message was deleted", bundle: AppLanguage.bundle) }
         let body = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { $0.preview } ?? m.text
@@ -501,27 +503,11 @@ struct ConversationList: View {
 
     @ViewBuilder
     private func content(all: [Item], shown: [Item], groupCount: Int, channelCount: Int = 0, roomCount: Int = 0) -> some View {
-        if all.isEmpty && lockedView {
-            // Android locked_chats_empty.
-            Text("No locked chats.").font(roboto(14)).foregroundStyle(Palette.textMuted)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if all.isEmpty {
-            VStack(spacing: 0) {
-                Image("ic_chats").renderingMode(.template)
-                    .resizable().frame(width: 52, height: 52)
-                    .foregroundStyle(Color(hex: 0xD1D5DB))
-                Text("No chats")
-                    .font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e))
-                    .padding(.top, 16)
-                Text("Tap + to start\na secure conversation")
-                    .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(6)
-                    .padding(.top, 8)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VStack(spacing: 0) {
-                // The chips only once there is something to sort: a group (Android hides the row otherwise).
-                if groupCount > 0 || channelCount > 0 || roomCount > 0 || filter != "all" {
+        VStack(spacing: 0) {
+            // The chips only once there is a group, a channel or a room; a chosen chip stays even when
+            // its list empties, so the screen does not jump back to "All" on its own (Android).
+            if groupCount > 0 || channelCount > 0 || roomCount > 0 || filter != "all" {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         FilterChip(label: "ctx.chats.all", count: all.count, selected: filter == "all").onTapGesture { filter = "all" }
                         if groupCount > 0 || filter == "groups" {
@@ -537,20 +523,39 @@ struct ConversationList: View {
                             FilterChip(label: "Rooms", count: roomCount, selected: filter == "rooms")
                                 .onTapGesture { filter = "rooms" }
                         }
-                        Spacer()
                     }
                     .padding(.horizontal, 16).padding(.vertical, 6)
                 }
-                if shown.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text("No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
-                        .frame(maxWidth: .infinity).padding(.top, 40)
+            }
+            if shown.isEmpty && lockedView {
+                // Android locked_chats_empty.
+                Text("No locked chats.").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shown.isEmpty && filter != "all" {
+                Text("No results").font(roboto(14)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shown.isEmpty {
+                VStack(spacing: 0) {
+                    // Same empty-state icon colour as the Calls and Contacts tabs (Android).
+                    Image("ic_chats").renderingMode(.template)
+                        .resizable().frame(width: 52, height: 52)
+                        .foregroundStyle(scheme == .dark ? Color(hex: 0x4a5568) : Color(hex: 0xD1D5DB))
+                    Text("No chats")
+                        .font(roboto(18, .semibold)).foregroundStyle(Color(hex: 0x8b949e))
+                        .padding(.top, 16)
+                    Text("Tap + to start\na secure conversation")
+                        .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(8)
+                        .padding(.horizontal, 32)
+                        .padding(.top, 8)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { item in
                             switch item {
                             case .chat(let c):
-                                ConversationRow(conv: c, kind: c.lastKind, muted: c.isMuted, pinned: c.isPinned, isSelected: selected.contains(c.id), selectionMode: !selected.isEmpty)
+                                ConversationRow(conv: c, kind: c.lastKind, ts: c.listTs, muted: c.isMuted, pinned: c.isPinned, isSelected: selected.contains(c.id), selectionMode: !selected.isEmpty)
                                     .onTapGesture { tap(c.id) { onOpen(c.id) } }
                                     .onLongPressGesture(minimumDuration: 0.4) { toggle(c.id) }
                                     .accessibilityElement(children: .combine)
@@ -558,8 +563,8 @@ struct ConversationList: View {
                                     .accessibilityIdentifier("conv-\(c.id)")
                             case .group(let g):
                                 ConversationRow(conv: .init(id: g.id, name: g.name, messages: [], unread: g.unread),
-                                                isGroup: true, preview: preview(g), kind: g.messages.last.flatMap { previewKind(file: $0.file, poll: $0.poll, trace: $0.trace) },
-                                                ts: g.lastTs, muted: g.isMuted,
+                                                isGroup: true, preview: preview(g), kind: g.messages.last(where: { $0.noPreview != true }).flatMap { previewKind(file: $0.file, poll: $0.poll, trace: $0.trace) },
+                                                ts: g.listTs, muted: g.isMuted,
                                                 pinned: g.isPinned, isSelected: selected.contains(g.id), selectionMode: !selected.isEmpty)
                                     .onTapGesture { tap(g.id) { onOpenGroup(g.id) } }
                                     .onLongPressGesture(minimumDuration: 0.4) { toggle(g.id) }
@@ -699,9 +704,10 @@ struct ConversationRow: View {
             .padding(.leading, 14)
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
-                Text(formatTimestamp(ts ?? conv.lastTs))
+                Text(formatTimestamp(max(ts ?? conv.lastTs, drafts.at(conv.id) ?? 0)))
                     .font(roboto(12))
                     .foregroundStyle(conv.unread > 0 ? Palette.accentBlue : Palette.textMuted)
+                if mentionFlags.groups.contains(conv.id) || conv.unread > 0 {
                 HStack(spacing: 4) {
                 if mentionFlags.groups.contains(conv.id) {
                     Text("@").font(roboto(12, .bold)).foregroundStyle(.white)
@@ -712,6 +718,7 @@ struct ConversationRow: View {
                         .font(roboto(11, .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Palette.accentBlue))
+                }
                 }
                 }
             }

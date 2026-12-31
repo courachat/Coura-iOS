@@ -73,7 +73,7 @@ enum GroupAdmin {
         guard let g = groups.group(gid), let me = identity(account) else { return }
         let before = g.ttl
         groups.setSettings(onlyAdmins: onlyAdmins, ttl: ttl, group: gid)
-        if ttl != before { groups.addNotice(ConversationTtl.notice(ttl ?? ChatPrefs.ttlNever), group: gid) }
+        if ttl != before { groups.addNotice(ConversationTtl.notice(ttl ?? ChatPrefs.ttlNever), group: gid, preview: false) }
         Task {
             await send(["type": "group-settings-update", "groupId": gid, "onlyAdminCanSend": onlyAdmins, "messageTtl": ttl ?? -1],
                        to: g.members, me: me)
@@ -144,7 +144,7 @@ enum GroupAdmin {
             groups.setSettings(onlyAdmins: only, ttl: ttl, group: gid)
             if ttl != g.ttl {
                 let by = chats.conversation(from).map { $0.name } ?? from
-                groups.addNotice(ConversationTtl.notice(ttl ?? ChatPrefs.ttlNever, by: by), group: gid)
+                groups.addNotice(ConversationTtl.notice(ttl ?? ChatPrefs.ttlNever, by: by), group: gid, preview: false)
             }
         case "group-deleted":
             guard from == g.adminId else { return }
