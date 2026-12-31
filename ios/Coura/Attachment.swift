@@ -154,4 +154,11 @@ enum Thumb {
 }
 
 // Human file sizes (Android formatShortFileSize).
-func formatSize(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+// A file's size as Android formatFileSizeCoura: 1024-based, one decimal ("1.2 MB" / "1,2 Mo"), empty for 0.
+func formatSize(_ bytes: Int64) -> String {
+    guard bytes > 0 else { return "" }
+    let b = AppLanguage.bundle, l = AppLanguage.locale
+    if bytes < 1024 { return String(format: String(localized: "%@ B", bundle: b), String(bytes)) }
+    if bytes < 1_048_576 { return String(format: String(localized: "%@ KB", bundle: b), String(format: "%.1f", locale: l, Double(bytes) / 1024)) }
+    return String(format: String(localized: "%@ MB", bundle: b), String(format: "%.1f", locale: l, Double(bytes) / 1_048_576))
+}
