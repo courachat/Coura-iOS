@@ -40,6 +40,7 @@ struct KeyFieldRow: View {
     @ObservedObject var mode = KeyMode.shared
     @State private var show = false
     var body: some View {
+        VStack(spacing: 0) {
         HStack(spacing: 8) {
             Image("coura_lock").renderingMode(.template).resizable().frame(width: 14, height: 14).foregroundStyle(Color(hex: 0x8b949e))
             ZStack(alignment: .trailing) {
@@ -59,14 +60,19 @@ struct KeyFieldRow: View {
             .padding(.horizontal, 10).frame(maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg))
             square(systemName: "arrow.triangle.2.circlepath") { mode.key = KeyMode.generate() }
-            square(asset: "coura_copy") {
-                UIPasteboard.general.string = mode.key
-                if !mode.key.isEmpty { Toast.shared.show("Key copied") }
-            }
+            square(asset: "coura_copy") { UIPasteboard.general.string = mode.key }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(height: 48)
         .background(Palette.bgDark2)
+        // How hard the key is to guess, as in the Files tab: shown, never blocking (Android).
+        if !mode.key.isEmpty {
+            StrengthMeter(key: mode.key)
+                .padding(.leading, 34).padding(.trailing, 12).padding(.bottom, 8)
+                .frame(maxWidth: .infinity).background(Palette.bgDark2)
+        }
+        Divider().overlay(Palette.border)
+        }
     }
 
     private func square(systemName: String? = nil, asset: String? = nil, _ tap: @escaping () -> Void) -> some View {

@@ -169,7 +169,9 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var timer: Timer?
     private static let speedKey = "coura.voiceSpeed"
     // Where each voice was left (seconds), while the app is open: not kept on disk (one trace less).
-    private var positions: [String: TimeInterval] = [:]
+    @Published private var positions: [String: TimeInterval] = [:]
+    // Where a voice not playing was left (Android VoicePlayerState.positions): its bar and time show it.
+    func saved(_ id: String) -> TimeInterval? { positions[id] }
     // The conversation on screen, in order: where the next voice message is found.
     var sequence: (() -> [ChatStore.Message])?
 
@@ -303,7 +305,9 @@ struct VoiceBubble: View {
     var body: some View {
         let sent = message.sent
         let live = player.playingId == message.id
-        let progress = live ? player.progress : 0
+        let savedAt = live ? nil : player.saved(message.id)
+        let total = Double(file.duration ?? 0)
+        let progress = live ? player.progress : savedAt.map { total > 0 ? min($0 / total, 1) : 0 } ?? 0
         let listened = message.status == "listened" || (player.listenedTick >= 0 && player.isListened(message.id))
         let fg: Color = sent ? .white : Palette.textWhite
         ZStack(alignment: .bottom) {
@@ -348,7 +352,7 @@ struct VoiceBubble: View {
                 if !sent { avatarOrSpeed(live: live, fg: fg) }
             }
             HStack {
-                Text(fmtTime(live ? player.current : (file.duration ?? 0)))
+                Text(fmtTime(live ? player.current : savedAt.map { Int($0) } ?? (file.duration ?? 0)))
                     .font(mono(10)).foregroundStyle(fg.opacity(0.65))
                     .padding(.leading, sent ? 100 : 54)
                 Spacer()
@@ -356,7 +360,7 @@ struct VoiceBubble: View {
                     Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55))
                     if sent { Tick(status: message.status) }
                 }
-                .padding(.trailing, sent ? 0 : 50)
+                .padding(.trailing, sent ? 7 : 58)
             }
             .offset(y: 4)
         }

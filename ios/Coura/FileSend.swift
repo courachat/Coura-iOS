@@ -295,7 +295,7 @@ struct AttachSheet: View {
     }
 }
 
-// The camera: a photo or a video, as Android's camera launcher.
+// The camera: a photo, as Android's camera launcher (TakePicture: no video from here).
 struct CameraPicker: UIViewControllerRepresentable {
     let onDone: (Data, String, String) -> Void
     let onCancel: () -> Void
@@ -303,7 +303,7 @@ struct CameraPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let p = UIImagePickerController()
         p.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
-        p.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+        p.mediaTypes = [UTType.image.identifier]
         p.delegate = context.coordinator
         return p
     }
@@ -344,7 +344,8 @@ enum FileLimit {
             guard refused > 0 else { return }
             let n = refused
             refused = 0
-            Toast.shared.show(String(localized: "\(n) files too large — 1 GB maximum", bundle: AppLanguage.bundle))
+            Toast.shared.show(n == 1 ? String(localized: "File too large — 1 GB maximum", bundle: AppLanguage.bundle)
+                              : String(localized: "\(n) files too large — 1 GB maximum", bundle: AppLanguage.bundle))
         }
     }
 }

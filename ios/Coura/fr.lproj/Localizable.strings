@@ -1995,3 +1995,5 @@
 "ctx.upload.failedShort" = "Échec";
 
 "✓ %lld files saved" = "✓ %lld fichiers enregistrés";
+
+"File too large — 1 GB maximum" = "Fichier trop lourd — 1 Go maximum";

@@ -353,7 +353,7 @@ struct ChannelDmChat: View {
                 }, onClose: { showAttach = false })
             }
         }
-        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             galleryItems = []

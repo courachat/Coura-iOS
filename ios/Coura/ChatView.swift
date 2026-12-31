@@ -37,6 +37,7 @@ struct ChatView: View {
     @State private var viewOnceMode = false
     @State private var viewOnceOpen: (ChatStore.Message, URL)?
     @State private var showCallMenu = false
+    @State private var atBottom = true
     @State private var sharingFile: URL?
     @State private var decrypting: URL?
     // The "+" sheet and what it opens (Android attach sheet).
@@ -75,6 +76,8 @@ struct ChatView: View {
             } else {
                 MessageSelectionBar(count: selected.count, actions: barActions(selectedMsgs), onClose: { selected = [] })
             }
+            // A thin line under the header, whichever it is (Android HorizontalDivider).
+            Divider().overlay(Palette.border)
             // Pinned messages (Android PinnedBanner): the current one, a mark per pinned message;
             // a tap goes to it and moves on to the next.
             let pinned = conv?.pinnedIds() ?? []
@@ -101,11 +104,23 @@ struct ChatView: View {
                                     bubble(m, all: messages, proxy: proxy).id(m.id)
                                 }
                             }
+                            // Whether the end of the conversation is in view.
+                            Color.clear.frame(height: 1)
+                                .onAppear { atBottom = true }
+                                .onDisappear { atBottom = false }
                         }
                         .padding(.bottom, 8)
                     }
                     .onAppear { if let last = conv?.messages.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                    // A new message is followed when the end was in view (or it is mine); someone
+                    // reading further up is left there (Android firstVisibleItemIndex <= 1).
                     .onChange(of: conv?.messages.count ?? 0) { _ in
+                        if let last = chats.conversation(peerId)?.messages.last, atBottom || last.sent, selected.isEmpty {
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    // The keyboard coming up keeps the last message above the writing bar (Android imeVisible).
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                         if let last = chats.conversation(peerId)?.messages.last {
                             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
@@ -150,7 +165,12 @@ struct ChatView: View {
                 InputBar(text: $draft, onSend: { editTarget != nil ? submitEdit() : send() },
                          onAttach: { showAttach = true }, onCamera: { showCamera = true },
                          onVoice: { data, secs in sendFile(data, name: "voice.aac", mime: "audio/aac", voiceSeconds: secs) }, disguiseConv: peerId, hasAttachments: !pending.isEmpty,
-                         viewOnce: keyMode.enabled ? nil : $viewOnceMode)
+                         viewOnce: keyMode.enabled ? nil : $viewOnceMode,
+                         voiceBlocked: {
+                             guard keyMode.enabled && keyMode.key.isEmpty else { return false }
+                             Toast.shared.show(String(localized: "Enter a key, or turn key mode off.", bundle: AppLanguage.bundle))
+                             return true
+                         })
             }
         }
         // The wallpaper under the whole screen, from its very top, as Android paints it; the header stays solid.
@@ -244,7 +264,7 @@ struct ChatView: View {
         .fullScreenCover(isPresented: Binding(get: { forwardTexts != nil }, set: { if !$0 { forwardTexts = nil } })) {
             ForwardView(items: forwardTexts ?? [], onDismiss: { forwardTexts = nil })
         }
-        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .photosPicker(isPresented: $showGallery, selection: $galleryItems, maxSelectionCount: 20, matching: .any(of: [.images, .videos]))
         .onChange(of: galleryItems) { _, items in
             guard !items.isEmpty else { return }
             galleryItems = []
@@ -1159,6 +1179,8 @@ struct InputBar: View {
     var viewOnce: Binding<Bool>? = nil
     // A room whose creator turned voice messages off: the send button only (Android allowVoice).
     var allowVoice = true
+    // Key mode without a key: said before recording, not after (Android keyMissing); true stops it.
+    var voiceBlocked: () -> Bool = { false }
     // "Post…" in a channel.
     var placeholder = "Message…"
     // Settings → Chats → "Enter key sends": the return key sends instead of starting a new line.
@@ -1224,7 +1246,7 @@ struct InputBar: View {
                     pressed = true
                     if locked { return }
                     if !empty { onSend(); return }
-                    guard allowVoice else { return }
+                    guard allowVoice, !voiceBlocked() else { return }
                     Task {
                         guard await VoiceRecorder.permission() else { return }
                         if pressed, recorder.start() { recording = true; dragX = 0 }
@@ -1264,8 +1286,8 @@ struct InputBar: View {
     private var recordingBar: some View {
         HStack(spacing: 10) {
             if cancelAnim {
-                Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 22, height: 22)
-                    .foregroundStyle(Color(hex: 0xef4444)).transition(.scale).frame(maxWidth: .infinity)
+                // The red bin pops up and hops, then the bar goes (Android VoiceCancelAnimation).
+                VoiceCancelHop().frame(maxWidth: .infinity)
             } else if !locked {
                 RecordingWave()
                 Text(timeText).font(mono(14, .semibold)).foregroundStyle(Palette.textWhite)
@@ -1417,5 +1439,23 @@ struct CallTypeMenu: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("call-" + type)
+    }
+}
+
+// Recording cancelled by sliding: a red bin pops up (springy) and hops twice (Android VoiceCancelAnimation).
+struct VoiceCancelHop: View {
+    @State private var scale: CGFloat = 0.4
+    @State private var hop: CGFloat = 0
+    var body: some View {
+        Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 24, height: 24)
+            .foregroundStyle(Color(hex: 0xef4444))
+            .scaleEffect(scale).offset(y: hop)
+            .onAppear {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.45)) { scale = 1 }
+                withAnimation(.easeOut(duration: 0.16)) { hop = -14 }
+                withAnimation(.easeIn(duration: 0.2).delay(0.16)) { hop = 0 }
+                withAnimation(.easeOut(duration: 0.11).delay(0.36)) { hop = -5 }
+                withAnimation(.easeIn(duration: 0.13).delay(0.47)) { hop = 0 }
+            }
     }
 }
