@@ -226,14 +226,16 @@ struct ReplyQuote: View {
     let preview: String
     let mine: Bool
     var onTap: (() -> Void)? = nil
+    // The quoted author's colour (in a group, the member's bright colour; Android accent).
+    var accent: Color = Palette.accentBlue
     var body: some View {
         HStack(spacing: 0) {
-            Rectangle().fill(Palette.accentBlue).frame(width: 4)
+            Rectangle().fill(accent).frame(width: 4)
             VStack(alignment: .leading, spacing: 0) {
                 if let author {
-                    Text(author).font(roboto(12.5, .semibold)).foregroundStyle(mine ? .white : Palette.accentBlue).lineLimit(1)
+                    Text(author).font(roboto(12.5, .semibold)).foregroundStyle(mine ? .white : accent).lineLimit(1)
                 }
-                Text(preview).font(roboto(13)).foregroundStyle((mine ? Color.white : Palette.textWhite).opacity(0.75)).lineLimit(2)
+                Text(preview).font(roboto(13)).foregroundStyle((mine ? Color.white : Palette.textWhite).opacity(0.75)).lineLimit(2).lineSpacing(1.8)
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
         }
@@ -298,13 +300,14 @@ extension String {
 struct ReplyComposerBar: View {
     let author: String
     let preview: String
+    var accent: Color = Palette.accentBlue
     let onClose: () -> Void
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                Rectangle().fill(Palette.accentBlue).frame(width: 4)
+                Rectangle().fill(accent).frame(width: 4)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(LocalizedStringKey(author)).font(roboto(13, .semibold)).foregroundStyle(Palette.accentBlue).lineLimit(1)
+                    Text(LocalizedStringKey(author)).font(roboto(13, .semibold)).foregroundStyle(accent).lineLimit(1)
                     Text(preview).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)

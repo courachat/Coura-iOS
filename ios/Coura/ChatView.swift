@@ -956,6 +956,8 @@ struct MessageBubble: View {
     // A reply: the quoted author (nil when unknown) and text, at the top of the bubble.
     var quote: (String?, String)? = nil
     var onQuoteTap: (() -> Void)? = nil
+    // The quoted author's colour (a group member's bright colour; Android ReplyQuote accent).
+    var quoteAccent: Color = Palette.accentBlue
     // "📌" before the time while the message is pinned.
     var pinnedMark = false
     // The first bubble of a run (same side, same day, under 10 minutes apart).
@@ -993,7 +995,7 @@ struct MessageBubble: View {
                     Text(senderName).font(roboto(13, .bold)).foregroundStyle(senderColor).lineLimit(1)
                 }
                 if let quote {
-                    ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap)
+                    ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap, accent: quoteAccent)
                         .padding(.horizontal, -8).padding(.top, -3).padding(.bottom, 2)
                 }
                 // A keyed text (key mode).
@@ -1090,7 +1092,7 @@ struct MessageBubble: View {
                     .padding(.horizontal, 10).padding(.top, 6)
             }
             if let quote {
-                ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap).padding(.horizontal, 4).padding(.top, 4)
+                ReplyQuote(author: quote.0, preview: quote.1, mine: message.sent, onTap: onQuoteTap, accent: quoteAccent).padding(.horizontal, 4).padding(.top, 4)
             }
             if f.viewOnce == true {
                 ViewOnceBubble(message: message, file: f, onOpen: { onFile?() })

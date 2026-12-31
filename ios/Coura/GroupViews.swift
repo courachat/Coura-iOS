@@ -226,7 +226,7 @@ struct GroupChatView: View {
                     .padding(.top, 6)
                 }
             }
-            if let t = replyTarget { ReplyComposerBar(author: author(t), preview: t.text) { replyTarget = nil } }
+            if let t = replyTarget { ReplyComposerBar(author: author(t), preview: t.text, accent: t.sent ? Palette.accentBlue : AvatarColors.brightColor(t.senderId)) { replyTarget = nil } }
             if let t = editTarget { ReplyComposerBar(author: "Edit", preview: t.text) { editTarget = nil; draft = "" } }
             if editTarget == nil && (previewLoading || pendingPreview != nil) {
                 PendingPreviewRow(loading: previewLoading, preview: pendingPreview, image: pendingImage) {
@@ -642,7 +642,9 @@ struct GroupChatView: View {
             let ids = albumMsgs.isEmpty ? [m.id] : albumMsgs.map(\.id)
             let target = m.replyTo.flatMap { rid in msgs.first { $0.id == rid } }
             VStack(spacing: 0) {
-                SwipeToReply(enabled: selected.isEmpty, onReply: { editTarget = nil; replyTarget = m }) {
+                // Only those who may write here can reply (Android: !onlyAdminCanSend || amIAdmin).
+                SwipeToReply(enabled: selected.isEmpty && !(groups.group(groupId)?.onlyAdmins == true && !(groups.group(groupId)?.isAdmin(account.couraId ?? "") ?? false)),
+                             onReply: { editTarget = nil; replyTarget = m }) {
                     MessageBubble(message: chatMessage(m), lineFactor: 1.375,
                                   senderName: displayName(m.senderId), senderColor: AvatarColors.brightColor(m.senderId),
                                   avatarId: m.senderId, showSender: first,
@@ -652,6 +654,7 @@ struct GroupChatView: View {
                                       highlight = target!.id
                                       DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if highlight == target!.id { highlight = nil } }
                                   },
+                                  quoteAccent: target.map { $0.sent ? Palette.accentBlue : AvatarColors.brightColor($0.senderId) } ?? Palette.accentBlue,
                                   pinnedMark: groups.group(groupId)?.pinnedIds().contains(m.id) == true,
                                   onFile: selected.isEmpty ? { openFile(m) } : nil,
                                   myId: account.couraId,
@@ -666,7 +669,7 @@ struct GroupChatView: View {
                 if let r = m.reactions, let me = account.couraId {
                     ReactionChips(reactions: r, myId: me, sent: m.sent, showCounts: true, nameOf: displayName,
                                   onRemoveMine: { react(m.id, emoji: "") })
-                        .padding(.leading, m.sent ? 0 : 38)
+                        .padding(.leading, m.sent ? 0 : 40)
                 }
             }
             .padding(.vertical, 2)
