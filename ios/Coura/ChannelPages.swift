@@ -117,13 +117,14 @@ struct ChannelInfoView: View {
                 .accessibilityIdentifier("back")
                 (room ? Text("Room info") : Text("Channel info")).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                 Spacer()
-                if mine && !room {
+                // Creator: straight to the settings (name, picture, description…), a room's too.
+                if mine {
                     Button { page = "settings" } label: {
                         Image("coura_edit").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                     }
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(8)
             ScrollView {
                 VStack(spacing: 0) {
                     ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)
@@ -134,13 +135,16 @@ struct ChannelInfoView: View {
                     if let about = c?.aboutShown, !about.isEmpty {
                         Text(about).font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(.top, 6).padding(.horizontal, 20)
                     }
-                    if !room && c?.allowDm != false {
-                        Button { page = mine ? "inbox" : "dm" } label: {
-                            Text(mine ? "Messages from subscribers" : LocalizedStringKey(c?.dmLabel ?? "Write to the creator")).font(roboto(15, .semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.appAccent))
-                        }
-                        .padding(.horizontal, 20).padding(.top, 16)
+                    // Private messages first, right under the profile (§5.8): the creator while messages
+                    // are on or old ones exist, a member who may write.
+                    if let c, !room, mine ? (c.allowDm == true || !ChannelDms.list(channelId).isEmpty)
+                        : (c.allowDm == true && ["member", "pending"].contains(c.joinState) && c.closedByMe != true) {
+                        let label = mine ? String(localized: "Messages from subscribers", bundle: AppLanguage.bundle)
+                            : !(c.dmLabel ?? "").isEmpty ? (c.dmLabel ?? "")
+                            : isOfficialChannel(channelId) ? String(localized: "Write to the team", bundle: AppLanguage.bundle)
+                            : String(localized: "Write to the creator", bundle: AppLanguage.bundle)
+                        DmWideButton(label: label, unread: ChannelDms.unread(channelId)) { page = mine ? "inbox" : "dm" }
+                            .padding(.horizontal, 20).padding(.top, 16)
                     }
                     if mine {
                         InfoSectionTitle(text: "Management")
@@ -182,11 +186,15 @@ struct ChannelInfoView: View {
                             row("coura_share", room ? "Share room" : "Share channel") { page = "share" }
                             divider
                         }
+                        if !mine { voiceRow; divider }
                         row(c?.muted == true ? "ic_bell_off" : "ic_bell", c?.muted == true ? "ctx.channel.unmute" : "Mute") {
                             if var ch = c { ch.muted.toggle(); store.upsert(ch) }
                         }
                         divider
                         row("mo_gpp_good", room ? "Room fingerprint" : "Channel fingerprint") { page = "fingerprint" }
+                        // Disguise my voice: in this channel's voice posts and private messages (Android
+                        // VoiceDisguiseInfoRow; after the fingerprint for the creator, before Mute otherwise).
+                        if mine { divider; voiceRow }
                     }
                     InfoSectionTitle(text: "Sensitive actions")
                     InfoCard {
@@ -225,7 +233,9 @@ struct ChannelInfoView: View {
             }
             if confirmRemove {
                 DeleteConfirmDialog(title: mine ? (room ? "Destroy the room now" : "Delete channel") : (room ? "Leave the room" : "Leave channel"),
-                                    confirmLabel: mine ? "Delete" : "Leave", onCancel: { confirmRemove = false }) {
+                                    message: mine ? (room ? "The room and all its messages will be destroyed for everyone, now. This cannot be undone."
+                                                     : "The channel and its posts will disappear for all subscribers too. This cannot be undone.") : nil,
+                                    confirmLabel: "Confirm", onCancel: { confirmRemove = false }) {
                     confirmRemove = false
                     Task {
                         if mine { await ChannelCreator.closeChannel(channelId) } else { await ChannelEngine.leave(channelId) }
@@ -238,6 +248,27 @@ struct ChannelInfoView: View {
     }
 
     private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 58) }
+
+    // "Disguise my voice" and the voice in force here, on two lines (Android VoiceDisguiseInfoRow).
+    private var voiceRow: some View {
+        let label: String = {
+            switch VoiceDisguise.mode(for: channelId) { case VoiceDisguise.low: return "Low voice"; case VoiceDisguise.high: return "High voice"
+                                                      case VoiceDisguise.whisper: return "Whispered voice"; default: return "Off" }
+        }()
+        return Button { page = "voice" } label: {
+            HStack(spacing: 18) {
+                Image("mo_record_voice_over").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textMuted)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Disguise my voice").font(roboto(17)).foregroundStyle(Palette.textWhite)
+                    Text(LocalizedStringKey(label)).font(roboto(15)).foregroundStyle(Palette.settingsSubText)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("channelVoice")
+    }
 
     private func switchRow(_ icon: String, _ label: LocalizedStringKey, _ on: Bool, _ set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 18) {
@@ -256,9 +287,14 @@ struct ChannelInfoView: View {
                     .foregroundStyle(danger ? Palette.danger : Palette.textMuted)
                 Text(label).font(roboto(16)).foregroundStyle(danger ? Palette.danger : Palette.textWhite)
                 Spacer()
-                if let value { Text(value).font(roboto(14)).foregroundStyle(Palette.textMuted) }
+                // A count shown on the right, discreet, with an arrow (Android ChannelActionRow value).
+                if let value {
+                    Text(value).font(roboto(16)).foregroundStyle(Palette.textMuted)
+                    Image("mi_keyboard_arrow_right").renderingMode(.template).resizable().frame(width: 22, height: 22)
+                        .foregroundStyle(Palette.textMuted).offset(x: -12)
+                }
             }
-            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+            .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -1119,5 +1155,31 @@ struct UnderlinedTextField: View {
                 .onChange(of: text) { _, v in if v.count > maxLength { text = String(v.prefix(maxLength)) } }
             Rectangle().fill(accent || focused ? Palette.appAccent : Palette.textMuted.opacity(0.6)).frame(height: accent || focused ? 2 : 1)
         }
+    }
+}
+
+// Writing to the creator, or the creator's inbox (Android DmWideButton): a wide pale-accent button
+// with the envelope, the label and the unread count.
+struct DmWideButton: View {
+    let label: String
+    let unread: Int
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let tint = scheme == .dark ? Palette.textWhite : Palette.appAccent
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image("mi_mail").renderingMode(.template).resizable().frame(width: 20, height: 20)
+                Text(label).font(roboto(15, .semibold))
+                if unread > 0 {
+                    Text(unread > 99 ? "99+" : String(unread)).font(roboto(11, .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Palette.accentBlue))
+                }
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
     }
 }

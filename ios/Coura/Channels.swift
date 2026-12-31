@@ -1081,23 +1081,9 @@ struct ChannelView: View {
                 }
             } else if let c, !c.isRoom, c.allowDm == true, ["member", "pending"].contains(c.joinState), c.closedByMe != true {
                 // A subscriber who may write: the wide button to the creator (Android DmWideButton).
-                let unread = ChannelDms.unread(channelId)
-                Button { showMemberDm = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "envelope").font(.system(size: 17))
-                        Text((c.dmLabel ?? "").isEmpty ? (isOfficialChannel(channelId) ? String(localized: "Write to the team", bundle: AppLanguage.bundle)
-                                                                                  : String(localized: "Write to the creator", bundle: AppLanguage.bundle)) : (c.dmLabel ?? ""))
-                            .font(roboto(15, .semibold))
-                        if unread > 0 {
-                            Text(unread > 99 ? "99+" : "\(unread)").font(roboto(11, .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 6).padding(.vertical, 1).background(Capsule().fill(Palette.accentBlue))
-                        }
-                    }
-                    .foregroundStyle(scheme == .dark ? Palette.textWhite : Palette.appAccent)
-                    .frame(maxWidth: .infinity).padding(.vertical, 13)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Palette.appAccent.opacity(0.18)))
-                }
-                .buttonStyle(.plain)
+                DmWideButton(label: (c.dmLabel ?? "").isEmpty ? (isOfficialChannel(channelId) ? String(localized: "Write to the team", bundle: AppLanguage.bundle)
+                                                                 : String(localized: "Write to the creator", bundle: AppLanguage.bundle)) : (c.dmLabel ?? ""),
+                             unread: ChannelDms.unread(channelId)) { showMemberDm = true }
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .accessibilityIdentifier("channelWriteCreator")
             }
