@@ -13,6 +13,8 @@ final class KeyMode: ObservableObject {
     }
     @Published var key = ""
     @Published var decrypted: [String: String] = [:]
+    // Keyed files opened with their key (Android KeyedDecryptState.decryptedFiles), memory only.
+    @Published var decryptedFiles: [String: Attachment] = [:]
 
     static func encrypt(_ text: String, key: String) -> String? {
         (try? couraPasswordEncrypt(password: key, plaintext: Data(text.utf8)))?.base64EncodedString()
@@ -80,69 +82,51 @@ struct KeyFieldRow: View {
     }
 }
 
-extension KeyedContent {
-    // The decrypted file: its name and size; a tap fetches, opens and offers it (kept in memory only).
-    @ViewBuilder func fileRow(_ d: [String: Any], url: String) -> some View {
-        let name = d["fileName"] as? String ?? "file"
-        HStack(spacing: 10) {
-            FileTypeIcon(type: FileKind.type(name: name, mime: d["fileMime"] as? String ?? ""), size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite).lineLimit(1)
-                Text(formatSize((d["fileSize"] as? NSNumber)?.int64Value ?? 0)).font(roboto(12)).foregroundStyle(Palette.textMuted)
-                if let c = d["caption"] as? String, !c.isEmpty { Text(c).font(roboto(14)).foregroundStyle(Palette.textWhite) }
-            }
-            Spacer(minLength: 0)
-            if opening { ProgressView().scaleEffect(0.7) }
-        }
-        .frame(minWidth: 220)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard !opening, let k = (d["k"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
-            opening = true
-            Task {
-                defer { opening = false }
-                guard let body = await FileTransfer.download(url), let plain = try? FileTransfer.open(body, key: k) else {
-                    Toast.shared.show(String(localized: "Couldn't open the file", bundle: AppLanguage.bundle)); return
-                }
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-                try? plain.write(to: tmp, options: .completeFileProtection)
-                sharing = tmp
-            }
-        }
-        .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
-            if let sharing { ActivityView(items: [sharing]).presentationDetents([.medium, .large]) }
-        }
+
+extension KeyMode {
+    // Read again only with the key once the conversation is left (Android KeyedDecryptState.clear):
+    // the texts are forgotten and the decrypted files taken off the phone.
+    func forgetDecrypted() {
+        decrypted = [:]
+        FileTransfer.dropFiles(decryptedFiles.values.map { Optional($0) })
+        decryptedFiles = [:]
     }
 }
 
 // A keyed text in a bubble: mine says the recipient types the key; theirs asks for it, then shows
-// the text until the conversation is left.
+// the text until the conversation is left. A keyed file, once its key is right, shows as the file it
+// is (photo, video, voice, audio, document), as a received one (Android KeyedFileReceivedContent).
 struct KeyedContent: View {
     let id: String
     let blob: String
     let sent: Bool
     // A keyed file: where its encrypted file is; the decrypted text is then its descriptor.
     var fileUrl: String? = nil
+    // The message's time, for the decrypted file's own bubble.
+    var ts: Int64 = 0
+    var peer: String = ""
     @ObservedObject var mode = KeyMode.shared
-    @State private var opening = false
-    @State private var sharing: URL?
+    @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject var settings: AppSettings
     @State private var input = ""
     @State private var show = false
     @State private var wrong = false
+    @State private var working = false
 
     var body: some View {
         if sent {
             HStack(spacing: 5) {
-                Image("coura_lock").renderingMode(.template).resizable().frame(width: 12, height: 12)
-                Text("Encrypted · recipient enters the key").font(roboto(13))
+                Image("coura_lock").renderingMode(.template).resizable().frame(width: 11, height: 11)
+                    .foregroundStyle(Color.white.opacity(0.45))
+                Text("Encrypted · recipient enters the key").font(roboto(13)).foregroundStyle(Color.white.opacity(0.75))
             }
-            .foregroundStyle(Color.white.opacity(0.75))
-        } else if let text = mode.decrypted[id] {
-            if let fileUrl, let d = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
-                fileRow(d, url: fileUrl)
-            } else {
-                Text(text).font(roboto(16)).foregroundStyle(Palette.textWhite)
-            }
+        } else if let f = mode.decryptedFiles[id] {
+            decryptedFile(f)
+        } else if fileUrl == nil, let text = mode.decrypted[id] {
+            // Same size and line height as any text (Android 16 sp, 25.6 sp lines).
+            let size = MessageFontSize.size(settings.messageFontSize)
+            Text(text).font(roboto(size)).foregroundStyle(Palette.textWhite).lineSpacing(size * 0.43)
+                .padding(.vertical, size * 0.2)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
@@ -156,27 +140,82 @@ struct KeyedContent: View {
                             if show { TextField("", text: $input, prompt: Text("Shared key…").foregroundColor(Palette.textWhite.opacity(0.5))) }
                             else { SecureField("", text: $input, prompt: Text("Shared key…").foregroundColor(Palette.textWhite.opacity(0.5))) }
                         }
-                        .font(roboto(13)).foregroundStyle(Palette.textWhite).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(roboto(13)).foregroundStyle(Palette.textWhite).tint(Palette.textWhite)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .padding(.trailing, input.isEmpty ? 0 : 24)
                         if !input.isEmpty {
                             Button { show.toggle() } label: {
                                 Image(systemName: show ? "eye" : "eye.slash").font(.system(size: 12)).foregroundStyle(Palette.textWhite.opacity(0.6))
+                                    .frame(width: 22, height: 22)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 10).frame(height: 36)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg))
-                    Button {
-                        guard !input.isEmpty else { return }
-                        if let t = KeyMode.decrypt(blob, key: input) { mode.decrypted[id] = t; wrong = false } else { wrong = true }
-                    } label: {
-                        Text("Read").font(roboto(13, .bold)).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Palette.appAccent))
+                    Button(action: read) {
+                        Group {
+                            if working { ProgressView().tint(.white).frame(width: 40, height: 32) }
+                            else { Text("Read").font(roboto(13, .bold)).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 8) }
+                        }
+                        // Blue in the light theme, green in the dark one (Android).
+                        .background(RoundedRectangle(cornerRadius: 8).fill(scheme == .dark ? Color(hex: 0x00a884) : Palette.appAccent))
                     }
                     .buttonStyle(.plain)
+                    .disabled(working)
                 }
-                if wrong { Text("Wrong key").font(roboto(11)).foregroundStyle(Color(hex: 0xff8888)) }
+                if wrong {
+                    Text(fileUrl != nil ? "Wrong key or file not found" : "Wrong key").font(roboto(11)).foregroundStyle(Color(hex: 0xff8888))
+                }
             }
             .frame(minWidth: 230)
+        }
+    }
+
+    // The text with the key; a file: its descriptor, then the file fetched and opened with its own
+    // key, kept on the phone only until the conversation is left.
+    private func read() {
+        guard !input.isEmpty, !working else { return }
+        wrong = false
+        guard let plain = KeyMode.decrypt(blob, key: input) else { wrong = true; return }
+        guard let fileUrl else { mode.decrypted[id] = plain; return }
+        guard let d = try? JSONSerialization.jsonObject(with: Data(plain.utf8)) as? [String: Any],
+              let k = (d["k"] as? String).flatMap({ Data(base64Encoded: $0) }) else { wrong = true; return }
+        working = true
+        let mid = id
+        Task {
+            defer { working = false }
+            guard let body = await FileTransfer.download(fileUrl), let data = try? FileTransfer.open(body, key: k) else { wrong = true; return }
+            let name = d["fileName"] as? String ?? "file"
+            let mime = d["fileMime"] as? String ?? "application/octet-stream"
+            let voice = d["isVoice"] as? Bool == true
+            guard let local = FileTransfer.store(data, id: "k_" + mid, ext: (name as NSString).pathExtension) else { wrong = true; return }
+            var a = Attachment(kind: voice ? "audio" : Attachment.kindOf(mime: mime), name: name, mime: mime,
+                               size: (d["fileSize"] as? NSNumber)?.int64Value ?? Int64(data.count), url: nil, key: nil, inline: nil, local: local,
+                               duration: voice ? (d["voiceDuration"] as? NSNumber)?.intValue : nil, width: nil, height: nil)
+            if a.kind == "image", let img = UIImage(data: data) { a.width = Int(img.size.width); a.height = Int(img.size.height) }
+            mode.decryptedFiles[mid] = a
+            mode.decrypted[mid] = (d["caption"] as? String) ?? ""
+        }
+    }
+
+    // Shown with the bubble of its actual type, as a received file (no download, no menu).
+    @ViewBuilder private func decryptedFile(_ f: Attachment) -> some View {
+        let m = ChatStore.Message(id: "k_" + id, text: mode.decrypted[id] ?? "", ts: ts, sent: false, status: "delivered", file: f)
+        switch f.kind {
+        case "audio":
+            VoiceBubble(message: m, file: f, avatarId: peer, avatarName: "", onDownload: {})
+                .padding(.horizontal, -12).padding(.vertical, -7)
+        case "image", "video":
+            VStack(alignment: .leading, spacing: 0) {
+                MediaBubble(message: m, file: f, onOpen: {}, showTime: m.text.isEmpty).padding(3)
+                if !m.text.isEmpty { CaptionLine(message: m, fg: Palette.textWhite).frame(maxWidth: 256, alignment: .leading) }
+            }
+            .padding(.horizontal, -12).padding(.top, -8).padding(.bottom, -7)
+        case "audiofile":
+            AudioFileBubble(message: m, file: f, onDownload: {}).padding(.horizontal, -12).padding(.vertical, -7)
+        default:
+            DocumentBubble(message: m, file: f, onOpen: {}).padding(.horizontal, -12).padding(.vertical, -7)
         }
     }
 }

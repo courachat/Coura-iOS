@@ -161,7 +161,7 @@ struct ChatView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { VoicePlayer.shared.sequence = { [chats, peerId] in chats.conversation(peerId)?.messages ?? [] }; chats.markRead(peerId); Notifier.shared.openConversation = peerId; Notifier.shared.clear(peerId); if draft.isEmpty { draft = Drafts.shared.text(peerId) } }
         // Keyed texts are read again only with the key, once the conversation is left.
-        .onDisappear { ExpandedTexts.shared.forget(); if editTarget == nil { Drafts.shared.set(draft, for: peerId) }; keyMode.decrypted = [:]; if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
+        .onDisappear { ExpandedTexts.shared.forget(); if editTarget == nil { Drafts.shared.set(draft, for: peerId) }; keyMode.forgetDecrypted(); if Notifier.shared.openConversation == peerId { Notifier.shared.openConversation = nil } }
         // A link typed or pasted: its preview, once the text rests a moment.
         .task(id: LinkPreview.firstUrl(draft)) {
             let url = LinkPreview.firstUrl(draft)
@@ -950,6 +950,7 @@ struct MessageBubble: View {
     var selected = false
     @ObservedObject private var search = ChatSearchHighlight.shared
     @ObservedObject private var longTexts = LongTexts.shared
+    @ObservedObject private var keyModeState = KeyMode.shared
     @EnvironmentObject var settings: AppSettings
     @AppStorage(BubbleShape.key) private var shapeId = "classic"
     @Environment(\.chatBubbleColor) private var bubbleColor
@@ -975,7 +976,7 @@ struct MessageBubble: View {
                 }
                 // A keyed text (key mode).
                 if let blob = message.keyed {
-                    KeyedContent(id: message.id, blob: blob, sent: message.sent, fileUrl: message.keyedFileUrl)
+                    KeyedContent(id: message.id, blob: blob, sent: message.sent, fileUrl: message.keyedFileUrl, ts: message.ts, peer: peerFallback)
                 } else
                 // A poll: its card in place of the text (Android PollMessageBubble).
                 if let spec = PollSpec.parse(json: message.poll) {
@@ -1016,7 +1017,8 @@ struct MessageBubble: View {
                     if let p = message.preview { LinkPreviewCard(preview: p, sent: message.sent).padding(.horizontal, -2).padding(.top, 4) }
                 }
                 // "📌 edited  10:32" then the tick, close to the bubble's corner (Android time row).
-                HStack(spacing: 2) {
+                // A keyed file opened with its key shows its own time in its own bubble.
+                if !(message.keyedFileUrl != nil && keyModeState.decryptedFiles[message.id] != nil) { HStack(spacing: 2) {
                     Group {
                         if pinnedMark { pinGlyph(11).padding(.trailing, 2) }
                         if message.editedAt != nil {
@@ -1027,7 +1029,7 @@ struct MessageBubble: View {
                     .foregroundStyle((message.sent ? Color.white : Palette.textWhite).opacity(0.55))
                     if message.sent { Tick(status: message.status) }
                 }
-                .padding(.trailing, -5).padding(.bottom, -4)
+                .padding(.trailing, -5).padding(.bottom, -4) }
             }
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 7)
             }
