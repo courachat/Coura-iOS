@@ -283,122 +283,172 @@ struct ChannelSettingsView: View {
     @State private var aboutLangs: [String: String] = [:]
     @State private var editingAboutLangs = false
 
+    @State private var nameText = ""
+    @State private var aboutText = ""
+    @State private var loaded = false
+    @State private var showPicture = false
+
+    // Name or description differs from what is published (Android: the ✓ shows, leaving saves).
+    private func changed(_ c: ChannelRec?) -> Bool {
+        guard let c, loaded else { return false }
+        return nameText != c.name || aboutText != c.about
+    }
+    private func saveInfo() {
+        let c = store.channel(channelId)
+        guard changed(c), !nameText.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let n = nameText, d = aboutText
+        Task { await ChannelCreator.update(channelId) { $0.name = n; $0.about = d } }
+    }
+
     var body: some View {
         let c = store.channel(channelId)
         let o = ChannelCreator.own(channelId)
+        let room = c?.isRoom == true
+        let hasPicture = ChannelPictures.image(c) != nil
         VStack(spacing: 0) {
-            PageHeader(title: c?.isRoom == true ? "Room settings" : "Channel settings")
+            HStack(spacing: 0) {
+                Button { saveInfo(); dismiss() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
+                }
+                .accessibilityIdentifier("back")
+                Text(LocalizedStringKey(room ? "Room settings" : "Channel settings")).font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
+                Spacer()
+                if changed(c) && !nameText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button { saveInfo() } label: {
+                        Image(systemName: "checkmark").font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.appAccent).frame(width: 48, height: 48)
+                    }
+                    .accessibilityIdentifier("saveInfo")
+                }
+            }
+            .padding(.horizontal, 4).padding(.vertical, 4)
             ScrollView {
                 VStack(spacing: 0) {
-                    ChannelAvatarView(channel: c, name: c?.name ?? "", size: 80)
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "camera.fill").font(.system(size: 12)).foregroundStyle(.white)
-                                .frame(width: 26, height: 26).background(Circle().fill(Palette.accentBlue))
-                        }
-                        .onTapGesture { pickingPicture = true }
-                        .padding(.top, 20)
+                    // Picture with the name beside it, the description below; a camera badge while
+                    // there is no picture, a tap on the picture shows it full screen.
                     InfoCard {
-                        textRow("Channel name", c?.name ?? "") { editing = "name" }
+                        HStack(spacing: 16) {
+                            ChannelAvatarView(channel: c, name: c?.name ?? "", size: 76)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if !hasPicture {
+                                        Image(systemName: "camera.fill").font(.system(size: 12)).foregroundStyle(.white)
+                                            .frame(width: 26, height: 26).background(Circle().fill(Palette.accentBlue))
+                                            .onTapGesture { pickingPicture = true }
+                                    }
+                                }
+                                .onTapGesture { if hasPicture { showPicture = true } else { pickingPicture = true } }
+                            UnderlinedTextField(text: $nameText, hint: room ? "Room name" : "Channel name", maxLength: 64, size: 19, accent: true, multiline: false)
+                        }
+                        .padding(16)
                         divider
-                        textRow("Description", (c?.about ?? "").isEmpty ? "Description (optional)" : (c?.about ?? "")) { editing = "about" }
-                        // The description in other languages, when posts are multilingual.
-                        if c?.multiLang == true {
-                            divider
-                            textRow("Other languages", (c?.aboutLangs ?? [:]).isEmpty ? String(localized: "None", bundle: AppLanguage.bundle) : String((c?.aboutLangs ?? [:]).count)) {
-                                aboutLangs = c?.aboutLangs ?? [:]; editingAboutLangs = true
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Description").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            UnderlinedTextField(text: $aboutText, hint: "Description (optional)", maxLength: 512, size: 16, accent: false, multiline: true)
+                            // Multilingual channel: the description in other languages, one line.
+                            if c?.multiLang == true {
+                                Button { aboutLangs = c?.aboutLangs ?? [:]; editingAboutLangs = true } label: {
+                                    HStack(spacing: 4) {
+                                        Text("Other languages").font(roboto(15)).foregroundStyle(Palette.appAccent)
+                                        Spacer()
+                                        Text((c?.aboutLangs ?? [:]).isEmpty ? String(localized: "None", bundle: AppLanguage.bundle) : String((c?.aboutLangs ?? [:]).count))
+                                            .font(roboto(15)).foregroundStyle(Palette.textMuted)
+                                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                                    }
+                                    .padding(.vertical, 6).padding(.top, 8).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
                     }
                     .padding(.top, 16)
-                    InfoSectionTitle(text: "Channel type")
-                    InfoCard {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Private").font(roboto(16)).foregroundStyle(Palette.textWhite)
-                            Text("Only people with a link can join the channel.").font(roboto(13)).foregroundStyle(Palette.textMuted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 18).padding(.vertical, 14)
-                    }
-                    InfoSectionTitle(text: "Posts")
-                    InfoCard {
-                        NavigationLink { ChannelDurationView(channelId: channelId) } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Post duration").font(roboto(13)).foregroundStyle(Palette.textMuted)
-                                Text(LocalizedStringKey(retentionLabel(c?.retention ?? 3))).font(roboto(16)).foregroundStyle(Palette.textWhite)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        divider
-                        toggle("Allow comments", nil, o?.commentsOpen ?? true) { on in Task { await ChannelCreator.setComments(channelId, open: on) } }
-                        divider
-                        link("Emoji reactions", (c?.reactionsOpen ?? true) ? "On" : "Off") { ChannelReactionsView(channelId: channelId) }
-                        divider
-                        toggle("Protect content", "Subscribers can no longer copy, save, share or forward posts. Screenshots are already blocked in COURA.", c?.protect ?? false) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.protect = on } }
-                        }
-                        divider
-                        toggle("Channel in several languages", "Each post and the channel description can have one version per language; each subscriber sees the one of their app.", c?.multiLang ?? false) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.multiLang = on } }
-                        }
-                        divider
-                        toggle("Sign administrators’ posts", "Each administrator’s posts show the name you gave them. Otherwise they appear as the channel’s.", c?.sign ?? false) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.sign = on } }
-                        }
-                    }
-                    InfoSectionTitle(text: "Subscribers")
-                    InfoCard {
-                        toggle("Approve new subscribers", "People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.", o?.approve ?? false) { on in
-                            Task { await ChannelCreator.setApproval(channelId, on: on) }
-                        }
-                        divider
-                        toggle("Allow subscribers to share the channel", "Subscribers can share the permanent link, with its QR code. Combined with approval, everyone can invite and you choose who comes in.", c?.share ?? false) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.share = on } }
-                        }
-                        divider
-                        toggle("Show the number of subscribers", "Subscribers see it under the channel name, and so does anyone opening a link to it.", c?.showSubs ?? false) { on in
-                            Task { await ChannelCreator.update(channelId) { $0.showSubs = on } }
-                        }
-                        divider
-                        link("Messages from subscribers", (c?.allowDm ?? true) ? "On" : "Off") { ChannelDmSettingsView(channelId: channelId) }
-                        divider
-                        link(c?.isRoom == true ? "Blocked participants" : "Blocked subscribers", "\((c?.blocked ?? []).count)") { ChannelBlockedView(channelId: channelId) }
-                    }
-                    // Not certified yet: the request goes to the COURA team, its text ready in the field.
-                    if !isCertifiedChannel(channelId) {
-                        InfoSectionTitle(text: "Certified channel")
+                    // A room: its picture, name and description only; the rest is fixed.
+                    if !room {
+                        InfoSectionTitle(text: "Channel type")
                         InfoCard {
-                            NavigationLink {
-                                TeamChatView(prefill: String(format: String(localized: "Hello, I would like my channel “%@” to be certified.", bundle: AppLanguage.bundle), c?.name ?? ""))
-                            } label: {
-                                HStack {
-                                    Text("Request certification").font(roboto(16)).foregroundStyle(Palette.textWhite)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Private").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                Text("Only people with a link can join the channel.").font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.vertical, 14)
+                        }
+                        InfoSectionTitle(text: "Posts")
+                        InfoCard {
+                            toggle("Channel in several languages", "Each post and the channel description can have one version per language; each subscriber sees the one of their app.", c?.multiLang ?? false) { on in
+                                Task { await ChannelCreator.update(channelId) { $0.multiLang = on } }
+                            }
+                            divider
+                            link("Post duration", retentionLabel(c?.retention ?? 3)) { ChannelDurationView(channelId: channelId) }
+                        }
+                        InfoSectionTitle(text: "Comments")
+                        InfoCard {
+                            toggle("Allow comments", nil, o?.commentsOpen ?? true) { on in Task { await ChannelCreator.setComments(channelId, open: on) } }
+                            divider
+                            link("Allow emoji reactions", (c?.reactionsOpen ?? true) ? "On" : "Off") { ChannelReactionsView(channelId: channelId) }
+                        }
+                        InfoSectionTitle(text: "Subscribers")
+                        InfoCard {
+                            toggle("Approve new subscribers", "People who open a link first ask to join, and read only once you accept them. Current subscribers are not affected.", o?.approve ?? false) { on in
+                                Task { await ChannelCreator.setApproval(channelId, on: on) }
+                            }
+                            divider
+                            toggle("Allow subscribers to share the channel", "Subscribers can share the permanent link, with its QR code. Combined with approval, everyone can invite and you choose who comes in.", c?.share ?? false) { on in
+                                Task { await ChannelCreator.update(channelId) { $0.share = on } }
+                            }
+                            divider
+                            toggle("Show the number of subscribers", "Subscribers see it under the channel name, and so does anyone opening a link to it.", c?.showSubs ?? false) { on in
+                                Task { await ChannelCreator.update(channelId) { $0.showSubs = on } }
+                            }
+                            divider
+                            link("Allow subscribers’ messages", (c?.allowDm ?? true) ? "On" : "Off") { ChannelDmSettingsView(channelId: channelId) }
+                        }
+                        // The administrators themselves, then how their posts show.
+                        InfoSectionTitle(text: "Administrators")
+                        InfoCard {
+                            link("Administrators", "\((c?.admins ?? []).filter { $0.until == nil }.count)") { ChannelAdminsView(channelId: channelId) }
+                            divider
+                            toggle("Sign administrators’ posts", "Each administrator’s posts show the name you gave them. Otherwise they appear as the channel’s.", c?.sign ?? false) { on in
+                                Task { await ChannelCreator.update(channelId) { $0.sign = on } }
+                            }
+                        }
+                        InfoSectionTitle(text: "Content")
+                        InfoCard {
+                            toggle("Protect content", "Subscribers can no longer copy, save, share or forward posts. Screenshots are already blocked in COURA.", c?.protect ?? false) { on in
+                                Task { await ChannelCreator.update(channelId) { $0.protect = on } }
+                            }
+                        }
+                        // Not certified yet: the request goes to the COURA team, its text ready in the field.
+                        if !isCertifiedChannel(channelId) {
+                            InfoSectionTitle(text: "Certified channel")
+                            InfoCard {
+                                NavigationLink {
+                                    TeamChatView(prefill: String(format: String(localized: "Hello, I would like my channel “%@” to be certified.", bundle: AppLanguage.bundle), c?.name ?? ""))
+                                } label: {
+                                    HStack {
+                                        Text("Request certification").font(roboto(16)).foregroundStyle(Palette.textWhite)
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
+                                    }
+                                    .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
                                 }
-                                .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            Text(withCertificationLink(String(localized: "To get the certified channel badge. Your request goes to the COURA team. More details at courachat.org.", bundle: AppLanguage.bundle)))
+                                .font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 6)
                         }
-                        Text(withCertificationLink(String(localized: "To get the certified channel badge. Your request goes to the COURA team. More details at courachat.org.", bundle: AppLanguage.bundle)))
-                            .font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(3)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 6)
-                    }
-                    InfoSectionTitle(text: "Administrators")
-                    InfoCard {
-                        NavigationLink { ChannelAdminsView(channelId: channelId) } label: {
-                            HStack {
-                                Text("Administrators").font(roboto(16)).foregroundStyle(Palette.textWhite)
-                                Spacer()
-                                Text("\((c?.admins ?? []).filter { $0.until == nil }.count)").font(roboto(14)).foregroundStyle(Palette.textMuted)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
-                            }
-                            .padding(.horizontal, 18).padding(.vertical, 14)
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.bottom, 32)
+                .padding(.bottom, 28)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onAppear {
+            if !loaded, let c { nameText = c.name; aboutText = c.about; loaded = true }
+        }
+        .fullScreenCover(isPresented: $showPicture) {
+            if let img = ChannelPictures.image(c) {
+                ProfilePhotoFullscreen(image: img, title: room ? "Room settings" : "Channel settings", onDismiss: { showPicture = false })
             }
         }
         .background(Palette.infoPage.ignoresSafeArea())
@@ -447,7 +497,7 @@ struct ChannelSettingsView: View {
         switch code { case 5: return "24 hours"; case 4: return "7 days"; case 1: return "30 days"; case 2: return "6 months"; case 3: return "1 year"; default: return "As long as possible" }
     }
 
-    private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 18) }
+    private var divider: some View { Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 0.5).padding(.leading, 16) }
 
     private func textRow(_ title: LocalizedStringKey, _ value: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -466,10 +516,10 @@ struct ChannelSettingsView: View {
             HStack {
                 Text(title).font(roboto(16)).foregroundStyle(Palette.textWhite)
                 Spacer()
-                Text(LocalizedStringKey(value)).font(roboto(14)).foregroundStyle(Palette.textMuted)
+                Text(LocalizedStringKey(value)).font(roboto(15)).foregroundStyle(Palette.textMuted)
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.textMuted)
             }
-            .padding(.horizontal, 18).padding(.vertical, 14).contentShape(Rectangle())
+            .padding(.horizontal, 16).padding(.vertical, 14).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -478,12 +528,14 @@ struct ChannelSettingsView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(roboto(16)).foregroundStyle(Palette.textWhite)
-                if let note { Text(note).font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(2) }
+                if let note { Text(note).font(roboto(13)).foregroundStyle(Palette.textMuted).lineSpacing(3) }
             }
-            Spacer()
+            Spacer(minLength: 12)
             CouraSwitch(isOn: Binding(get: { on }, set: set))
         }
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .contentShape(Rectangle())
+        .onTapGesture { set(!on) }
     }
 }
 
@@ -986,6 +1038,30 @@ struct AboutLanguagesSheet: View {
             .navigationTitle(String(localized: "Other languages", bundle: AppLanguage.bundle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button { dismiss() } label: { Text("OK") } } }
+        }
+    }
+}
+
+// Android UnderlinedField: plain text on a line, the line in the accent color for the name or while
+// typing; the hint while empty; a capital at the start of each sentence.
+struct UnderlinedTextField: View {
+    @Binding var text: String
+    let hint: LocalizedStringKey
+    let maxLength: Int
+    let size: CGFloat
+    let accent: Bool
+    let multiline: Bool
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("", text: $text, prompt: Text(hint).foregroundColor(Palette.textMuted), axis: multiline ? .vertical : .horizontal)
+                .font(roboto(size)).foregroundStyle(Palette.textWhite).tint(Palette.appAccent)
+                .lineLimit(multiline ? 1...8 : 1...1)
+                .textInputAutocapitalization(.sentences)
+                .focused($focused)
+                .padding(.vertical, 6)
+                .onChange(of: text) { _, v in if v.count > maxLength { text = String(v.prefix(maxLength)) } }
+            Rectangle().fill(accent || focused ? Palette.appAccent : Palette.textMuted.opacity(0.6)).frame(height: accent || focused ? 2 : 1)
         }
     }
 }
