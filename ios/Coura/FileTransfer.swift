@@ -246,6 +246,13 @@ enum FileTransfer {
         return out
     }
 
+    // The phone's copies of messages' files go with them (Android deleteAssociatedFiles): a deleted,
+    // cleared or disappeared photo or voice message must not stay on the phone. Each message has its
+    // own copy (a forward makes a new one), so nothing else points at it.
+    static func dropFiles<S: Sequence>(_ files: S) where S.Element == Attachment? {
+        for f in files { if let n = f?.local { remove(n) } }
+    }
+
     // A kept file removed: its sealed copy and its open one.
     static func remove(_ localName: String) {
         let stored = storedURL(localName)

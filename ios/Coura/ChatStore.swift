@@ -157,6 +157,7 @@ final class ChatStore: ObservableObject {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
         let old = conversations[i].messages[j]
+        FileTransfer.dropFiles([old.file])
         conversations[i].messages[j] = Message(id: "deleted-" + id, text: "", ts: old.ts, sent: false, status: "delivered",
                                                expiresAt: old.expiresAt, trace: true)
         save()
@@ -165,6 +166,7 @@ final class ChatStore: ObservableObject {
 
     func deleteMessages(_ ids: Set<String>, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        FileTransfer.dropFiles(conversations[i].messages.filter { ids.contains($0.id) }.map { $0.file })
         conversations[i].messages.removeAll { ids.contains($0.id) }
         save()
         Notifier.shared.forget(peer, ids: ids, space: spaceId)
@@ -282,6 +284,7 @@ final class ChatStore: ObservableObject {
     func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) -> Bool {
         var changed = false
         for i in conversations.indices where conversations[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
+            FileTransfer.dropFiles(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
             conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
             changed = true
         }
@@ -315,6 +318,7 @@ final class ChatStore: ObservableObject {
     // The messages go, the conversation stays (Android clearConversation).
     func clear(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
+        FileTransfer.dropFiles(conversations[i].messages.map { $0.file })
         conversations[i].messages = []
         conversations[i].unread = 0
         save()
@@ -326,12 +330,16 @@ final class ChatStore: ObservableObject {
     func delete(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
         Notifier.shared.clear(peer, space: spaceId)
+        FileTransfer.dropFiles(conversations[i].messages.map { $0.file })
+        Drafts.shared.set("", for: peer)
         if conversations[i].name != peer {
             conversations[i].messages = []
             conversations[i].unread = 0
             conversations[i].started = false
             conversations[i].muted = nil
             conversations[i].pinned = nil
+            // A new conversation later follows Settings → Chats again (Android: the row is deleted).
+            conversations[i].ttl = nil
         } else {
             conversations.remove(at: i)
         }

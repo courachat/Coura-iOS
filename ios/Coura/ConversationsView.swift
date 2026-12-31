@@ -41,7 +41,12 @@ struct MainView: View {
                     }
                 } else if tab == "contacts" && !contactSelected.isEmpty {
                     SelectionHeader(count: contactSelected.count, onClose: { contactSelected = [] }) {
-                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") { confirmContactDelete = true }
+                        BarIcon(asset: "ic_delete_trash", id: "sel-delete") {
+                            // A link contact goes with its conversation and session, for good: asked
+                            // first. An ID contact goes at once (Android).
+                            if contactSelected.contains(where: { LinkEngine.isLink($0) }) { confirmContactDelete = true }
+                            else { for id in contactSelected { chats.deleteContact(id) }; contactSelected = [] }
+                        }
                     }
                 } else {
                     AppHeader(showSearch: tab != "coura", onSearch: { searching.toggle(); if !searching { query = "" } }, onMenu: { showMenu = true }, onProfile: { path.append(.profile) },
@@ -87,6 +92,8 @@ struct MainView: View {
                     // Opening the Calls tab clears its badge (Android markAllMissedCallsSeen).
                     if $0 == "calls" { callLog.markMissedSeen() }
                     convSelected = []; contactSelected = []; callSelected = []
+                    // A new tab starts without the search (Android).
+                    searching = false; query = ""
                 }
             }
             .background(Palette.bgDark.ignoresSafeArea())
@@ -316,7 +323,7 @@ struct AppHeader: View {
                 ProfileAvatar(id: account.couraId ?? "", name: account.displayName, size: 36, photoKey: ProfilePhotos.myKey)
                     .padding(.leading, 4)
                     .onTapGesture(perform: onProfile)
-                    .onLongPressGesture(minimumDuration: 0.5) { enterDisguise() }
+                    .onLongPressGesture(minimumDuration: 0.5) { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); enterDisguise() }
                     .accessibilityIdentifier("headerAvatar")
             } else {
                 Text("COURA")
@@ -342,9 +349,10 @@ struct AppHeader: View {
                         Image(uiImage: img).resizable().scaledToFill().frame(width: 28, height: 28).clipShape(Circle())
                     } else {
                         Circle().stroke(Palette.textWhite.opacity(0.55), lineWidth: 1.5)
+                        // Same visual weight as the icons beside it (Android MyHeaderAvatar subtle).
                         Text(profileInitials(name: account.displayName, id: account.couraId ?? ""))
-                            .font(roboto(28 / 2.4, .bold))
-                            .foregroundStyle(Palette.textWhite)
+                            .font(roboto(28 * 0.36, .semibold))
+                            .foregroundStyle(Palette.textWhite.opacity(0.85))
                     }
                 }
                 .frame(width: 28, height: 28)
@@ -377,10 +385,11 @@ struct TorBadge: View {
                 .frame(width: 22, height: 22)
                 .foregroundStyle(failed ? Palette.danger : Palette.textMuted)
                 .opacity(starting && dim ? 0.35 : 1)
-                .frame(width: 40, height: 44)
-                .contentShape(Rectangle())
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
                 .onTapGesture(perform: onTap)
-                .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true } }
+                .padding(.leading, 6)
+                .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true } }
                 .accessibilityLabel(Text(tor.label))
                 .accessibilityIdentifier("torBadge")
         }
@@ -806,7 +815,7 @@ struct BottomNav: View {
                             Text(count > 99 ? "99+" : "\(count)")
                                 .font(roboto(10, .bold)).foregroundStyle(.white)
                                 .padding(.horizontal, count > 9 ? 4 : 5).padding(.vertical, 1)
-                                .background(Capsule().fill(t.id == "calls" ? Palette.danger : Palette.accentBlue))
+                                .background(Capsule().fill(t.id == "calls" ? Color(hex: 0xef4444) : Palette.accentBlue))
                                 .offset(x: 6, y: -4)
                         }
                     }
@@ -867,9 +876,9 @@ struct SearchPill: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Color(hex: 0x6b8aaa))
+            Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(Color(hex: 0x6b8aaa))
             TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Palette.textMuted.opacity(0.6)))
-                .font(roboto(13)).foregroundStyle(Palette.textWhite).focused($focused)
+                .font(roboto(13)).foregroundStyle(Palette.textWhite).tint(Palette.textWhite).focused($focused)
                 .accessibilityIdentifier("searchField")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)

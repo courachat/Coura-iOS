@@ -78,7 +78,14 @@ final class CallLinkSignals: ObservableObject {
         }
         if let code = CouraLink.strip(raw, type: "add") {
             let id = code.split(separator: "/").first.map(String.init)?.uppercased() ?? ""
-            if Messenger.pinFromCode(code) == false { Toast.shared.show("⚠ Invalid link"); return }
+            // My own ID: nothing opens (Android qr_own_code).
+            if !id.isEmpty, id == GroupCallEngine.shared.identity?.id {
+                Toast.shared.show(String(localized: "⚠ This is your own QR code, not a contact's", bundle: AppLanguage.bundle)); return
+            }
+            // The key does not match the ID (Android link_bad_format).
+            if Messenger.pinFromCode(code) == false {
+                Toast.shared.show(String(localized: "✗ Invalid format (e.g. KP9-RUJ-RWW)", bundle: AppLanguage.bundle)); return
+            }
             if !id.isEmpty { openChat = id }
             return
         }
@@ -94,6 +101,8 @@ final class CallLinkSignals: ObservableObject {
     }
 
     private func openCall(_ raw: String) {
+        // Tor: call links are blocked too, before anything is asked or sent (Android).
+        if TorService.enabled { Toast.shared.show(String(localized: "🧅 Calls unavailable with Tor, to keep your IP hidden", bundle: AppLanguage.bundle)); return }
         guard let d = DecodedCallLink(raw) else { Toast.shared.show(String(localized: "Invalid call link", bundle: AppLanguage.bundle)); return }
         let me = GroupCallEngine.shared.identity?.id
         if d.hostAlias != me {

@@ -125,6 +125,7 @@ final class GroupStore: ObservableObject {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
         let old = groups[i].messages[j]
+        FileTransfer.dropFiles([old.file])
         groups[i].messages[j] = Message(id: "deleted-" + mid, senderId: old.senderId, text: "", ts: old.ts, sent: false, status: "delivered",
                                         expiresAt: old.expiresAt, trace: true)
         save()
@@ -132,6 +133,7 @@ final class GroupStore: ObservableObject {
 
     func deleteMessages(_ ids: Set<String>, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        FileTransfer.dropFiles(groups[i].messages.filter { ids.contains($0.id) }.map { $0.file })
         groups[i].messages.removeAll { ids.contains($0.id) }
         save()
         Notifier.shared.forget(id, ids: ids, space: spaceId)
@@ -235,6 +237,7 @@ final class GroupStore: ObservableObject {
 
     func clear(_ id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        FileTransfer.dropFiles(groups[i].messages.map { $0.file })
         groups[i].messages = []
         groups[i].unread = 0
         save()
@@ -290,7 +293,9 @@ final class GroupStore: ObservableObject {
     }
 
     func delete(_ id: String) {
+        FileTransfer.dropFiles(groups.first { $0.id == id }?.messages.map { $0.file } ?? [])
         groups.removeAll { $0.id == id }
+        Drafts.shared.set("", for: id)
         Notifier.shared.clear(id, space: spaceId)
         var gone = AccountSpace.current.defaults.stringArray(forKey: Self.goneKey) ?? []
         if !gone.contains(id) { gone.append(id); AccountSpace.current.defaults.set(Array(gone.suffix(500)), forKey: Self.goneKey) }

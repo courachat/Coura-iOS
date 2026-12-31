@@ -28,6 +28,7 @@ extension GroupStore {
     func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) {
         var changed = false
         for i in groups.indices where groups[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
+            FileTransfer.dropFiles(groups[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
             groups[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
             changed = true
         }
