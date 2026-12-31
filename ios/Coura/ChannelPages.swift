@@ -631,49 +631,68 @@ struct ChannelShareView: View {
         VStack(spacing: 0) {
             PageHeader(title: c?.isRoom == true ? "Share room" : "Share channel")
             ScrollView {
-                VStack(spacing: 14) {
-                    QrBox(link: link)
-                    Text("Permanent link").font(roboto(12)).foregroundStyle(Palette.textMuted)
-                    // Share (other apps), forward inside COURA, or copy: three alike (Android ShareLinkTile).
-                    HStack(spacing: 10) {
-                        shareTile("coura_share", "Share") { if let link { items = [link] } }
-                        shareTile("ic_forward", "Forward") { if link != nil { forwarding = true } }
-                        shareTile("coura_copy", "Copy") { if let link { UIPasteboard.general.string = link; Toast.shared.show("Link copied!") } }
-                    }
-                    .padding(.horizontal, 20)
-                    Text(ChannelCreator.isMine(channelId) ? "Anyone who gets this link can join the channel. If it spreads too far, change it."
-                                                          : "Anyone who gets this link can join the channel. If it spreads too far, the creator can change it.")
-                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center)
-                    if ChannelCreator.isMine(channelId) {
-                        Button { confirmChange = true } label: { Text("Change link").font(roboto(14, .semibold)).foregroundStyle(Palette.danger) }
-                    }
-                    if ChannelCreator.isMine(channelId) || c?.iAmAdmin == true {
+                VStack(spacing: 0) {
+                    let room = c?.isRoom == true
+                    let mine = ChannelCreator.isMine(channelId)
+                    Text(c?.name ?? "").font(roboto(18, .bold)).foregroundStyle(Palette.textWhite).multilineTextAlignment(.center)
+                    // Only the creator changes the link; an administrator is told who can.
+                    Text(LocalizedStringKey(room ? "Anyone who gets this link can join the room. If it spreads too far, change it."
+                         : mine ? "Anyone who gets this link can join the channel. If it spreads too far, change it."
+                         : "Anyone who gets this link can join the channel. If it spreads too far, the creator can change it."))
+                        .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(5)
+                        .padding(.top, 6)
+                    if link != nil {
+                        QrBox(link: link).frame(width: 210).padding(.top, 20)
+                        Text("Permanent link").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 10)
+                        // Share (other apps), forward inside COURA, or copy: three alike (Android ShareLinkTile).
                         HStack(spacing: 10) {
-                            Button { newLink("timed", Int64(TrustedClock.now) + 86_400) } label: {
-                                Text("New 24 h link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
-                            }
-                            Spacer()
-                            Button { newLink("single", 0) } label: {
-                                Text("New single-use link").font(roboto(13, .semibold)).foregroundStyle(Palette.appAccent)
-                            }
+                            shareTile("coura_share", "Share") { if let link { items = [link] } }
+                            shareTile("ic_forward", "Forward") { if link != nil { forwarding = true } }
+                            shareTile("coura_copy", "Copy") { if let link { UIPasteboard.general.string = link; Toast.shared.show("Link copied") } }
                         }
+                        .padding(.top, 14).padding(.bottom, 24)
+                        if mine {
+                            Button { confirmChange = true } label: {
+                                Text("Change link").font(roboto(14, .medium)).foregroundStyle(Palette.danger).padding(.vertical, 10)
+                            }
+                            .padding(.bottom, 8)
+                        }
+                    } else {
+                        QrBox(link: nil).frame(width: 210).padding(.top, 20).padding(.bottom, 24)
                     }
-                    if ChannelCreator.isMine(channelId) {
+                    // Temporary links: the creator and administrators only.
+                    if mine || c?.iAmAdmin == true {
+                        Divider().overlay(Palette.border).padding(.bottom, 8)
+                        Button { newLink("timed", Int64(TrustedClock.now) + 86_400) } label: {
+                            Text("New 24 h link").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Button { newLink("single", 0) } label: {
+                            Text("New single-use link").font(roboto(14, .medium)).foregroundStyle(Palette.appAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 10).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if mine {
                         let now = Int64(TrustedClock.now)
                         let active = links.filter { !$0.closed && $0.kind != "permanent" && ($0.expiresAt == 0 || $0.expiresAt > now) && $0.usedBy == nil }
                         if !active.isEmpty {
-                            Text("Active links").font(roboto(13, .bold)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Active links").font(roboto(13, .semibold)).foregroundStyle(Palette.textMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12)
                             ForEach(active, id: \.invitePk) { l in
-                                HStack {
+                                HStack(spacing: 0) {
                                     Text(l.kind == "timed" ? "Link valid 24 h" : "Single-use link").font(roboto(14)).foregroundStyle(Palette.textWhite)
                                     Spacer()
-                                    Button { if let s = ChannelCreator.linkString(channelId, l) { items = [s] } } label: { Image(systemName: "square.and.arrow.up").foregroundStyle(Palette.textWhite) }
-                                    Button { Task { _ = await ChannelCreator.closeLink(channelId, invitePk: l.invitePk); load() } } label: {
-                                        Text("Close").font(roboto(13, .semibold)).foregroundStyle(Palette.danger)
+                                    Button { if let s = ChannelCreator.linkString(channelId, l) { items = [s] } } label: {
+                                        Image("coura_share").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                                            .foregroundStyle(Palette.textWhite).frame(width: 44, height: 44)
                                     }
-                                    .padding(.leading, 12)
+                                    Button { Task { _ = await ChannelCreator.closeLink(channelId, invitePk: l.invitePk); load() } } label: {
+                                        Text("Close").font(roboto(14, .medium)).foregroundStyle(Palette.danger).padding(.horizontal, 8).frame(height: 44)
+                                    }
                                 }
-                                .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Palette.bgDark2))
+                                .padding(.vertical, 4)
                             }
                         }
                     }
@@ -693,8 +712,10 @@ struct ChannelShareView: View {
         .id(refresh)
         .overlay {
             if confirmChange {
-                DeleteConfirmDialog(title: "Change link", message: "The current link will stop working. Current subscribers keep their access.",
-                                    confirmLabel: "Change link", onCancel: { confirmChange = false }) {
+                DeleteConfirmDialog(title: "Change link",
+                                    message: store.channel(channelId)?.isRoom == true ? "The current link will stop working. Current participants keep their access."
+                                                                                      : "The current link will stop working. Current subscribers keep their access.",
+                                    confirmLabel: "Confirm", onCancel: { confirmChange = false }) {
                     confirmChange = false
                     guard let p = ChannelCreator.own(channelId)?.links.last(where: { $0.kind == "permanent" && !$0.closed }) else { return }
                     Task { _ = await ChannelCreator.closeLink(channelId, invitePk: p.invitePk, replace: true); load(); refresh += 1 }
