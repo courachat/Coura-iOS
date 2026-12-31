@@ -656,8 +656,10 @@ struct MediaBubble: View {
             .frame(width: cell?.width ?? width, height: cell?.height ?? width * ratio)
             .clipped()
             .overlay { if file.kind == "video" && thumb != nil && !uploading {
-                Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: 36, height: 36).foregroundStyle(.white)
-                    .frame(width: 52, height: 52).background(Circle().fill(.black.opacity(0.45)))
+                // Smaller in an album's cell (Android 36 dp there).
+                let big = cell == nil
+                Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: big ? 36 : 28, height: big ? 36 : 28).foregroundStyle(.white)
+                    .frame(width: big ? 52 : 36, height: big ? 52 : 36).background(Circle().fill(.black.opacity(big ? 0.45 : 0.38)))
             } }
             .overlay { if uploading {
                 ZStack {
@@ -716,11 +718,20 @@ struct MediaGridBubble: View {
     @ObservedObject private var downloads = MediaDownloads.shared
     // In a channel post: its own time and text show under it.
     var showMeta = true
-    private let w: CGFloat = 250, gap: CGFloat = 2
+    @AppStorage(BubbleShape.key) private var shapeId = "classic"
+    @Environment(\.chatBubbleColor) private var bubbleColor
+    private let gap: CGFloat = 2
     var body: some View {
+        // The album's caption: the last one written (Android gridCaption); with one, the album and
+        // its caption sit in a bubble of their side, as a captioned photo.
+        let caption = msgs.last(where: { !$0.text.isEmpty })?.text ?? ""
+        let boxed = showMeta && !caption.isEmpty
+        let w: CGFloat = showMeta ? (boxed ? 242 : 248) : 250
         let half = (w - gap) / 2
-        let last = msgs.last!
-        let caption = msgs.first(where: { !$0.text.isEmpty })?.text ?? ""
+        let first = msgs.first!
+        let sent = first.sent
+        let fill = sent ? (bubbleColor ?? Palette.bubbleSent) : Palette.bubbleReceived
+        let corner = gridCorner(shapeId)
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
                 Group {
@@ -735,25 +746,38 @@ struct MediaGridBubble: View {
                         }
                     }
                 }
-                if showMeta {
+                // The time of the first, over the pictures in a dark pill when there is no caption.
+                if showMeta && !boxed {
                     HStack(spacing: 2) {
-                        Text(messageTime(last.ts)).font(roboto(11))
-                        if last.sent { Tick(status: last.status) }
+                        Text(messageTime(first.ts)).font(roboto(11))
+                        if sent { Tick(status: first.status) }
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(.black.opacity(0.4)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.5)))
                     .padding(6)
                 }
             }
             .overlay { downloadAll }
             .overlay { sendStatus }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            if showMeta && !caption.isEmpty {
-                Text(caption).font(roboto(14)).foregroundStyle(last.sent ? .white : Palette.textWhite).padding(.horizontal, 8).padding(.vertical, 6)
+            .clipShape(RoundedRectangle(cornerRadius: showMeta ? corner : 10))
+            // A thin edge of the bubble's colour around the pictures (Android 1.5 dp border).
+            .overlay { if showMeta { RoundedRectangle(cornerRadius: corner).stroke(fill, lineWidth: 1.5) } }
+            if boxed {
+                HStack(alignment: .bottom, spacing: 6) {
+                    Text(linkified(caption, sent: sent)).font(roboto(15)).foregroundStyle(sent ? .white : Palette.textWhite).tint(linkGreen)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 2) {
+                        Text(messageTime(first.ts)).font(roboto(11)).foregroundStyle(sent ? Color.white.opacity(0.7) : Palette.textMuted)
+                        if sent { Tick(status: first.status) }
+                    }
+                }
+                .padding(.horizontal, 5).padding(.vertical, 2).padding(.top, 4)
             }
         }
-        .frame(width: w)
+        .padding(boxed ? 3 : 0)
+        .background { if boxed { BubbleShape.shape(shapeId, sent: sent).fill(fill) } }
+        .frame(width: boxed ? w + 6 : w)
     }
 
     // My album going out (Android GridSendStatus): files sent / total with a ring for the bytes, the
@@ -829,8 +853,8 @@ struct MediaGridBubble: View {
                 .overlay {
                     if more > 0 {
                         ZStack {
-                            Color.black.opacity(0.5)
-                            Text("+\(more)").font(roboto(26, .bold)).foregroundStyle(.white)
+                            Color.black.opacity(0.6)
+                            Text("+\(more)").font(roboto(20, .bold)).foregroundStyle(.white)
                         }
                         .allowsHitTesting(false)
                     }

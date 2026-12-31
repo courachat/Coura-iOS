@@ -28,6 +28,11 @@ enum BubbleShape {
     }
 }
 
+// Photo/video grids: same family, no side-specific corner and never a tail (Android gridShape).
+func gridCorner(_ id: String) -> CGFloat {
+    switch id { case "rounded": return 18; case "sober": return 4; case "tail": return 12; default: return 10 }
+}
+
 // The tail: from the bubble's square top corner, a point out to the side with a softened tip, its
 // lower edge curving back into the bubble (Android bubbleTail). Drawn just outside the bubble.
 struct BubbleTail: Shape {

@@ -983,7 +983,10 @@ struct MessageBubble: View {
                     // Nothing readable: Android's encrypted_placeholder.
                     FoldedText(text: message.text.isEmpty ? AttributedString(String(localized: "🔒 Encrypted", bundle: AppLanguage.bundle)) : linkified(message.text, sent: message.sent), key: message.text,
                                font: roboto(MessageFontSize.size(settings.messageFontSize)),
-                               color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue)
+                               color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue,
+                               lineSpacing: MessageFontSize.size(settings.messageFontSize) * 0.43)
+                        // Android's 1.6× line height also leaves room above the first line.
+                        .padding(.vertical, MessageFontSize.size(settings.messageFontSize) * 0.2)
                     // The rest of a long text, from a server the sender chose: on a tap.
                     if message.longRef != nil {
                         Button { LongTexts.shared.resolve(message.id, tapped: true) } label: {
@@ -997,19 +1000,21 @@ struct MessageBubble: View {
                     }
                     if let p = message.preview { LinkPreviewCard(preview: p, sent: message.sent).padding(.horizontal, -2).padding(.top, 4) }
                 }
-                HStack(spacing: 4) {
-                    // "edited" before the time once its author changed the text.
-                    if pinnedMark { pinGlyph(11).foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted) }
-                    if message.editedAt != nil {
-                        Text("edited").font(roboto(12)).padding(.trailing, 4)
-                            .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
+                // "📌 edited  10:32" then the tick, close to the bubble's corner (Android time row).
+                HStack(spacing: 2) {
+                    Group {
+                        if pinnedMark { pinGlyph(11).padding(.trailing, 2) }
+                        if message.editedAt != nil {
+                            Text("edited").font(roboto(11)).padding(.trailing, 6)
+                        }
+                        Text(messageTime(message.ts)).font(roboto(11))
                     }
-                    Text(messageTime(message.ts)).font(roboto(12))
-                        .foregroundStyle(message.sent ? Color.white.opacity(0.75) : Palette.textMuted)
+                    .foregroundStyle((message.sent ? Color.white : Palette.textWhite).opacity(0.55))
                     if message.sent { Tick(status: message.status) }
                 }
+                .padding(.trailing, -5).padding(.bottom, -4)
             }
-            .padding(.horizontal, 12).padding(.vertical, 7)
+            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 7)
             }
             }
             // Appearance > Bubble shape; the pointed style's tail only on the first bubble of a run.
@@ -1103,8 +1108,12 @@ struct Tick: View {
         case "seen":
             Image("ic_ticks_double").renderingMode(.template).resizable().frame(width: 16, height: 11)
                 .foregroundStyle(seenColor)
-        case "sending", "error":
-            Image(systemName: "clock").font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.5))
+        // A message that never has receipts (an ephemeral room's).
+        case "none":
+            EmptyView()
+        // Not out yet, or waiting for a channel member's admission: a clock, never a tick.
+        case "sending", "error", "queued":
+            Image(systemName: "clock").resizable().frame(width: 13, height: 13).foregroundStyle(Color.white.opacity(0.5))
         case "delivered":
             Image("ic_ticks_double").renderingMode(.template).resizable().frame(width: 16, height: 11)
                 .foregroundStyle(Color.white.opacity(0.7))

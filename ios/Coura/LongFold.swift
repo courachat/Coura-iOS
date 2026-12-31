@@ -17,6 +17,8 @@ struct FoldedText: View {
     let font: Font
     let color: Color
     var moreColor: Color = Palette.accentBlue
+    // Extra space between lines (a conversation's text: Android lineHeight 1.6× its size).
+    var lineSpacing: CGFloat = 0
     static let lines = 20
     @ObservedObject private var expanded = ExpandedTexts.shared
     @State private var fullHeight: CGFloat = 0
@@ -27,18 +29,18 @@ struct FoldedText: View {
 
     var body: some View {
         if !mayBeLong {
-            Text(text).font(font).foregroundStyle(color).tint(linkGreen).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(font).foregroundStyle(color).tint(linkGreen).lineSpacing(lineSpacing).fixedSize(horizontal: false, vertical: true)
         } else {
             let open = expanded.open.contains(key)
             VStack(alignment: .leading, spacing: 2) {
-                Text(text).font(font).foregroundStyle(color).tint(linkGreen)
+                Text(text).font(font).foregroundStyle(color).tint(linkGreen).lineSpacing(lineSpacing)
                     .lineLimit(open ? nil : Self.lines)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { g in
                         Color.clear.onAppear { shownHeight = g.size.height }.onChange(of: g.size.height) { _, h in shownHeight = h }
                     })
                     .background(
-                        Text(text).font(font).fixedSize(horizontal: false, vertical: true).hidden()
+                        Text(text).font(font).lineSpacing(lineSpacing).fixedSize(horizontal: false, vertical: true).hidden()
                             .background(GeometryReader { g in
                                 Color.clear.onAppear { fullHeight = g.size.height }.onChange(of: g.size.height) { _, h in fullHeight = h }
                             }),
