@@ -56,10 +56,12 @@ struct ContactInfoView: View {
                     .padding(.top, 28)
                     Spacer().frame(height: 12)
 
-                    if fromContacts {
+                    // An ID contact from the Contacts tab: managing the contact. A link contact: its
+                    // own cards, the conversation's only from an open chat (Android hasConversation).
+                    if fromContacts && !LinkEngine.isLink(peerId) {
                         contactCards(name: name, blocked: blocked)
                     } else {
-                        chatCards(conv: conv, blocked: blocked)
+                        chatCards(conv: conv, blocked: blocked, hasConversation: !fromContacts)
                     }
                 }
                 .padding(.bottom, 28)
@@ -89,7 +91,7 @@ struct ContactInfoView: View {
                     onDeleted()
                 }, onCancel: { showLinkDelete = false })
             }
-            if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }) }
+            if showClear { ClearContentDialog(peerId: peerId, onClose: { showClear = false }, forMeDeletes: true) }
             if showBlock { BlockDialog(peerId: peerId, name: name, onClose: { showBlock = false }) }
             if showRename { ContactDialog(prefillId: peerId, existingName: name, onClose: { showRename = false }) }
         }
@@ -122,7 +124,7 @@ struct ContactInfoView: View {
     }
 
     @ViewBuilder
-    private func chatCards(conv: ChatStore.Conversation?, blocked: Bool) -> some View {
+    private func chatCards(conv: ChatStore.Conversation?, blocked: Bool, hasConversation: Bool = true) -> some View {
         let muted = conv?.isMuted ?? false
         Group {
                     // A link contact: how it appears here, and how I appear to it.
@@ -140,6 +142,7 @@ struct ContactInfoView: View {
                                 .accessibilityIdentifier("info-link-profile")
                         }
                     }
+                    if hasConversation {
                     InfoSectionTitle(text: "Chat")
                     InfoCard {
                         ActionRow(icon: muted ? "ic_bell_off" : "ic_bell", label: muted ? "Unmute" : "Mute") {
@@ -161,10 +164,13 @@ struct ContactInfoView: View {
                     InfoCard {
                         ActionRow(icon: "mo_gpp_good", label: "Verify security code") { showFingerprint = true }
                     }
+                    }
                     InfoSectionTitle(text: "Sensitive actions")
                     InfoCard {
-                        ActionRow(icon: "coura_trash_sweep", label: "Clear content", danger: true) { showClear = true }
-                        InfoRowDivider()
+                        if hasConversation {
+                            ActionRow(icon: "coura_trash_sweep", label: "Clear content", danger: true) { showClear = true }
+                            InfoRowDivider()
+                        }
                         ActionRow(icon: "mo_block", label: blocked ? "Unblock" : "Block", danger: true) { showBlock = true }
                         InfoRowDivider()
                         // From an open chat, only the conversation goes, never a saved contact.
@@ -260,6 +266,9 @@ struct ClearContentDialog: View {
     // info, Android only closes (kept as is).
     var onEveryone: () -> Void = {}
     var everyoneBold = false
+    // From the contact info, "Clear for me" takes the conversation out of the list too (Android
+    // ContactInfoScreen: deleteConversation), the contact staying saved.
+    var forMeDeletes = false
     @EnvironmentObject var chats: ChatStore
     @Environment(\.colorScheme) private var scheme
     var body: some View {
@@ -268,7 +277,7 @@ struct ClearContentDialog: View {
             VStack(spacing: 8) {
                 Text("Clear content?").font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite).padding(.bottom, 12)
                 Button {
-                    chats.clear(peerId)
+                    if forMeDeletes { chats.delete(peerId) } else { chats.clear(peerId) }
                     onClose()
                 } label: {
                     Text("Clear for me").font(roboto(13, .semibold)).foregroundStyle(Palette.textWhite)
