@@ -265,30 +265,71 @@ enum ChannelSocial {
     }
 }
 
-// The reactions under a post: each emoji with its count, mine highlighted; a tap changes mine.
-struct ChannelReactionRow: View {
+// Reactions inside a post (Android ReactionsRow): one chip per emoji used with its total (mine
+// highlighted; tapping it takes it back, another switches to it), then a button to add one from the
+// channel's set.
+struct PostReactionsRow: View {
     let channel: ChannelRec
     let post: ChannelPost
+    let canReact: Bool
     @ObservedObject var social = ChannelSocialStore.shared
+    @State private var picking = false
 
     var body: some View {
         let all = social.reactions(channel.id, post: post.id).filter { !$0.value.e.isEmpty }
         let mine = all[ChannelSocial.me(channel)]?.e
-        let counts = Dictionary(grouping: all.values, by: \.e).mapValues(\.count)
-        let order = ChannelSocial.reactions(channel).filter { counts[$0] != nil } + counts.keys.filter { !ChannelSocial.reactions(channel).contains($0) }.sorted()
-        if !order.isEmpty {
-            HStack(spacing: 6) {
-                ForEach(order, id: \.self) { e in
-                    HStack(spacing: 3) {
-                        Text(e).font(.system(size: 14))
-                        Text("\(counts[e] ?? 0)").font(roboto(12, .medium)).foregroundStyle(Palette.textWhite)
+        var counts: [String: Int] = [:]
+        for r in all.values { counts[r.e, default: 0] += 1 }
+        let offered = ChannelSocial.reactions(channel)
+        var order: [String] = []
+        for e in offered + Reactions.choices where counts[e] != nil && !order.contains(e) { order.append(e) }
+        for e in counts.keys.sorted() where !order.contains(e) { order.append(e) }
+        return FlowLayout(spacing: 6) {
+            ForEach(order, id: \.self) { e in
+                let isMine = e == mine
+                let n = counts[e] ?? 0
+                HStack(spacing: 4) {
+                    Text(e).font(.system(size: 14))
+                    Text(n >= 10000 ? "\(n / 1000)k" : "\(n)").font(roboto(12, .medium)).foregroundStyle(Palette.textWhite.opacity(0.85))
+                }
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 14).fill(isMine ? Palette.accentBlue.opacity(0.22) : Palette.textWhite.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.accentBlue.opacity(isMine ? 0.6 : 0), lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .onTapGesture {
+                    guard canReact, isMine || offered.contains(e) else { return }
+                    Task { await ChannelSocial.react(channel.id, post: post.id, emoji: isMine ? "" : e) }
+                }
+            }
+            if canReact {
+                Button { picking = true } label: {
+                    Image("mo_add_reaction").renderingMode(.template).resizable().frame(width: 18, height: 18)
+                        .foregroundStyle(Palette.textWhite.opacity(0.7))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.textWhite.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("addReaction")
+                // Rounded like the conversations' reaction bar; one line, at most 8.
+                .popover(isPresented: $picking) {
+                    HStack(spacing: 0) {
+                        ForEach(offered, id: \.self) { e in
+                            Text(e).font(.system(size: 24)).padding(.horizontal, 5).padding(.vertical, 8)
+                                .background(Circle().fill(e == mine ? Palette.accentBlue.opacity(0.22) : .clear))
+                                .onTapGesture {
+                                    picking = false
+                                    Task { await ChannelSocial.react(channel.id, post: post.id, emoji: e == mine ? "" : e) }
+                                }
+                        }
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(mine == e ? Palette.accentBlue.opacity(0.35) : Palette.surfaceBg2))
-                    .onTapGesture { Task { await ChannelSocial.react(channel.id, post: post.id, emoji: mine == e ? "" : e) } }
+                    .padding(.horizontal, 4)
+                    .background(RoundedRectangle(cornerRadius: 28).fill(Palette.dialogBg))
+                    .presentationCompactAdaptation(.popover)
+                    .presentationBackground(Palette.dialogBg)
                 }
             }
         }
+        .padding(.horizontal, 10).padding(.vertical, 6)
     }
 }
 

@@ -758,6 +758,9 @@ struct ChannelView: View {
     @State private var page: String?
     @State private var confirmClear = false
     @State private var confirmDelete = false
+    @EnvironmentObject var settings: AppSettings
+    // The post the pinned banner just led to, lit up for 2 s (Android highlightPost).
+    @State private var highlightPost: String?
 
     var body: some View {
         decorated(main)
@@ -949,25 +952,23 @@ struct ChannelView: View {
                 }
                 .accessibilityIdentifier("back")
                 ChannelAvatarView(channel: c, name: c?.name ?? "", size: 40)
-                    .onTapGesture { if mine { pickingPicture = true } }
                 VStack(alignment: .leading, spacing: 0) {
                     ChannelTitle(id: channelId, name: c?.name ?? "")
-                    if c?.joinState == "pending" {
-                        Text("Waiting for approval…").font(roboto(12)).foregroundStyle(Palette.textMuted)
+                    // Android: an imitation of COURA's name first, else the count (always for the
+                    // creator, for members when the creator shows it), else what the channel is.
+                    if isCouraImitation(channelId: channelId, name: c?.name ?? "") {
+                        UnofficialLabel(text: "Unofficial channel", size: 13)
                     } else if mine, let n = ChannelCreator.own(channelId)?.members.count {
-                        // The creator always sees the count (Android).
                         Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
-                            .font(roboto(12)).foregroundStyle(Palette.textMuted)
+                            .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                     } else if c?.showSubs == true, let n = c?.subscribers {
                         Text(n == 1 ? String(localized: "1 subscriber", bundle: AppLanguage.bundle) : String(localized: "\(n) subscribers", bundle: AppLanguage.bundle))
-                            .font(roboto(12)).foregroundStyle(Palette.textMuted)
-                    } else if isCouraImitation(channelId: channelId, name: c?.name ?? "") {
-                        UnofficialLabel(text: "Unofficial channel", size: 12)
+                            .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
                     } else {
-                        Text(channelLabel(channelId)).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(channelLabel(channelId)).font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1).minimumScaleFactor(0.7)
                     }
                 }
-                .padding(.leading, 12)
+                .padding(.leading, 10)
                 .contentShape(Rectangle())
                 .onTapGesture { showInfo = true }
                 .accessibilityIdentifier("channelTitle")
@@ -997,12 +998,10 @@ struct ChannelView: View {
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 10)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             }
-            Divider().overlay(Palette.border)
-            if mine { ChannelRequestsBanner(channelId: channelId) }
-            // Closed (Android ChannelScreens: closed first, then refused).
+            // Closed (Android ChannelScreens: closed first, then refused), then the requests banner.
             if c?.closedByMe == true {
                 Text("This channel was closed by its creator.").font(roboto(13)).foregroundStyle(Palette.textWhite)
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
@@ -1012,16 +1011,19 @@ struct ChannelView: View {
                     .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Palette.danger.opacity(0.15))
             }
+            if mine { ChannelRequestsBanner(channelId: channelId) }
             ScrollViewReader { proxy in
                 // Pinned posts: the current one; a tap goes to it.
                 let pinned = (c?.pinnedIds ?? []).compactMap { id in c?.posts.first { $0.id == id && !$0.deleted } }
                 if !pinned.isEmpty {
                     PinnedBanner(items: pinned.map { PinnedEntry(id: $0.id, text: $0.shownText, file: $0.shownText.isEmpty ? $0.files.first : nil) }, title: "Pinned post") { id in
                         withAnimation { proxy.scrollTo(id, anchor: .center) }
+                        highlightPost = id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if highlightPost == id { highlightPost = nil } }
                     }
                 }
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         let posts = (c?.posts ?? []).filter { !$0.deleted }
                         // Android's encryption notice at the top of the channel.
                         EncryptionBanner(text: "End-to-end encrypted channel. Only the people in this channel can read the posts. Every subscriber appears under a pseudonym: nobody, not even the creator, sees your COURA ID.")
@@ -1039,7 +1041,7 @@ struct ChannelView: View {
                             if let c { postBubble(p, c).id(p.id) }
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 28).padding(.vertical, 12)
                 }
                 .onAppear { if let last = c?.posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                 // The current result brought into view, its text marked (Android currentMatch).
@@ -1332,8 +1334,16 @@ struct ChannelView: View {
     @ViewBuilder
     private func postBubble(_ p: ChannelPost, _ c: ChannelRec) -> some View {
         let commentCount = social.comments(channelId, post: p.id).count
-        VStack(alignment: .leading, spacing: 4) {
-            VStack(alignment: .leading, spacing: 4) {
+        let showComments = ChannelSocial.canComment(c, p) || commentCount > 0
+        // Android canReact / showReactions: the chips and "+" inside the post, never under a poll.
+        let canReact = p.status == nil && (c.reactionsOpen ?? true) && c.closedByMe != true && (mine || c.joinState == "member")
+        let hasReactions = social.reactions(channelId, post: p.id).contains { !$0.value.e.isEmpty }
+        let showReactions = p.poll == nil && (canReact || hasReactions)
+        // As wide as its text, like a conversation bubble; with a bottom row, a poll or files, the whole feed width.
+        let wide = showComments || showReactions || p.poll != nil || !p.files.isEmpty
+        let size = MessageFontSize.size(settings.messageFontSize)
+        HStack(spacing: 0) {
+            PostColumn(wide: wide) {
                 if let spec = PollSpec.parse(json: p.poll) {
                     PollCard(spec: spec.localized(c.preferredLang ?? AppLanguage.locale.language.languageCode?.identifier), votes: polls.votes("ch:" + channelId, p.id), myId: ChannelSocial.me(c), isAuthor: (p.author ?? channelId) == ChannelSocial.me(c),
                              shuffleSeed: p.id + ChannelSocial.me(c),
@@ -1363,7 +1373,10 @@ struct ChannelView: View {
                         .buttonStyle(.plain)
                     }
                     if !p.text.isEmpty {
-                        FoldedText(text: linkified(p.shown(c.preferredLang).text, sent: false), key: p.shown(c.preferredLang).text, font: roboto(16), color: Palette.textWhite)
+                        // The conversation's text: its size from Appearance, line height 1.6× (Android PostBubble).
+                        FoldedText(text: linkified(p.shown(c.preferredLang).text, sent: false), key: p.shown(c.preferredLang).text, font: roboto(size),
+                                   color: Palette.textWhite, lineSpacing: size * (1.6 - 1.17))
+                            .padding(.vertical, size * (1.6 - 1.17) / 2)
                             .padding(.horizontal, 12).padding(.top, 8)
                         if let lp = p.preview { LinkPreviewCard(preview: lp).padding(.horizontal, 12).padding(.top, 4) }
                         // The rest of a long post, from a server its author chose: on a tap.
@@ -1376,39 +1389,43 @@ struct ChannelView: View {
                         }
                     }
                 }
-                HStack(spacing: 4) {
-                    // Signed posts (§5.7): an administrator's post shows the name the creator gave it.
-                    // "— Name" in italics, its pseudonym when it has no name (Android signature).
-                    if c.sign == true, let a = p.author, a != channelId {
-                        let n = c.admins?.first(where: { $0.pk == a })?.name.flatMap { $0.isEmpty ? nil : $0 } ?? channelPseudonym(a, channelId: channelId)
-                        Text("— " + n).font(roboto(11)).italic().foregroundStyle(Palette.textWhite.opacity(0.55))
-                        Spacer()
-                    }
+                // Android's bottom-right row: language, signature, "edited", views, time, ticks.
+                let dim = Palette.textWhite.opacity(0.55)
+                HStack(spacing: 0) {
                     // A multilingual post: the language shown; a tap lists every version.
                     if p.versions.count >= 2 {
                         LanguageChip(versions: p.versions.map(\.code), shown: p.shown(c.preferredLang).code) { code in
                             if var ch = ChannelStore.shared.channel(channelId) { ch.preferredLang = code; ChannelStore.shared.upsert(ch) }
                         }
-                        .padding(.trailing, 4)
+                        .padding(.trailing, 6)
                     }
-                    if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)) }
+                    // Signed posts (§5.7): "— Name" in italics, its pseudonym when it has no name.
+                    if c.sign == true, let a = p.author, a != channelId {
+                        let n = c.admins?.first(where: { $0.pk == a })?.name.flatMap { $0.isEmpty ? nil : $0 } ?? channelPseudonym(a, channelId: channelId)
+                        Text("— " + n).font(roboto(11)).italic().foregroundStyle(dim).padding(.trailing, 6)
+                    }
+                    if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(dim).padding(.trailing, 4) }
                     // Its views, for the creator and administrators (Android ViewCount).
                     if (mine || staff) && p.status == nil, let v = p.seenCount {
-                        Image(systemName: "eye").font(.system(size: 11)).foregroundStyle(Palette.textWhite.opacity(0.55))
-                        Text(v >= 10000 ? "\(v / 1000)k" : "\(v)").font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55)).padding(.trailing, 12)
+                        Image("mo_visibility").renderingMode(.template).resizable().frame(width: 13, height: 13).foregroundStyle(dim)
+                        Text(v >= 10000 ? "\(v / 1000)k" : "\(v)").font(roboto(11)).foregroundStyle(dim).padding(.leading, 2).padding(.trailing, 16)
                     }
-                    pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11)).foregroundStyle(Palette.textWhite.opacity(0.55))
-                    if mine || (staff && p.author == c.memberPk) { PostTicks(post: p) }
+                    pinAwareText(((c.pinnedIds.contains(p.id)) ? "📌 " : "") + messageTime(p.ts * 1000), size: 11).font(roboto(11)).foregroundStyle(dim)
+                    if mine || (staff && p.author == c.memberPk) { PostTicks(post: p).padding(.leading, 3) }
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 7).padding(.bottom, 3)
-                if ChannelSocial.canComment(c, p) || commentCount > 0 {
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                if showReactions {
+                    PostReactionsRow(channel: c, post: p, canReact: canReact && selected.isEmpty)
+                }
+                if showComments {
                     commentsRow(p, c, count: commentCount)
                 }
             }
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
             .onAppear { ChannelViews.markSeen(channelId, post: p.id) }
-            .overlay(RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue.opacity(selected.contains(p.id) ? 0.2 : 0)).allowsHitTesting(false))
+            // Drawn over the post: selected, or just reached from the pinned banner (Android 0x40 / 0x29 2563eb).
+            .overlay(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x2563eb).opacity(selected.contains(p.id) ? 0.25 : highlightPost == p.id ? 0.16 : 0)).allowsHitTesting(false))
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !selected.isEmpty else { return }
@@ -1418,25 +1435,15 @@ struct ChannelView: View {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if selected.isEmpty { selected.insert(p.id) }
             }
-            HStack(spacing: 8) {
-                ChannelReactionRow(channel: c, post: p)
-                Spacer(minLength: 0)
-                if p.poll == nil && (c.reactionsOpen ?? true) && c.joinState == "member" {
-                    Button { reacting = p } label: {
-                        Image(systemName: "face.smiling").font(.system(size: 16)).foregroundStyle(Palette.textMuted).frame(width: 30, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 4)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: 330, alignment: .leading)
     }
 
     // The post's bottom row, as wide as it (Android CommentsRow): "Leave a comment", or the number of
     // comments with the last commenters' pictures; the whole row opens the comments.
     private func commentsRow(_ p: ChannelPost, _ c: ChannelRec, count: Int) -> some View {
-        let blue = Color(hex: 0x6AB0F3)
+        // A lighter blue than the accent, so the row stays discreet under the post.
+        let blue = scheme == .dark ? Color(hex: 0x6AB0F3) : Color(hex: 0x3A8EE6)
         var seen = Set<String>()
         let faces = social.comments(channelId, post: p.id).filter { !$0.deleted }.sorted { $0.ts > $1.ts }
             .filter { seen.insert($0.author).inserted }.prefix(3)
@@ -1445,7 +1452,7 @@ struct ChannelView: View {
             Button { commentsFor = p.id } label: {
                 HStack(spacing: 10) {
                     if count == 0 || faces.isEmpty {
-                        Image(systemName: "bubble.left").font(.system(size: 17)).foregroundStyle(blue)
+                        Image("ic_comment_round").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(blue)
                     } else {
                         // Overlapping, the most recent in front.
                         ZStack(alignment: .leading) {
@@ -1460,9 +1467,9 @@ struct ChannelView: View {
                                    : String(localized: "Leave a comment", bundle: AppLanguage.bundle))
                         .font(roboto(15, .medium)).foregroundStyle(blue)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(blue)
+                    Image("mi_keyboard_arrow_right").renderingMode(.template).resizable().frame(width: 24, height: 24).foregroundStyle(blue)
                 }
-                .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 9).contentShape(Rectangle())
+                .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 9).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("postComments")
@@ -1747,5 +1754,31 @@ struct LanguageTextSheet: View {
             }
         }
         .onAppear { text = initial }
+    }
+}
+
+// A post's column (Android PostBubble): as wide as its widest piece of content, up to the space
+// available; the whole width once it has a bottom row, a poll or files. Every piece gets that width,
+// so the time row sits at the right edge.
+struct PostColumn: Layout {
+    var wide: Bool
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = width(proposal, subviews)
+        let h = subviews.reduce(CGFloat(0)) { $0 + $1.sizeThatFits(ProposedViewSize(width: w, height: nil)).height }
+        return CGSize(width: w, height: h)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for v in subviews {
+            let s = v.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            v.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: s.height))
+            y += s.height
+        }
+    }
+    private func width(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
+        let avail = proposal.width ?? .infinity
+        if wide && avail.isFinite { return avail }
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return min(avail, ideal)
     }
 }
