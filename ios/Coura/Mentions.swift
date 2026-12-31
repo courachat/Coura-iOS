@@ -83,7 +83,11 @@ struct MentionSuggestions: View {
             let typed = typing.typed
             let showEveryone = typed.isEmpty || everyone.lowercased().hasPrefix(typed.lowercased())
             let shown = Array(members.filter { !$0.name.isEmpty && (typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed)) }
-                .sorted { a, _ in a.name.lowercased().hasPrefix(typed.lowercased()) }.prefix(5))
+                .enumerated().sorted { (x, y) in
+                    // Names starting with what is typed first, the rest in their order (Android sortedBy).
+                    let px = x.element.name.lowercased().hasPrefix(typed.lowercased()), py = y.element.name.lowercased().hasPrefix(typed.lowercased())
+                    return px != py ? px : x.offset < y.offset
+                }.map(\.element).prefix(5))
             if showEveryone || !shown.isEmpty {
                 VStack(spacing: 0) {
                     Rectangle().fill(Palette.border).frame(height: 1)
