@@ -357,6 +357,7 @@ final class LinkEngine: ObservableObject {
                         (try? JSONSerialization.jsonObject(with: $0.payload) as? [String: Any])?["name"] as? String
                     } ?? ""
                     requests.append((tag, Self.sanitize(name)))
+                    Notifier.shared.linkRequest(name: Self.sanitize(name))
                 } else {
                     await acceptPacket(r)
                 }

@@ -22,3 +22,5 @@
 "ctx.upload.failedShort" = "Failed";
 
 "✓ %lld files saved" = "✓ %lld files saved";
+
+"“%@” wants to connect with you" = "“%@” wants to connect with you";

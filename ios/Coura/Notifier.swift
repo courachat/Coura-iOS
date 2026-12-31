@@ -184,6 +184,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + peer, content: content, trigger: nil))
     }
 
+    // Privacy → Ask for my approval: someone used my QR code or link (Android link_request_notif_body,
+    // shown even with message notifications off). Its tap opens COURA, where the request waits.
+    func linkRequest(name: String) {
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Connection request", bundle: AppLanguage.bundle) + accountTag
+        let who = name.isEmpty ? String(localized: "Link contact", bundle: AppLanguage.bundle) : name
+        content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? ""
+            : String(format: String(localized: "“%@” wants to connect with you", bundle: AppLanguage.bundle), who)
+        content.sound = .default
+        content.userInfo = withSpace([:])
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "linkreq-" + UUID().uuidString, content: content, trigger: nil))
+    }
+
     // A group call ringing (Android notif_group_call_incoming); its tap opens the group, where
     // Join and Decline are. A locked group never gets here.
     func groupCall(_ gid: String, name: String, video: Bool) {
