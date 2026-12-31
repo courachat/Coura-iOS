@@ -71,7 +71,10 @@ final class ChatStore: ObservableObject {
         var isMuted: Bool { muted ?? false }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
         // Its place and time in the list: a line that is not the preview does not move it (Android ts).
-        var listTs: Int64 { messages.last { $0.isSystem != true || $0.inPreview == true }?.ts ?? 0 }
+        var listTs: Int64 { max(messages.last { $0.isSystem != true || $0.inPreview == true }?.ts ?? 0, openedAt ?? 0) }
+        // When it was opened from "New conversation" before any message (Android upsertConversation
+        // ts = now): it shows in the list from then on, at that time.
+        var openedAt: Int64? = nil
         // A message as the list shows it (Android buildMessagePreview): a poll's question, a file's
         // type or name, "Message sent/received" for a keyed one, a readable label for a COURA link.
         static func preview(_ m: Message) -> String {
@@ -292,6 +295,22 @@ final class ChatStore: ObservableObject {
         return changed
     }
 
+    // An ID just checked from "New conversation": its conversation exists from now on, in the list,
+    // even before a message (Android triggerLink upsertConversation).
+    func openNew(_ id: String) {
+        let now = Int64(TrustedClock.now * 1000)
+        if let i = conversations.firstIndex(where: { $0.id == id }) {
+            if conversations[i].inList { return }
+            conversations[i].started = true
+            conversations[i].openedAt = now
+        } else {
+            var c = Conversation(id: id, name: id, messages: [], unread: 0, started: true)
+            c.openedAt = now
+            conversations.append(c)
+        }
+        save()
+    }
+
     func markRead(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }), conversations[i].unread > 0 else { return }
         conversations[i].unread = 0
@@ -336,6 +355,7 @@ final class ChatStore: ObservableObject {
             conversations[i].messages = []
             conversations[i].unread = 0
             conversations[i].started = false
+            conversations[i].openedAt = nil
             conversations[i].muted = nil
             conversations[i].pinned = nil
             // A new conversation later follows Settings → Chats again (Android: the row is deleted).

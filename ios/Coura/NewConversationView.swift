@@ -105,7 +105,10 @@ struct NewConversationView: View {
                         ForEach(contacts) { c in
                             Button { onOpen(c.id) } label: {
                                 HStack(spacing: 12) {
-                                    ProfileAvatar(id: c.id, name: c.shownName, size: 36, fontSize: 13)
+                                    // Initials on the contact's colour, never a photo here (Android FeedRow).
+                                    Text(String(c.shownName.prefix(2)).uppercased()).font(roboto(13, .bold))
+                                        .foregroundStyle(AvatarColors.text(c.id, dark: scheme == .dark))
+                                        .frame(width: 36, height: 36).background(Circle().fill(AvatarColors.background(c.id, dark: scheme == .dark)))
                                     Text(c.shownName).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
                                     Spacer()
                                 }
@@ -182,6 +185,7 @@ struct NewConversationView: View {
         Task {
             do {
                 _ = try await Messenger.fetchPeer(id, relays: RelayPool(), strict: true)
+                chats.openNew(id)
                 linked = true
                 linking = false
                 try? await Task.sleep(nanoseconds: 400_000_000)
