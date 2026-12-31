@@ -156,7 +156,8 @@ struct TeamChatView: View {
                 if channelId != nil, let c = channel {
                     ChannelAvatarView(channel: c, name: c.name, size: 40).padding(.trailing, 10)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                        // With the certified badge, as in the channel (Android ChannelTitle).
+                        ChannelTitle(id: c.id, name: c.name)
                         Text("Private conversation").font(roboto(13)).foregroundStyle(Palette.textMuted)
                     }
                 } else {
@@ -171,9 +172,8 @@ struct TeamChatView: View {
                     }
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 10)
             .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
-            Divider().overlay(Palette.border)
             // Who sees what, at the top (Android's line in place of the empty-conversation text).
             Text(LocalizedStringKey(isChannelDm ? "The channel's creator only sees your pseudonym for this channel, never your ID." : "The team only sees your pseudonym for this channel, never your ID."))
                 // Android DmIntroLine: a quiet centered note.

@@ -91,53 +91,50 @@ struct ChannelInboxView: View {
                         Image("ic_delete_trash").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                     }
                 }
-                .padding(.horizontal, 4).padding(.vertical, 4)
-                .background(Palette.surfaceBg)
+                .padding(8)
             } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text("Messages from subscribers").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Text("Messages from subscribers").font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                 Spacer()
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
-            .background(Palette.bgDark2)
+            .padding(8)
             }
-            Divider().overlay(Palette.border)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if members.isEmpty {
                         Text(LocalizedStringKey(ChannelStore.shared.channel(channelId)?.allowDm ?? true ? "No messages yet." : "Allow subscribers’ messages in the channel settings to receive them."))
-                            .font(roboto(14)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).padding(32)
+                            .font(roboto(14)).foregroundStyle(Palette.textMuted).lineSpacing(3.6)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
                     }
                     ForEach(members, id: \.self) { m in
                         let last = byMember[m]?.max(by: { $0.ts < $1.ts })
                         HStack(spacing: 12) {
-                            MemberAvatar(pk: m, name: nicks[m] ?? channelPseudonym(m, channelId: channelId), size: 44)
+                            // The pseudonym's initial, even for a member the creator renamed (Android).
+                            MemberAvatar(pk: m, name: channelPseudonymRaw(m, channelId: channelId), size: 48)
                                 .overlay(alignment: .bottomTrailing) {
                                     if selected.contains(m) {
-                                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                                            .frame(width: 18, height: 18).background(Circle().fill(Palette.accentBlue))
+                                        Image("mi_check").renderingMode(.template).resizable().frame(width: 11, height: 11).foregroundStyle(.white)
+                                            .frame(width: 18, height: 18).background(Circle().fill(Color(hex: 0x2563eb)))
                                     }
                                 }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(nicks[m] ?? channelPseudonym(m, channelId: channelId)).font(roboto(15, .semibold)).foregroundStyle(Palette.textWhite)
-                                Text(last.map { $0.trace == true ? String(localized: "This message was deleted", bundle: AppLanguage.bundle) : $0.text.isEmpty ? ($0.files?.first.map { Notifier.shared.fileText($0) } ?? "") : $0.text } ?? "").font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(nicks[m] ?? channelPseudonym(m, channelId: channelId)).font(roboto(16, .semibold)).foregroundStyle(Palette.textWhite)
+                                Text(last.map { $0.trace == true ? String(localized: "This message was deleted", bundle: AppLanguage.bundle) : $0.text.isEmpty ? ($0.files?.first.map { Notifier.shared.fileText($0) } ?? "") : $0.text } ?? "").font(roboto(14)).foregroundStyle(Palette.textMuted).lineLimit(1)
                             }
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 4) {
-                                if let last { Text(formatTimestamp(last.ts * 1000)).font(roboto(11)).foregroundStyle(Palette.textMuted) }
-                                let unread = (byMember[m] ?? []).filter { !$0.fromCreator && $0.read == false }.count
-                                if unread > 0 {
-                                    Text("\(unread)").font(roboto(11, .bold)).foregroundStyle(.white).padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
-                                        .background(Capsule().fill(Palette.accentBlue))
-                                }
+                            // The unread count only, no time (Android ChannelDmInbox).
+                            let unread = (byMember[m] ?? []).filter { !$0.fromCreator && $0.read == false }.count
+                            if unread > 0 {
+                                Text("\(unread)").font(roboto(11, .bold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Capsule().fill(Palette.accentBlue))
                             }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(selected.contains(m) ? Palette.accentBlue.opacity(0.2) : .clear)
+                        .padding(.horizontal, 18).padding(.vertical, 10)
+                        .background(selected.contains(m) ? Color(hex: 0x2563eb).opacity(0.2) : .clear)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             if selected.isEmpty { open = m } else if selected.contains(m) { selected.remove(m) } else { selected.insert(m) }
@@ -150,7 +147,7 @@ struct ChannelInboxView: View {
                 }
             }
         }
-        .background(Palette.bgDark.ignoresSafeArea())
+        .background(Palette.bgDark2.ignoresSafeArea())
         .overlay {
             if confirmDelete {
                 DeleteConfirmDialog(title: selected.count > 1 ? "Delete \(selected.count) chats?" : "Delete this chat?",
@@ -193,7 +190,7 @@ struct CreatorDmView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                MemberAvatar(pk: member, name: channelPseudonym(member, channelId: channelId), size: 36)
+                MemberAvatar(pk: member, name: channelPseudonym(member, channelId: channelId), size: 40)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     // A renamed member keeps its own name in view under the nickname (Android).
@@ -208,15 +205,14 @@ struct CreatorDmView: View {
                         .foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
-            .background(Palette.bgDark2)
-            Divider().overlay(Palette.border)
+            .padding(.horizontal, 8).padding(.vertical, 10)
+            .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             ChannelDmChat(channelId: channelId, member: member)
         }
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
             if menu {
-                DropdownMenuView(items: [("clear", "Delete the conversation"), ("rename", "Rename"), ("block", dmBlocked ? "Unblock private messages" : "Block")],
+                DropdownMenuView(items: [("clear", "Delete the conversation"), ("rename", "Rename"), ("block", dmBlocked ? "Unblock" : "Block")],
                                  danger: dmBlocked ? [] : ["block"], onClose: { menu = false }) { id in
                     menu = false
                     if id == "clear" { confirmClear = true; return }
