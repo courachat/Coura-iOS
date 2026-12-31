@@ -239,6 +239,9 @@ final class SendTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "menu-profile").firstMatch.tap()
         sleep(1)
         shot("51-profile.png")
+        // The one-time link's name, asked once on first open (Android): skipped.
+        let skipName = app.descendants(matching: .any).matching(identifier: "alertDismiss").firstMatch
+        if skipName.waitForExistence(timeout: 3) { skipName.tap(); sleep(1) }
         app.descendants(matching: .any).matching(identifier: "profileName").firstMatch.tap()
         let nameField = app.textFields["profileNameField"]
         if nameField.waitForExistence(timeout: 5) {
