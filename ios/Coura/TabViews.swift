@@ -17,7 +17,8 @@ struct ContactsTab: View {
         // Saved contacts: the ones given a nickname. A locked chat's contact is hidden too.
         let q = query.trimmingCharacters(in: .whitespaces)
         let contacts = chats.conversations
-            .filter { $0.name != $0.id && !lock.isLocked($0.id) }
+            // Link contacts too, named or not (Android ContactRow.Link).
+            .filter { ($0.name != $0.id || LinkEngine.isLink($0.id)) && !lock.isLocked($0.id) }
             .filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         ZStack(alignment: .bottomTrailing) {
@@ -30,7 +31,7 @@ struct ContactsTab: View {
                             let isSelected = selected.contains(c.id)
                             HStack(spacing: 0) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    ProfileAvatar(id: c.id, name: c.name, size: 48, fontSize: 17)
+                                    ProfileAvatar(id: c.id, name: c.shownName, size: 48, fontSize: 17)
                                     if isSelected {
                                         Image(systemName: "checkmark").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
                                             .frame(width: 16, height: 16).background(Circle().fill(Palette.accentBlue))
@@ -38,7 +39,7 @@ struct ContactsTab: View {
                                 }
                                 .frame(width: 48, height: 48)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(c.name).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
+                                    Text(c.shownName).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                                     // A contact met through a link has no ID to show (Android contact_via_link).
                                     if LinkEngine.isLink(c.id) {
                                         Text("Link contact").font(roboto(12)).foregroundStyle(Palette.textMuted)

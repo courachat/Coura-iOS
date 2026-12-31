@@ -403,3 +403,10 @@ func previewKind(file: Attachment?, poll: String?, trace: Bool?) -> String? {
     default: return "file"
     }
 }
+
+// A link contact that gave no name yet shows "Link contact" (Android LinkNames.FALLBACK), never its id.
+extension ChatStore.Conversation {
+    var shownName: String {
+        LinkEngine.isLink(id) && (name == id || name.isEmpty) ? String(localized: "Link contact", bundle: AppLanguage.bundle) : name
+    }
+}

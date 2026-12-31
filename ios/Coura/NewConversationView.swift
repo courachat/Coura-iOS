@@ -105,8 +105,8 @@ struct NewConversationView: View {
                         ForEach(contacts) { c in
                             Button { onOpen(c.id) } label: {
                                 HStack(spacing: 12) {
-                                    ProfileAvatar(id: c.id, name: c.name, size: 36, fontSize: 13)
-                                    Text(c.name).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
+                                    ProfileAvatar(id: c.id, name: c.shownName, size: 36, fontSize: 13)
+                                    Text(c.shownName).font(roboto(14, .medium)).foregroundStyle(Palette.textWhite)
                                     Spacer()
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())

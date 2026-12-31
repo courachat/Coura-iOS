@@ -642,7 +642,7 @@ struct ConversationRow: View {
             .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
-                    Text(conv.name)
+                    Text(conv.shownName)
                         .font(roboto(17, .bold))
                         .foregroundStyle(Palette.textWhite)
                         .lineLimit(1)

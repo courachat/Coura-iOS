@@ -68,7 +68,7 @@ struct ChatView: View {
                               onOlder: { searchPos += 1 }, onNewer: { searchPos -= 1 }, onPickDate: { pickDate = true },
                               onClose: { searching = false; query = ""; highlight = nil })
             } else if selected.isEmpty {
-                ChatHeader(peerId: peerId, name: conv?.name ?? peerId, onBack: { dismiss() },
+                ChatHeader(peerId: peerId, name: conv?.shownName ?? peerId, onBack: { dismiss() },
                            onContactInfo: onContactInfo, onMenu: { showMenu = true }, onCall: {
                     if TorService.enabled { Toast.shared.show("🧅 Calls unavailable with Tor, to keep your IP hidden") } else { showCallMenu = true }
                 })
@@ -523,7 +523,7 @@ struct ChatView: View {
     }
 
     private func replyAuthor(_ m: ChatStore.Message) -> String {
-        m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : (chats.conversation(peerId)?.name ?? peerId)
+        m.sent ? String(localized: "You", bundle: AppLanguage.bundle) : (chats.conversation(peerId)?.shownName ?? peerId)
     }
 
     private func deleteSelected(forEveryone: Bool) {
