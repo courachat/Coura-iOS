@@ -333,17 +333,18 @@ struct PostReactionsRow: View {
     }
 }
 
-// A post's comments (Android ChannelCommentsScreen): the thread, replies under their comment, and
-// the box to write when comments are open.
+// A post's comments (Android CommentsOverlay): the post as it looks in the channel, then its
+// comments in time order (a reply shows "↪" and the start of the comment it answers), and the box to
+// write while comments are open.
 struct ChannelCommentsView: View {
     let channelId: String
     let postId: String
     @ObservedObject var social = ChannelSocialStore.shared
     @ObservedObject var store = ChannelStore.shared
+    @EnvironmentObject var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var replyTo: ChannelComment?
-    @State private var deleteAsk: ChannelComment?
     @State private var menuFor: ChannelComment?
     @State private var editing: ChannelComment?
     // The optional name (§5.5), kept out of the way: one small line, a thin field once tapped.
@@ -353,8 +354,10 @@ struct ChannelCommentsView: View {
     var body: some View {
         let c = store.channel(channelId)
         let p = c?.posts.first { $0.id == postId }
-        let all = social.comments(channelId, post: postId).filter { !(c?.blocked ?? []).contains($0.author) }
-        let tops = all.filter { cm in cm.replyTo == nil || !all.contains { $0.id == cm.replyTo } }
+        let all = social.comments(channelId, post: postId)
+            .filter { !$0.deleted && !(c?.blocked ?? []).contains($0.author) }
+            .sorted { $0.ts < $1.ts }
+        let open = c.flatMap { ch in p.map { ChannelSocial.canComment(ch, $0) && ch.closedByMe != true && ch.joinState != "refused" } } ?? false
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
@@ -362,35 +365,45 @@ struct ChannelCommentsView: View {
                 }
                 .accessibilityIdentifier("back")
                 // "Comments (3)" (Android channel_comments_count), blocked people's left out.
-                Text(String(format: String(localized: "Comments (%lld)", bundle: AppLanguage.bundle), all.filter { !$0.deleted }.count))
+                Text(String(format: String(localized: "Comments (%lld)", bundle: AppLanguage.bundle), all.count))
                     .font(roboto(17, .bold)).foregroundStyle(Palette.textWhite)
                 Spacer()
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
-            .background(Palette.bgDark2)
-            Divider().overlay(Palette.border)
+            .padding(8)
+            .background(Palette.bgDark2.ignoresSafeArea(edges: .top))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    if let p, !p.text.isEmpty {
-                        Text(p.text).font(roboto(14)).foregroundStyle(Palette.textMuted).lineLimit(4).padding(.bottom, 6)
-                    }
-                    ForEach(tops) { cm in
-                        row(cm, c)
-                        ForEach(replies(cm, all)) { r in row(r, c).padding(.leading, 36) }
-                    }
+                    // The post being commented, as it looks in the channel; it scrolls with its comments.
+                    if let p, let c, !p.shownText.isEmpty { postBubble(p, c).padding(.horizontal, 4).padding(.bottom, 6) }
+                    ForEach(all) { cm in row(cm, c, all, open: open) }
                 }
-                .padding(14)
+                .padding(12)
             }
-            if let c, let p, ChannelSocial.canComment(c, p), c.joinState == "member" {
+            .background(ChatBackground().ignoresSafeArea())
+            if let c, open {
+                if let r = replyTo {
+                    HStack(spacing: 0) {
+                        Text("↪ " + String(r.text.prefix(60))).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { replyTo = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.textMuted).frame(width: 16, height: 16)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Palette.bgDark2)
+                }
                 if !ChannelCreator.isMine(channelId) {
                     if editingName {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 0) {
                             TextField("", text: $commentName, prompt: Text("Your name in this channel (optional)").foregroundColor(Palette.textMuted))
-                                .font(roboto(13)).foregroundStyle(Palette.textWhite)
+                                .font(roboto(13)).foregroundStyle(Palette.textWhite).tint(Palette.accentBlue)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border, lineWidth: 1))
                                 .onChange(of: commentName) { _, v in if v.count > 32 { commentName = String(v.prefix(32)) } }
-                            Button { editingName = false } label: { Image(systemName: "checkmark").foregroundStyle(Palette.accentBlue) }
+                            Button { editingName = false } label: {
+                                Image("mi_check").renderingMode(.template).resizable().frame(width: 20, height: 20).foregroundStyle(Palette.accentBlue)
+                            }
+                            .padding(.leading, 8)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 4)
                     } else {
@@ -398,67 +411,48 @@ struct ChannelCommentsView: View {
                         Button { editingName = true } label: {
                             HStack(spacing: 4) {
                                 Text(String(format: String(localized: "Commenting as %@", bundle: AppLanguage.bundle), shown)).font(roboto(12)).foregroundStyle(Palette.textMuted)
-                                Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(Palette.textMuted)
+                                Image("coura_edit").renderingMode(.template).resizable().frame(width: 13, height: 13).foregroundStyle(Palette.textMuted)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 4)
+                            .padding(.horizontal, 16).padding(.vertical, 4)
                         }
                         .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 if let e = editing {
-                    HStack {
-                        (Text(Image(systemName: "pencil")) + Text(" ") + Text("Edit")).font(roboto(12)).foregroundStyle(Palette.textMuted)
-                        Text(e.text).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
-                        Spacer()
-                        Button { editing = nil; draft = "" } label: { Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(Palette.textMuted) }
-                    }
-                    .padding(.horizontal, 16).padding(.top, 6)
-                }
-                if let r = replyTo {
-                    HStack {
-                        (Text(Image(systemName: "arrowshape.turn.up.left")) + Text(" " + authorName(r, c))).font(roboto(12)).foregroundStyle(Palette.textMuted)
-                        Spacer()
-                        Button { replyTo = nil } label: { Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(Palette.textMuted) }
-                    }
-                    .padding(.horizontal, 16).padding(.top, 6)
-                }
-                HStack(spacing: 8) {
-                    TextField("", text: $draft, prompt: Text("Write a comment…").foregroundColor(Palette.textMuted.opacity(0.6)), axis: .vertical)
-                        .font(roboto(15)).foregroundStyle(Palette.textWhite).lineLimit(1...4)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Palette.surfaceBg2))
-                        .onChange(of: draft) { _, v in if v.count > 2000 { draft = String(v.prefix(2000)) } }
-                    Button {
-                        let text = draft, reply = replyTo?.id, name = commentName.trimmingCharacters(in: .whitespaces)
-                        draft = ""; replyTo = nil
-                        if let e = editing {
-                            editing = nil
-                            Task { if !(await ChannelSocial.editComment(channelId, e, text: text)) { Toast.shared.show("Upload failed") } }
-                            return
+                    HStack(spacing: 0) {
+                        Image("coura_edit").renderingMode(.template).resizable().frame(width: 16, height: 16).foregroundStyle(Palette.accentBlue)
+                        Text(String(e.text.prefix(60))).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
+                        Button { editing = nil; draft = "" } label: {
+                            Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.textMuted).frame(width: 16, height: 16)
                         }
-                        Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply, name: name.isEmpty ? nil : name)) { Toast.shared.show("⚠ Unstable connection — try again") } }
-                    } label: {
-                        SendGlyph().fill(.white).frame(width: 18, height: 18).frame(width: 44, height: 44).background(Circle().fill(Palette.appAccent))
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Palette.bgDark2)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
+                CommentInputBar(text: $draft, hint: "Write a comment…", maxLength: 2000) { text in
+                    if let e = editing {
+                        editing = nil
+                        if text != e.text { Task { if !(await ChannelSocial.editComment(channelId, e, text: text)) { Toast.shared.show("Upload failed") } } }
+                        return
+                    }
+                    let reply = replyTo?.id, name = commentName.trimmingCharacters(in: .whitespaces)
+                    replyTo = nil
+                    Task { if !(await ChannelSocial.comment(channelId, post: postId, text: text, replyTo: reply, name: name.isEmpty ? nil : name)) { Toast.shared.show("⚠ Unstable connection — try again") } }
+                }
             } else {
-                Text("Comments are closed").font(roboto(13)).foregroundStyle(Palette.textMuted).frame(maxWidth: .infinity).padding(14)
+                Text("Comments are closed").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    .background(Palette.bgDark2.ignoresSafeArea(edges: .bottom))
             }
         }
         .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task { await ChannelSocial.sync(channelId) }
         .overlay {
-            if let d = deleteAsk {
-                DeleteConfirmDialog(title: "Delete?", onCancel: { deleteAsk = nil }) {
-                    deleteAsk = nil
-                    Task { await ChannelSocial.deleteComment(channelId, d) }
-                }
-            }
             if let cm = menuFor, let c = store.channel(channelId) {
-                DropdownMenuView(items: commentMenu(cm, c), danger: ["delete", "block"], onClose: { menuFor = nil }) { id in
+                DropdownMenuView(items: commentMenu(cm, c, open: open), danger: ["delete", "block"], onClose: { menuFor = nil }) { id in
                     menuFor = nil
                     switch id {
                     case "edit": replyTo = nil; editing = cm; draft = cm.text
@@ -471,34 +465,56 @@ struct ChannelCommentsView: View {
         }
     }
 
-    // Android's comment menu: Edit my own within the edit window; Delete mine, or any for the
-    // creator and administrators; Block a reader (the creator, never the channel or an administrator).
-    private func commentMenu(_ cm: ChannelComment, _ c: ChannelRec) -> [(String, String)] {
+    // The post as in the channel (Android PostBubble without its bottom rows): text, "edited", time.
+    private func postBubble(_ p: ChannelPost, _ c: ChannelRec) -> some View {
+        let size = MessageFontSize.size(settings.messageFontSize)
+        let dim = Palette.textWhite.opacity(0.55)
+        return HStack(spacing: 0) {
+            PostColumn(wide: false) {
+                FoldedText(text: linkified(p.shown(c.preferredLang).text, sent: false), key: p.shown(c.preferredLang).text, font: roboto(size),
+                           color: Palette.textWhite, lineSpacing: size * (1.6 - 1.17))
+                    .padding(.vertical, size * (1.6 - 1.17) / 2)
+                    .padding(.horizontal, 12).padding(.top, 8)
+                HStack(spacing: 0) {
+                    if p.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(dim).padding(.trailing, 4) }
+                    Text(messageTime(p.ts * 1000)).font(roboto(11)).foregroundStyle(dim)
+                }
+                .padding(.horizontal, 7).padding(.bottom, 3)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .background(UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 2, bottomTrailingRadius: 8, topTrailingRadius: 8).fill(Palette.bubbleReceived))
+            Spacer(minLength: 0)
+        }
+    }
+
+    // Android's comment menu: Edit my own within the edit window while comments are open; Delete mine,
+    // or any for the creator and administrators; Block a reader (never the channel or an administrator).
+    private func commentMenu(_ cm: ChannelComment, _ c: ChannelRec, open: Bool) -> [(String, String)] {
         let isCreator = ChannelCreator.isMine(channelId), isAdmin = ChannelCreator.isStaff(c)
         let mineComment = cm.author == ChannelSocial.me(c)
         var items: [(String, String)] = []
-        if mineComment && !cm.deleted && Int64(TrustedClock.now * 1000) - cm.ts * 1000 < Reactions.editWindowMs { items.append(("edit", "Edit")) }
+        if mineComment && open && Int64(TrustedClock.now * 1000) - cm.ts * 1000 < Reactions.editWindowMs { items.append(("edit", "Edit")) }
         if mineComment || isCreator || isAdmin { items.append(("delete", "Delete")) }
         if isCreator && cm.author != channelId && !(c.admins ?? []).contains(where: { $0.pk == cm.author && $0.until == nil }) { items.append(("block", "Block")) }
         return items
     }
 
-    private func replies(_ top: ChannelComment, _ all: [ChannelComment]) -> [ChannelComment] {
-        all.filter { $0.replyTo == top.id }
-    }
-
     private func authorName(_ cm: ChannelComment, _ c: ChannelRec?) -> String {
         if cm.author == channelId { return c?.name ?? "" }
+        // The creator's own name for this member wins (only on the creator's device).
+        if let n = ChannelNicknames.all(channelId)[cm.author], !n.isEmpty { return n }
         if let n = cm.name, !n.isEmpty { return n }
         return channelPseudonym(cm.author, channelId: channelId)
     }
 
-    private func row(_ cm: ChannelComment, _ c: ChannelRec?) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            if cm.author == channelId { ChannelAvatarView(channel: c, name: c?.name ?? "", size: 32) } else { ProfileAvatar(id: cm.author, name: authorName(cm, c), size: 32, fontSize: 12) }
-            VStack(alignment: .leading, spacing: 3) {
+    private func row(_ cm: ChannelComment, _ c: ChannelRec?, _ all: [ChannelComment], open: Bool) -> some View {
+        let fromChannel = cm.author == channelId
+        let name = authorName(cm, c)
+        return HStack(alignment: .top, spacing: 10) {
+            if fromChannel { ChannelAvatarView(channel: c, name: c?.name ?? "", size: 34) } else { MemberAvatar(pk: cm.author, name: name, size: 34) }
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(authorName(cm, c)).font(roboto(14, .semibold)).foregroundStyle(cm.author == channelId ? Palette.accentBlue : Palette.textWhite)
+                    Text(name).font(roboto(14, .semibold)).foregroundStyle(fromChannel ? Palette.accentBlue : Palette.textWhite)
                     if (c?.admins ?? []).contains(where: { $0.pk == cm.author && $0.until == nil }) {
                         Text("Admin").font(roboto(11)).foregroundStyle(Palette.accentBlue)
                             .padding(.horizontal, 6).padding(.vertical, 1)
@@ -506,24 +522,76 @@ struct ChannelCommentsView: View {
                     }
                 }
                 // The comment it answers (Android "↪ …").
-                if let rid = cm.replyTo, let parent = social.comments(channelId, post: postId).first(where: { $0.id == rid }) {
+                if let rid = cm.replyTo, let parent = all.first(where: { $0.id == rid }) {
                     Text("↪ " + String(parent.text.prefix(60))).font(roboto(12)).foregroundStyle(Palette.textMuted).lineLimit(1)
                 }
-                Text(linkified(cm.text, sent: false)).font(roboto(14)).foregroundStyle(Palette.textWhite).tint(linkGreen)
+                Text(linkified(cm.text, sent: false)).font(roboto(14)).foregroundStyle(Palette.textWhite).tint(linkGreen).lineSpacing(3.6)
                 if cm.editedAt != nil { Text("edited").font(roboto(11)).foregroundStyle(Palette.textMuted) }
-                if c.map({ ChannelSocial.canComment($0, $0.posts.first { $0.id == postId } ?? ChannelPost(id: "", text: "", files: [], ts: 0)) }) == true {
+                if open {
                     Text("Reply").font(roboto(12)).foregroundStyle(Palette.textMuted)
-                        .onTapGesture { replyTo = cm }
                         .padding(.top, 2)
+                        .onTapGesture { replyTo = cm }
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.4) {
-            guard let c, !commentMenu(cm, c).isEmpty else { return }
+            guard let c, !commentMenu(cm, c, open: open).isEmpty else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             menuFor = cm
         }
+    }
+}
+
+// A member's pseudonym (Android MemberAvatar): its colored initial, never the megaphone.
+struct MemberAvatar: View {
+    let pk: String
+    let name: String
+    var size: CGFloat = 40
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            Circle().fill(AvatarColors.background(pk, dark: dark))
+            Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
+                .font(roboto(size * 0.4, .bold)).foregroundStyle(AvatarColors.text(pk, dark: dark))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+// The comments' input (Android ChatInputBar): the conversation's field and a 48 pt send button,
+// light grey while empty in dark mode.
+struct CommentInputBar: View {
+    @Binding var text: String
+    let hint: LocalizedStringKey
+    let maxLength: Int
+    let onSend: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let dark = scheme == .dark
+        let has = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField("", text: Binding(get: { text }, set: { text = String($0.prefix(maxLength)) }),
+                      prompt: Text(hint).foregroundColor(Palette.textMuted.opacity(0.5)).font(roboto(15)), axis: .vertical)
+                .font(roboto(16)).foregroundStyle(Palette.textWhite).tint(Palette.textWhite).lineLimit(1...5)
+                .frame(minHeight: 36)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 20).fill(dark ? Palette.surfaceBg2 : Palette.bgDark))
+            Button {
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty else { return }
+                text = ""
+                onSend(t)
+            } label: {
+                SendGlyph().fill(has || !dark ? Color.white : Color(hex: 0x0d1117)).frame(width: 20, height: 20)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(dark ? (has ? Palette.appAccent : Color(hex: 0xE8EAF0)) : Palette.appAccent))
+            }
+            .disabled(!has)
+            .accessibilityIdentifier("sendComment")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
     }
 }

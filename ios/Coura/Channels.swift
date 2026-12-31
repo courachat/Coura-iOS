@@ -761,6 +761,7 @@ struct ChannelView: View {
     @EnvironmentObject var settings: AppSettings
     // The post the pinned banner just led to, lit up for 2 s (Android highlightPost).
     @State private var highlightPost: String?
+    @State private var confirmClosePoll: String?
 
     var body: some View {
         decorated(main)
@@ -870,7 +871,7 @@ struct ChannelView: View {
             if canPost && own {
                 list.append(.init(id: "closePoll", label: "Close the poll", icon: "mo_poll", rank: 8) {
                     selected = []
-                    Task { await ChannelCreator.closePoll(channelId, postId: p.id) }
+                    confirmClosePoll = p.id
                 })
             }
         }
@@ -1128,7 +1129,12 @@ struct ChannelView: View {
             }
         }
         .navigationDestination(item: $page) { p in
-            if p == "stats" { ChannelStatsView(channelId: channelId) } else { ChannelFingerprintView(channelId: channelId) }
+            switch p {
+            case "stats": ChannelStatsView(channelId: channelId)
+            // Android ChannelShareModal: the QR code and the link, not the bare share sheet.
+            case "share": ChannelShareView(channelId: channelId)
+            default: ChannelFingerprintView(channelId: channelId)
+            }
         }
         .overlay {
             if confirmClear {
@@ -1238,7 +1244,7 @@ struct ChannelView: View {
             DropdownMenuView(items: menuItems(c),
                              danger: ["leave"], onClose: { menu = false }) { id in
                 menu = false
-                if id == "share" { sharing = ChannelCreator.permanentLink(channelId) ?? c?.adminLink ?? c?.shareLink }
+                if id == "share" { page = "share" }
                 if id == "members" { showMembers = true }
                 if id == "file" { importing = true }
                 if id == "inbox" { showInbox = true }
@@ -1266,7 +1272,7 @@ struct ChannelView: View {
                 postMenu = nil
                 if id == "delete" { deleteAsk = p.id }
                 if id == "edit" { editingPost = p }
-                if id == "close" { Task { await ChannelCreator.closePoll(channelId, postId: p.id) } }
+                if id == "close" { confirmClosePoll = p.id }
                 if id == "comments" { Task { await ChannelCreator.setPostComments(channelId, postId: p.id, open: p.commentsClosed == true) } }
                 if id == "pin" {
                     if (c?.pinnedIds ?? []).contains(p.id) { Task { await ChannelCreator.pinPost(channelId, postId: p.id, pinned: false) } }
@@ -1321,8 +1327,16 @@ struct ChannelView: View {
             }
         }
 
+        // Closing a poll asks first (Android confirmClosePoll).
+        if let pid = confirmClosePoll {
+            DeleteConfirmDialog(title: "Close the poll?", message: "Nobody will be able to vote any more. The results stay visible.",
+                                confirmLabel: "Close the poll", onCancel: { confirmClosePoll = nil }) {
+                confirmClosePoll = nil
+                Task { await ChannelCreator.closePoll(channelId, postId: pid) }
+            }
+        }
         if confirmLeave {
-            DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Leave", onCancel: { confirmLeave = false }) {
+            DeleteConfirmDialog(title: "Leave channel", confirmLabel: "Confirm", onCancel: { confirmLeave = false }) {
                 confirmLeave = false
                 Task { await ChannelEngine.leave(channelId) }
                 ChannelSocialStore.shared.forget(channelId)
@@ -1457,7 +1471,10 @@ struct ChannelView: View {
                         // Overlapping, the most recent in front.
                         ZStack(alignment: .leading) {
                             ForEach(Array(faces.reversed().enumerated()), id: \.offset) { i, cm in
-                                ProfileAvatar(id: cm.author, name: cm.name ?? channelPseudonym(cm.author, channelId: channelId), size: 21, fontSize: 9)
+                                Group {
+                                    if cm.author == channelId { ChannelAvatarView(channel: c, name: c.name, size: 21) }
+                                    else { MemberAvatar(pk: cm.author, name: cm.name ?? channelPseudonym(cm.author, channelId: channelId), size: 21) }
+                                }
                                     .padding(1.5).background(Circle().fill(Palette.bubbleReceived))
                                     .padding(.leading, CGFloat(faces.count - 1 - i) * 14)
                             }
