@@ -690,7 +690,8 @@ struct ChannelShareView: View {
 
     var body: some View {
         let c = store.channel(channelId)
-        let link = ChannelCreator.permanentLink(channelId) ?? c?.adminLink
+        // The creator's own, the one the creator sent an administrator, or the one members may share.
+        let link = ChannelCreator.permanentLink(channelId) ?? c?.adminLink ?? (c?.share == true ? c?.shareLink : nil)
         VStack(spacing: 0) {
             PageHeader(title: c?.isRoom == true ? "Share room" : "Share channel")
             ScrollView {
@@ -705,7 +706,14 @@ struct ChannelShareView: View {
                         .font(roboto(13)).foregroundStyle(Palette.textMuted).multilineTextAlignment(.center).lineSpacing(5)
                         .padding(.top, 6)
                     if link != nil {
-                        QrBox(link: link).frame(width: 210).padding(.top, 20)
+                        // A plain QR code on white (Android QRCodeView), not the profile's blue frame.
+                        ZStack {
+                            if let link, let img = QrBox.qrImage(link) { Image(uiImage: img).interpolation(.none).resizable() }
+                        }
+                        .padding(10).frame(width: 210, height: 210)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(.white))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
+                        .padding(.top, 20)
                         Text("Permanent link").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 10)
                         // Share (other apps), forward inside COURA, or copy: three alike (Android ShareLinkTile).
                         HStack(spacing: 10) {
@@ -720,8 +728,6 @@ struct ChannelShareView: View {
                             }
                             .padding(.bottom, 8)
                         }
-                    } else {
-                        QrBox(link: nil).frame(width: 210).padding(.top, 20).padding(.bottom, 24)
                     }
                     // Temporary links: the creator and administrators only.
                     if mine || c?.iAmAdmin == true {
@@ -763,13 +769,13 @@ struct ChannelShareView: View {
                 .padding(24)
             }
         }
-        .background(Palette.infoPage.ignoresSafeArea())
+        .background(Palette.bgDark.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: Binding(get: { items != nil }, set: { if !$0 { items = nil } })) {
             ActivityView(items: items ?? []).presentationDetents([.medium, .large])
         }
         .fullScreenCover(isPresented: $forwarding) {
-            ForwardView(items: [ForwardItem(text: ChannelCreator.permanentLink(channelId) ?? store.channel(channelId)?.adminLink ?? "")], onDismiss: { forwarding = false })
+            ForwardView(items: [ForwardItem(text: ChannelCreator.permanentLink(channelId) ?? store.channel(channelId)?.adminLink ?? store.channel(channelId)?.shareLink ?? "")], onDismiss: { forwarding = false })
         }
         .onAppear(perform: load)
         .id(refresh)

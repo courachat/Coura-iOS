@@ -115,7 +115,7 @@ struct ChannelInboxView: View {
                     ForEach(members, id: \.self) { m in
                         let last = byMember[m]?.max(by: { $0.ts < $1.ts })
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m, name: nicks[m] ?? channelPseudonym(m, channelId: channelId), size: 44, fontSize: 15)
+                            MemberAvatar(pk: m, name: nicks[m] ?? channelPseudonym(m, channelId: channelId), size: 44)
                                 .overlay(alignment: .bottomTrailing) {
                                     if selected.contains(m) {
                                         Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
@@ -193,7 +193,7 @@ struct CreatorDmView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                ProfileAvatar(id: member, name: channelPseudonym(member, channelId: channelId), size: 36, fontSize: 13)
+                MemberAvatar(pk: member, name: channelPseudonym(member, channelId: channelId), size: 36)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(channelPseudonym(member, channelId: channelId)).font(roboto(17, .bold)).foregroundStyle(Palette.textWhite).lineLimit(1)
                     // A renamed member keeps its own name in view under the nickname (Android).
@@ -293,7 +293,7 @@ struct ChannelRequestsView: View {
                 VStack(spacing: 0) {
                     ForEach(pending, id: \.pk) { m in
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40, fontSize: 14)
+                            MemberAvatar(pk: m.pk, name: channelPseudonym(m.pk, channelId: channelId), size: 40)
                             Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15, .medium)).foregroundStyle(Palette.textWhite)
                             Spacer()
                             Button { act(m.pk, accept: false) } label: {
@@ -358,10 +358,10 @@ struct ChannelMembersView: View {
                     Image(systemName: "arrow.left").font(.system(size: 20, weight: .medium)).foregroundStyle(Palette.textWhite).frame(width: 48, height: 48)
                 }
                 .accessibilityIdentifier("back")
-                Text(membersTitle + " (\(active.count))").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite)
+                Text(membersTitle + " (\(active.count))").font(roboto(17, .semibold)).foregroundStyle(Palette.textWhite).padding(.leading, 4)
                 Spacer()
             }
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .padding(.horizontal, 4).padding(.vertical, 8)
             .background(Palette.bgDark2)
             Divider().overlay(Palette.border)
             ScrollView {
@@ -371,7 +371,7 @@ struct ChannelMembersView: View {
                         InfoSectionTitle(text: String(localized: "Requests", bundle: AppLanguage.bundle) + " (\(requests.count))")
                         ForEach(requests, id: \.pk) { r in
                             HStack(spacing: 12) {
-                                ProfileAvatar(id: r.pk, name: channelPseudonymRaw(r.pk, channelId: channelId), size: 40, fontSize: 14)
+                                MemberAvatar(pk: r.pk, name: channelPseudonymRaw(r.pk, channelId: channelId), size: 40)
                                 Text(channelPseudonym(r.pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
                                 Spacer()
                                 Button { act(r.pk, accept: false) } label: {
@@ -388,7 +388,7 @@ struct ChannelMembersView: View {
                     ForEach(showAll ? active : Array(active.prefix(5)), id: \.pk) { m in
                         let admin = (c?.admins ?? []).contains { $0.pk == m.pk && $0.until == nil }
                         HStack(spacing: 12) {
-                            ProfileAvatar(id: m.pk, name: channelPseudonymRaw(m.pk, channelId: channelId), size: 40, fontSize: 14)
+                            MemberAvatar(pk: m.pk, name: channelPseudonymRaw(m.pk, channelId: channelId), size: 40)
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack(spacing: 6) {
                                     Text(channelPseudonym(m.pk, channelId: channelId)).font(roboto(15)).foregroundStyle(Palette.textWhite)
@@ -423,19 +423,20 @@ struct ChannelMembersView: View {
                         }
                     } label: {
                         Text("Remove everyone who joined in the last 24 h").font(roboto(14, .medium)).foregroundStyle(Palette.danger)
-                            .padding(.horizontal, 20).padding(.vertical, 14)
+                            .padding(.horizontal, 24).padding(.vertical, 16)
                     }
                     .buttonStyle(.plain)
                     // Blocked people, with their own page to unblock them.
                     Divider().overlay(Palette.border).padding(.vertical, 6)
                     Button { showBlocked = true } label: {
-                        HStack(spacing: 16) {
-                            Image(systemName: "nosign").font(.system(size: 20)).foregroundStyle(Palette.textWhite).frame(width: 24)
+                        // Android ChannelActionRow: grey icon, 16 pt label.
+                        HStack(spacing: 18) {
+                            Image("mo_block").renderingMode(.template).resizable().frame(width: 22, height: 22).foregroundStyle(Palette.textMuted)
                             Text((room ? String(localized: "Blocked participants", bundle: AppLanguage.bundle) : String(localized: "Blocked subscribers", bundle: AppLanguage.bundle)) + " (\(blockedList.count))")
-                                .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                .font(roboto(16)).foregroundStyle(Palette.textWhite)
                             Spacer()
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 14).contentShape(Rectangle())
+                        .padding(.horizontal, 18).padding(.vertical, 16).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

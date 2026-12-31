@@ -373,7 +373,7 @@ struct QrBox: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                if let link, let image = qrImage(link) {
+                if let link, let image = Self.qrImage(link) {
                     Image(uiImage: image).interpolation(.none).resizable()
                 } else {
                     ProgressView().tint(Palette.appAccent).scaleEffect(1.4)
@@ -405,7 +405,7 @@ struct QrBox: View {
     }
 
     // High error correction, no margin: the logo covers a few percent of the code (as Android).
-    private func qrImage(_ text: String) -> UIImage? {
+    static func qrImage(_ text: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "H"
