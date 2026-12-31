@@ -935,7 +935,7 @@ struct PostLanguagesSheet: View {
     @Binding var versions: [String: String]
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
-    static let codes = ["en", "fr", "es", "pt", "de", "it", "ar", "ru", "zh", "hi", "tr", "fa", "uk", "id", "nl", "ja", "ko", "sw", "pl", "vi"]
+    static let codes = ["fr", "en", "es", "de", "pt", "ar", "ru", "zh", "hi", "it", "nl", "tr", "ja", "ko", "sw", "pl", "uk", "fa", "id", "vi"]
     static func name(_ code: String) -> String { AppLanguage.locale.localizedString(forLanguageCode: code)?.capitalized ?? code }
 
     var body: some View {

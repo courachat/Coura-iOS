@@ -1626,26 +1626,38 @@ struct EditPostSheet: View {
     @State private var lang = AppLanguage.locale.language.languageCode?.identifier ?? "en"
     @State private var langs: [String: String] = [:]
     @State private var langsSheet = false
+    @State private var editingLang: String?
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
+                // The main version's language over its text, once there are others (Android).
+                if multiLang && (!langs.isEmpty || !(post.lang ?? "").isEmpty) {
+                    Text(PostLanguagesSheet.name(lang)).font(roboto(14, .semibold)).foregroundStyle(Palette.textWhite)
+                }
                 TextEditor(text: $text).font(roboto(16)).foregroundStyle(Palette.textWhite)
                     .scrollContentBackground(.hidden)
                     .padding(8).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
                     .accessibilityIdentifier("editPostText")
                 if multiLang {
-                    Button { langsSheet = true } label: {
-                        HStack {
-                            Text("Other languages").font(roboto(15, .medium))
-                            Spacer()
-                            Text(lang.uppercased() + (langs.isEmpty ? "" : " + " + langs.keys.sorted().map { $0.uppercased() }.joined(separator: ", ")))
-                                .font(roboto(13)).foregroundStyle(Palette.textMuted).lineLimit(1)
+                    // One line per other version, its text behind the pencil.
+                    ForEach(PostLanguagesSheet.codes.filter { langs[$0] != nil }, id: \.self) { code in
+                        Button { editingLang = code } label: {
+                            HStack {
+                                Text(PostLanguagesSheet.name(code)).font(roboto(15)).foregroundStyle(Palette.textWhite)
+                                Spacer()
+                                Image(systemName: "pencil").font(.system(size: 17)).foregroundStyle(Palette.textMuted)
+                            }
+                            .padding(.vertical, 8).contentShape(Rectangle())
                         }
-                        .foregroundStyle(Palette.appAccent)
-                        .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    let free = PostLanguagesSheet.codes.filter { langs[$0] == nil && $0 != lang }
+                    if !free.isEmpty {
+                        Menu {
+                            ForEach(free, id: \.self) { c in Button(PostLanguagesSheet.name(c)) { editingLang = c } }
+                        } label: { Text("+ Add a language").font(roboto(15, .medium)).foregroundStyle(Palette.appAccent) }
+                    }
                 }
             }
             .padding(16)
@@ -1665,10 +1677,56 @@ struct EditPostSheet: View {
             }
         }
         .sheet(isPresented: $langsSheet) { PostLanguagesSheet(mainLang: $lang, versions: $langs) }
+        .sheet(isPresented: Binding(get: { editingLang != nil }, set: { if !$0 { editingLang = nil } })) {
+            if let code = editingLang {
+                LanguageTextSheet(code: code, initial: langs[code] ?? "", exists: langs[code] != nil) { value in
+                    if let value { langs[code] = value.isEmpty ? nil : value } else { langs[code] = nil }
+                    editingLang = nil
+                } onCancel: { editingLang = nil }
+            }
+        }
         .onAppear {
             text = post.text
             if let l = post.lang, !l.isEmpty { lang = l }
             langs = post.langs ?? [:]
         }
+    }
+}
+
+// One language's text in its own editor (Android LanguageTextDialog): kept when not empty, Delete
+// removes the language. onDone(nil) = delete.
+struct LanguageTextSheet: View {
+    let code: String
+    let initial: String
+    let exists: Bool
+    let onDone: (String?) -> Void
+    let onCancel: () -> Void
+    @State private var text = ""
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                ZStack(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(String(format: String(localized: "Text in %@", bundle: AppLanguage.bundle), PostLanguagesSheet.name(code)))
+                            .font(roboto(16)).foregroundStyle(Palette.textMuted).padding(.horizontal, 13).padding(.vertical, 16)
+                    }
+                    TextEditor(text: $text).font(roboto(16)).foregroundStyle(Palette.textWhite)
+                        .scrollContentBackground(.hidden).padding(8)
+                }
+                .background(RoundedRectangle(cornerRadius: 12).fill(Palette.surfaceBg))
+                if exists {
+                    Button { onDone(nil) } label: { Text("Delete").font(roboto(15, .medium)).foregroundStyle(Palette.danger) }
+                }
+            }
+            .padding(16)
+            .background(Palette.bgDark.ignoresSafeArea())
+            .navigationTitle(Text(PostLanguagesSheet.name(code)))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { onDone(text.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+            }
+        }
+        .onAppear { text = initial }
     }
 }
