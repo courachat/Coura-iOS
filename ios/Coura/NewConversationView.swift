@@ -177,6 +177,9 @@ struct NewConversationView: View {
         // A COURA link pasted in the field: opened like a scanned one.
         let pasted = input.trimmingCharacters(in: .whitespaces)
         if CouraLink.isType(pasted, "invite") || CouraLink.isType(pasted, "add") || Self.isOtherCouraLink(pasted) { handleScan(pasted); return }
+        // An invitation or an ID copied from a mirror of our domain (Android PastedLink): read from
+        // its path alone, the host never contacted nor checked.
+        if let mirrored = CouraLink.fromMirror(pasted) { handleScan(mirrored); return }
         // Any other link: refused as a link, not as a malformed ID (Android profile_paste_link_invalid).
         if pasted.contains("://") { Toast.shared.show("⚠ Invalid link"); return }
         let id = input.trimmingCharacters(in: .whitespaces).uppercased()

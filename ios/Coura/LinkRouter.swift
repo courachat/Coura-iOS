@@ -16,6 +16,17 @@ enum CouraLink {
 
     static func isType(_ raw: String, _ type: String) -> Bool { strip(raw, type: type) != nil }
 
+    // https://<any host>/invite/<code> or /add/<ID>/…, as our own link (Android PastedLink): for
+    // when our domain is unreachable and a link was copied from a mirror.
+    static func fromMirror(_ raw: String) -> String? {
+        guard let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let h = u.host, !h.isEmpty else { return nil }
+        let parts = u.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2, parts[0] == "invite" || parts[0] == "add" else { return nil }
+        return "https://\(host)/" + parts.joined(separator: "/")
+    }
+
     // A message that is only one link, shown as a card (Android "standalone" links).
     static func standalone(_ text: String) -> (type: String, link: String)? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
