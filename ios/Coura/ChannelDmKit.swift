@@ -163,7 +163,10 @@ enum ChannelDmKit {
         case "dm":
             guard !ChannelDms.list(id).contains(where: { $0.id == innerId }) else { return false }
             let text = String((item["text"] as? String ?? "").prefix(4000))
-            let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(ChannelEngine.attachment)
+            // Voice messages not allowed by the creator: dropped here too, whatever the sender's app
+            // shows (Android readDms).
+            let voiceOk = !creatorSide || ChannelStore.shared.channel(id)?.dmVoice == true
+            let files = ((item["files"] as? [[String: Any]]) ?? []).compactMap(ChannelEngine.attachment).filter { voiceOk || !$0.isVoice }
             guard !text.isEmpty || !files.isEmpty else { return false }
             var dm = ChannelDm(id: innerId, text: text, fromCreator: fromCreator, ts: createdAt, status: "received")
             dm.member = creatorSide ? member : nil
