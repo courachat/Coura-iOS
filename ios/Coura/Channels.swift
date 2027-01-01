@@ -496,20 +496,25 @@ enum ChannelEngine {
                   let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: key),
                   Int64(inner.createdAt) <= nowT + day else { continue }
             if let x = (e["tags"] as? [[String]])?.first(where: { $0.first == "expiration" && $0.count > 1 }).flatMap({ Int64($0[1]) }) { expOf[inner.id] = x }
-            // An administrator's item, while it was one (§5.7).
-            if inner.pubkey != id, !c.isRoom, c.adminAt(inner.pubkey, Int64(inner.createdAt)),
-               let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
-               ["post", "edit", "delete", "comments", "block"].contains(item["t"] as? String ?? "") {
-                inners.append(inner); continue
-            }
             if inner.pubkey != id {
-                // A room member: attested for this key by the channel (§7.4, §15); before the end only.
-                guard c.isRoom, Int64(inner.createdAt) < (c.endsAt ?? 0), let g = tagGen[tag],
-                      let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
-                      ["post", "edit", "delete"].contains(item["t"] as? String ?? ""),
-                      let att = (item["att"] as? String).flatMap({ Data(base64Encoded: $0) }), let day = (item["att_j"] as? NSNumber)?.int64Value,
+                let at = Int64(inner.createdAt)
+                guard let g = tagGen[tag],
+                      let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
+                // Written with a key already replaced: only someone the change left out still uses
+                // it (Android KEY_REPLACED_GRACE, 10 min).
+                if let next = c.keys.filter({ $0.g > g }).min(by: { $0.g < $1.g }), at >= next.from + 600 { continue }
+                // Anyone but the channel must have been admitted for this key (§7.4): its attestation.
+                guard let att = (item["att"] as? String).flatMap({ Data(base64Encoded: $0) }), let day = (item["att_j"] as? NSNumber)?.int64Value,
                       couraChannelAttestVerify(channelPkHex: id, memberPkHex: inner.pubkey, generation: UInt32(g), joinedDay: UInt64(day), sig: att)
                 else { continue }
+                let kind = item["t"] as? String ?? ""
+                if c.isRoom {
+                    // A room member, not blocked, before the end only (§15).
+                    guard at < (c.endsAt ?? 0), ["post", "edit", "delete", "poll_close"].contains(kind), !(c.blocked ?? []).contains(inner.pubkey) else { continue }
+                } else {
+                    // An administrator's item, while it was one (§5.7).
+                    guard c.adminAt(inner.pubkey, at), ["post", "edit", "delete", "comments", "block", "pin"].contains(kind) else { continue }
+                }
             }
             inners.append(inner)
         }
