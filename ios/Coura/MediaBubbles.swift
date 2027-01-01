@@ -69,10 +69,16 @@ final class MediaDownloads: ObservableObject {
     }
 
     static func autoDownload(_ f: Attachment, message id: String, peer: String, chats: ChatStore) {
-        autoDownload(f, message: id) { done in chats.setFile(done, message: id, peer: peer) }
+        autoDownload(f, message: id, waitKey: "d|" + peer + "|" + id) { done in chats.setFile(done, message: id, peer: peer) }
     }
 
-    static func autoDownload(_ f: Attachment, message id: String, save: @escaping (Attachment) -> Void) {
+    static func autoDownload(_ f: Attachment, message id: String, group gid: String, groups: GroupStore) {
+        autoDownload(f, message: id, waitKey: "g|" + gid + "|" + id) { done in groups.setFile(done, message: id, group: gid) }
+    }
+
+    // waitKey: where the message is ("d|peer|id" or "g|group|id"), kept on the account's waiting
+    // list while it waits for Wi-Fi (Android AutoDownloadPolicy.addWaiting "d:" / "g:").
+    static func autoDownload(_ f: Attachment, message id: String, waitKey: String? = nil, save: @escaping (Attachment) -> Void) {
         let d = AccountSpace.current.defaults
         let on: (String, Bool) -> Bool = { k, def in d.object(forKey: "coura.pref." + k) as? Bool ?? def }
         let wanted: Bool
@@ -99,24 +105,43 @@ final class MediaDownloads: ObservableObject {
             if free - max(f.size, 0) < 500 * 1024 * 1024 { return }
         }
         if !always && !on("autoDlMobile", true) && NetworkStatus.shared.expensive {
-            let space = AccountSpace.current
-            shared.waitingWifi.append((f, id, save, space))
-            shared.watchWifi()
+            if let waitKey { addWaiting(waitKey) }
             return
         }
         shared.fetch(f, message: id, auto: true, save: save)
     }
 
-    // Files held back on mobile data, fetched once on Wi-Fi.
-    fileprivate var waitingWifi: [(Attachment, String, (Attachment) -> Void, AccountSpace)] = []
-    private var wifiWatch: NSObjectProtocol?
-    fileprivate func watchWifi() {
-        guard wifiWatch == nil else { return }
-        wifiWatch = NotificationCenter.default.addObserver(forName: NetworkStatus.unmetered, object: nil, queue: .main) { _ in
-            Task { @MainActor in
-                let list = MediaDownloads.shared.waitingWifi
-                MediaDownloads.shared.waitingWifi = []
-                for (f, id, save, space) in list { space.run { MediaDownloads.shared.fetch(f, message: id, auto: true, save: save) } }
+    // Files held back on mobile data, per account and kept across restarts (Android
+    // WaitingDownloads): fetched once on Wi-Fi, the settings read again then, so a type turned off
+    // meanwhile, a phone short on space or mobile data again leaves the file to a tap.
+    static let waitingKey = "coura.waitingWifi"
+    static func addWaiting(_ key: String) {
+        let d = AccountSpace.current.defaults
+        var list = d.stringArray(forKey: waitingKey) ?? []
+        guard !list.contains(key) else { return }
+        list.append(key)
+        d.set(Array(list.suffix(1000)), forKey: waitingKey)
+    }
+
+    // On a move to Wi-Fi, and at launch when already on it: every account, never only the one on screen.
+    static func catchUp() {
+        guard !NetworkStatus.shared.expensive, NetworkStatus.shared.online else { return }
+        for session in Accounts.shared.all where session.account.hasAccount {
+            let d = session.space.defaults
+            let list = d.stringArray(forKey: waitingKey) ?? []
+            guard !list.isEmpty else { continue }
+            d.removeObject(forKey: waitingKey)
+            session.space.run {
+                for key in list {
+                    let parts = key.split(separator: "|", maxSplits: 2).map(String.init)
+                    guard parts.count == 3 else { continue }
+                    let (place, mid) = (parts[1], parts[2])
+                    if parts[0] == "d", let f = session.chats.message(mid, peer: place)?.file, f.local == nil {
+                        autoDownload(f, message: mid, peer: place, chats: session.chats)
+                    } else if parts[0] == "g", let f = session.groups.message(mid, group: place)?.file, f.local == nil {
+                        autoDownload(f, message: mid, group: place, groups: session.groups)
+                    }
+                }
             }
         }
     }

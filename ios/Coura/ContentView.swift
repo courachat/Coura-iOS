@@ -440,8 +440,7 @@ struct SessionRunner: ViewModifier {
                                                 text: mentionsMe ? "📣 " + String(localized: "New mention", bundle: AppLanguage.bundle) + "\n" + gBody : gBody,
                                                 groupName: g.name, muted: g.isMuted, messageId: m.id, expiresAt: m.expiresAt, lineKey: m.file?.gridId)
                         if let f = m.file {
-                            let mid = m.id, gid = m.groupId
-                            MediaDownloads.autoDownload(f, message: mid) { done in groups.setFile(done, message: mid, group: gid) }
+                            MediaDownloads.autoDownload(f, message: m.id, group: m.groupId, groups: groups)
                         }
                         let members = g.members
                         Task { await ReceiptGate.shared.enter(); await GroupMessenger.sendDeliveryReceipt(for: m.id, groupId: m.groupId, members: members, me: me, relays: RelayPool()); await ReceiptGate.shared.leave() }

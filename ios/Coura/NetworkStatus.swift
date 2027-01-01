@@ -10,7 +10,7 @@ final class NetworkStatus: ObservableObject {
     @Published private(set) var online = true
     // On mobile data or a personal hotspot (Android onMeteredNetwork): "Wi-Fi only" downloads wait.
     @Published private(set) var expensive = false
-    static let unmetered = Notification.Name("coura.unmeteredNetwork")
+    private var seen = false
     private let monitor = NWPathMonitor()
     private var started = false
 
@@ -23,8 +23,12 @@ final class NetworkStatus: ObservableObject {
             Task { @MainActor in
                 let was = NetworkStatus.shared.expensive
                 NetworkStatus.shared.expensive = costly
-                if was && !costly && now { NotificationCenter.default.post(name: NetworkStatus.unmetered, object: nil) }
+                let first = !NetworkStatus.shared.seen, wasOnline = NetworkStatus.shared.online
+                NetworkStatus.shared.seen = true
                 NetworkStatus.shared.update(now)
+                // On Wi-Fi again (or back online on it), or already on it at launch: the files left waiting come (Android
+                // WaitingDownloads.catchUp).
+                if now && !costly && (was || first || !wasOnline) { MediaDownloads.catchUp() }
             }
         }
         monitor.start(queue: DispatchQueue(label: "coura.network"))

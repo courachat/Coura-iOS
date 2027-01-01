@@ -21,7 +21,12 @@ enum LongText {
     static func parseJson(_ json: String) -> Ref? { try? JSONDecoder().decode(Ref.self, from: Data(json.utf8)) }
 
     // What is shown until the full text has arrived.
-    static func placeholder(_ r: Ref) -> String { r.p.trimmingCharacters(in: .whitespacesAndNewlines) + "…" }
+    // Only the end is trimmed (Android trimEnd): an indented beginning keeps its indent.
+    static func placeholder(_ r: Ref) -> String {
+        var p = Substring(r.p)
+        while let c = p.last, c.isWhitespace { p = p.dropLast() }
+        return String(p) + "…"
+    }
     // Text to show for content that may be a marker (notifications, previews).
     static func displayText(_ content: String) -> String { parse(content).map(placeholder) ?? content }
 
