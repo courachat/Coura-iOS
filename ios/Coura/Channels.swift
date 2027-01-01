@@ -35,6 +35,8 @@ struct ChannelPost: Codable, Identifiable, Equatable {
     var preview: LinkPreview? = nil
     // One of mine in a room still going out ("sending"), or that did not ("failed").
     var status: String? = nil
+    // When it goes from this device (§3.3): the end it was published with (seconds).
+    var expiresAt: Int64? = nil
     var shownText: String { shown(nil).text }
     // Every version, the main one first: (language code, text); the main one's code may be empty.
     var versions: [(code: String, text: String)] {
@@ -189,10 +191,24 @@ final class ChannelStore: ObservableObject {
         space.defaults.removeObject(forKey: "coura.channelPq." + id)
         channels.removeAll { $0.id == id }; save()
     }
-    // Rooms past their end go from this phone, without waiting for anyone (§15).
+    // Rooms past their end go from this phone, without waiting for anyone (§15); and every post past
+    // its end, with its files, offline too (Android purgeAllExpired): the end it was published
+    // with, else the channel's current duration.
     func sweepRooms() {
         let now = Int64(TrustedClock.now)
         for c in channels where (c.endsAt ?? .max) <= now { remove(c.id) }
+        for var c in channels {
+            let fallback = ChannelCreator.retentionSecs(c.retention)
+            let gone = c.posts.filter { p in
+                guard !p.id.hasPrefix("local-"), let end = p.expiresAt ?? fallback.map({ p.ts + $0 }) else { return false }
+                return end < now
+            }
+            guard !gone.isEmpty else { continue }
+            FileTransfer.dropFiles(gone.flatMap { $0.files }.map { Optional($0) })
+            let ids = Set(gone.map { $0.id })
+            c.posts.removeAll { ids.contains($0.id) }
+            upsert(c)
+        }
     }
     func markRead(_ id: String) { if var c = channel(id), c.unread > 0 { c.unread = 0; upsert(c) } }
 }
@@ -452,10 +468,12 @@ enum ChannelEngine {
             events += await pool(c.relays).query(f, timeout: 8)
         }
         var inners: [Event] = []
+        var expOf: [String: Int64] = [:]
         for e in events {
             guard let tag = (e["tags"] as? [[String]])?.first(where: { $0.first == "h" && $0.count > 1 })?[1], let key = tagToKey[tag],
                   let ev = try? couraEventFromJson(json: jsonString(e)), let inner = try? couraChannelUnwrap(outer: ev, convKey: key),
                   Int64(inner.createdAt) <= nowT + day else { continue }
+            if let x = (e["tags"] as? [[String]])?.first(where: { $0.first == "expiration" && $0.count > 1 }).flatMap({ Int64($0[1]) }) { expOf[inner.id] = x }
             // An administrator's item, while it was one (§5.7).
             if inner.pubkey != id, !c.isRoom, c.adminAt(inner.pubkey, Int64(inner.createdAt)),
                let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any],
@@ -537,6 +555,7 @@ enum ChannelEngine {
                 if let l = ChannelLong.ref(item) { c.posts[c.posts.count - 1].longRef = l; ChannelLong.fetchSoon(id, post: inner.id) }
                 if c.isRoom, let r = item["reply_to"] as? String, r.count == 64, r.allSatisfy(\.isHexDigit) { c.posts[c.posts.count - 1].replyTo = r.lowercased() }
                 c.posts[c.posts.count - 1].preview = ChannelLinkPreview.read(item["lp"] as? [String: Any], text: text)
+                c.posts[c.posts.count - 1].expiresAt = expOf[inner.id]
                 if c.lastSync > 0 && inner.pubkey != c.memberPk { c.unread += 1 }
                 added += 1
             case "edit":
