@@ -42,7 +42,53 @@ enum GroupMessenger {
             }
             for await (member, ok) in group where !ok { failed.append(member) }
         }
+        keepOnboarding(failed, groupId: gid)
         return failed
+    }
+
+    // Members not reached yet with the group and my key (offline, no session yet): kept and tried
+    // again at every pass until both went (Android GROUP_ONBOARDING_PENDING / retryPendingGroupOnboarding).
+    private static let onboardingKey = "coura.groupOnboarding"
+    static func keepOnboarding(_ members: [String], groupId gid: String) {
+        guard !members.isEmpty else { return }
+        let d = AccountSpace.current.defaults
+        var list = d.stringArray(forKey: onboardingKey) ?? []
+        for m in members where !list.contains(gid + "|" + m) { list.append(gid + "|" + m) }
+        d.set(Array(list.suffix(500)), forKey: onboardingKey)
+    }
+
+    @MainActor private static var onboardingRunning = false
+    @MainActor private static var onboardingTriedAt = Date.distantPast
+    @MainActor static func retryOnboarding(groups: GroupStore, me: Identity) {
+        let d = AccountSpace.current.defaults
+        let list = d.stringArray(forKey: onboardingKey) ?? []
+        guard !list.isEmpty, !onboardingRunning, Date().timeIntervalSince(onboardingTriedAt) > 300 else { return }
+        onboardingTriedAt = Date()
+        // Still a member of a group I administer; the others are dropped.
+        let items: [(GroupStore.Group, String)] = list.compactMap { e in
+            let p = e.split(separator: "|", maxSplits: 1).map(String.init)
+            guard p.count == 2, let g = groups.group(p[0]), g.isAdmin(me.id), g.removedMe != true, g.members.contains(p[1]) else { return nil }
+            return (g, p[1])
+        }
+        onboardingRunning = true
+        Task {
+            var still: [String] = []
+            let relays = RelayPool()
+            for (g, member) in items {
+                let created: [String: Any] = [
+                    "type": "group_created", "from": me.id, "to": member, "groupId": g.id, "groupName": g.name,
+                    "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": [String](),
+                    "description": g.description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
+                ]
+                let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)) != nil
+                let keyed = notified ? await shareKey(groupId: g.id, to: member, me: me) : false
+                if !(notified && keyed) { still.append(g.id + "|" + member) }
+            }
+            // Entries added meanwhile are kept too.
+            let now = d.stringArray(forKey: onboardingKey) ?? []
+            d.set(now.filter { !list.contains($0) } + still, forKey: onboardingKey)
+            onboardingRunning = false
+        }
     }
 
     // My sender key distribution, over the one-to-one Signal session (GroupManager.sendSkdm).
@@ -156,8 +202,9 @@ enum GroupMessenger {
                 "members": all, "adminId": adminId, "admins": [String](), "relays": [String](),
                 "description": description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
             ]
-            _ = try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)
-            await sendKey(dist, groupId: gid, to: member, me: me, relays: relays)
+            let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)) != nil
+            let keyed = await sendKey(dist, groupId: gid, to: member, me: me, relays: relays)
+            if !(notified && keyed) { keepOnboarding([member], groupId: gid) }
             _ = await sendInner(["isMemberJoined": true, "memberId": member], groupId: gid,
                                 members: existing.filter { $0 != member }, messageId: UUID().uuidString.lowercased(),
                                 ts: nowMs(), me: me, relays: relays)

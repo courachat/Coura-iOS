@@ -442,6 +442,7 @@ struct SessionRunner: ViewModifier {
                     }
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
+                    GroupMessenger.retryOnboarding(groups: groups, me: me)
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
                     for m in GroupRecovery.shared.takeReady(groups) + inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else {
