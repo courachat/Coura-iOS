@@ -81,8 +81,30 @@ final class GroupStore: ObservableObject {
 
     var memberSets: [String: Set<String>] { Dictionary(uniqueKeysWithValues: groups.map { ($0.id, Set($0.members)) }) }
 
+    // Who left a group or was removed from it (Android GroupManager.markOutOfGroup): their messages
+    // are refused while they are not members again, not held as if they were about to arrive.
+    private static let outKey = "coura.groups.out"
+    private func markOut(_ aliases: [String], group id: String) {
+        guard !aliases.isEmpty else { return }
+        let d = AccountSpace.current.defaults
+        var list = d.stringArray(forKey: Self.outKey) ?? []
+        for a in aliases where !list.contains(id + "|" + a) { list.append(id + "|" + a) }
+        d.set(Array(list.suffix(2000)), forKey: Self.outKey)
+    }
+    // Per group, the former members who are not members again.
+    var outSets: [String: Set<String>] {
+        var out: [String: Set<String>] = [:]
+        for entry in AccountSpace.current.defaults.stringArray(forKey: Self.outKey) ?? [] {
+            let p = entry.split(separator: "|", maxSplits: 1).map(String.init)
+            guard p.count == 2, group(p[0])?.members.contains(p[1]) != true else { continue }
+            out[p[0], default: []].insert(p[1])
+        }
+        return out
+    }
+
     func upsert(id: String, name: String, adminId: String, members: [String], description: String) {
         if let i = groups.firstIndex(where: { $0.id == id }) {
+            markOut(groups[i].members.filter { !members.contains($0) }, group: id)
             groups[i].name = name
             groups[i].adminId = adminId
             groups[i].members = members
@@ -281,6 +303,7 @@ final class GroupStore: ObservableObject {
     func removeMember(_ member: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
         groups[i].members.removeAll { $0 == member }
+        markOut([member], group: id)
         save()
     }
 

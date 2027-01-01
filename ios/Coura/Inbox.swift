@@ -118,6 +118,8 @@ final class Inbox: ObservableObject {
     var groupMembers: [String: Set<String>] = [:]
     // Blocked contacts, set before each refresh too.
     var blocked: Set<String> = []
+    // Former members of each group (left or removed, not back since): their messages are refused.
+    var groupOut: [String: Set<String>] = [:]
     private func allowed(_ gid: String, _ sender: String) -> Bool { groupMembers[gid].map { $0.contains(sender) } ?? true }
 
     // Group messages waiting for their sender key: which group, which sender (GroupRecovery asks).
@@ -283,6 +285,8 @@ final class Inbox: ObservableObject {
                 // Only members post (the group id is in invite links). Someone just added, whose
                 // arrival is not in the roster here yet, is held rather than dropped and read as soon
                 // as they are (Android bufferPendingGroupMessage / releaseParkedFrom).
+                // Someone who left or was removed: refused, not held (Android isOutOfGroup).
+                if groupOut[gid]?.contains(env.from) == true { continue }
                 guard allowed(gid, env.from) else {
                     if held.filter({ $0.sender == env.from }).count < 200 { held.append((gid, env.from, body, mid, ts)) }
                     continue

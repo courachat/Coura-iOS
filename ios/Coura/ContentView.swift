@@ -254,6 +254,7 @@ struct SessionRunner: ViewModifier {
                         }
                     }
                     inbox.groupMembers = groups.memberSets
+                    inbox.groupOut = groups.outSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
                     await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
                     // Link conversations: their own channels; a new one shows under the declared name.
@@ -445,6 +446,9 @@ struct SessionRunner: ViewModifier {
                             if !groups.isGone(m.groupId) { GroupRecovery.shared.park(m) }
                             continue
                         }
+                        // "Only administrators can send": a member's message is not taken (Android
+                        // handleGroupMessagePayload; receipts and notices travel apart).
+                        if g.onlyAdmins == true && !g.isAdmin(m.senderId) { continue }
                         // A disappearing message already past its end is dropped on arrival.
                         if let end = m.expiresAt, end <= Int64(TrustedClock.now * 1000) { continue }
                         if deletedEarly.contains(m.senderId + "|" + m.id) { continue }
