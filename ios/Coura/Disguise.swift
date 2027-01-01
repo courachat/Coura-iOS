@@ -23,8 +23,9 @@ final class Disguise: ObservableObject {
             store.set(old, forKey: Self.typeKey)
             if let p = legacy.string(forKey: Self.prevIconKey) { store.set(p, forKey: Self.prevIconKey) }
         }
-        kind = store.string(forKey: Self.typeKey).flatMap(Kind.init)
-        covering = kind != nil
+        let current = store.string(forKey: Self.typeKey).flatMap(Kind.init)
+        kind = current
+        covering = current != nil
     }
 
     // Disguised and not in use: nothing rings or shows a notification (Android: every
