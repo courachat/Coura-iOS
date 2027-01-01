@@ -26,7 +26,9 @@ final class AccountsTests: XCTestCase {
         // A notification banner (the room poll of another test) may cover the header and take the
         // tap: tapped again once it has gone.
         for _ in 0..<4 {
-            app.buttons["menu"].tap(); sleep(1)
+            // Covered for a moment by the banner: only tapped while it is there, else tried again.
+            if app.buttons["menu"].exists && app.buttons["menu"].isHittable { app.buttons["menu"].tap() }
+            sleep(1)
             if any("menu-settings").waitForExistence(timeout: 3) { break }
             sleep(4)
         }
