@@ -68,8 +68,22 @@ enum RelaySettings {
     // ms; nil when it fails (Android pingHost).
     static func ping(_ url: String, timeout: TimeInterval = 2) async -> Int? {
         guard !Net.blocked, let comps = URLComponents(string: url), let host = comps.host else { return nil }
-        let port = NWEndpoint.Port(integerLiteral: NWEndpoint.Port.IntegerLiteralType(comps.port ?? 443))
         let start = Date()
+        // Under Tor the probe goes through Tor like everything else (a direct socket would reveal
+        // which host is being probed): an HTTPS request over Net.session, timed to its first answer
+        // — any HTTP answer means the TLS handshake (and its hostname check) went through.
+        if TorService.enabled {
+            var c = URLComponents()
+            c.scheme = comps.scheme == "ws" ? "http" : "https"
+            c.host = host
+            c.port = comps.port
+            guard let u = c.url else { return nil }
+            var req = URLRequest(url: u, timeoutInterval: max(timeout, 10))
+            req.httpMethod = "HEAD"
+            guard (try? await Net.session.data(for: req)) != nil else { return nil }
+            return Int(Date().timeIntervalSince(start) * 1000)
+        }
+        let port = NWEndpoint.Port(integerLiteral: NWEndpoint.Port.IntegerLiteralType(comps.port ?? 443))
         return await withCheckedContinuation { cont in
             let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tls)
             var done = false
@@ -451,7 +465,9 @@ struct ServerList {
 // STUN Binding Request over UDP (RFC 5389): the reachability probe for STUN/TURN, the reply's
 // magic cookie and transaction id checked (Android stunPing).
 func stunPing(_ address: String, timeout: TimeInterval = 2) async -> Int? {
-    guard !Net.blocked else { return nil }
+    // Never under Tor: calls are off there, and a UDP probe can't go through Tor's SOCKS port, so
+    // it would reveal these addresses in clear.
+    guard !Net.blocked, !TorService.enabled else { return nil }
     let parts = address.split(separator: ":")
     let host = String(parts.first ?? ""), port = UInt16(parts.count > 1 ? String(parts[1]) : "3478") ?? 3478
     var tid = [UInt8](repeating: 0, count: 12)
