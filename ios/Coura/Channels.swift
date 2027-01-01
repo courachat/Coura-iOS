@@ -438,6 +438,9 @@ enum ChannelEngine {
                 if var a = c.admins, let i = a.firstIndex(where: { $0.pk == c.memberPk }) { a[i].until = (item["until"] as? NSNumber)?.int64Value ?? now(); c.admins = a }
             // The creator's private answer (§5.8).
             case "dm", "dm_ack", "dm_delete", "dm_edit", "dm_pin":
+                // A rejoined channel starts its private conversation empty: the creator's older messages
+                // stay behind (Android, 10 minutes of margin for clocks).
+                if Int64(inner.createdAt) < c.createdAt - 600 { break }
                 if ChannelDmKit.apply(id, member: c.memberPk, fromCreator: true, innerId: inner.id, createdAt: Int64(inner.createdAt), item: item) {
                     let m = c.memberPk
                     Task { await ChannelDmKit.sendReceipts(id, member: m) }
