@@ -377,9 +377,8 @@ struct GroupChatView: View {
             CameraPicker(onDone: { d, n, m in showCamera = false; pending.append(PendingFile(data: d, name: n, mime: m)) }, onCancel: { showCamera = false })
                 .ignoresSafeArea()
         }
-        .fullScreenCover(isPresented: Binding(get: { decrypting != nil }, set: { if !$0 { decrypting = nil } })) {
-            NavigationStack { DecryptFileView(preset: decrypting) }
-        }
+        // A .coura received here: its key asked in a dialog (Android FileViewer decrypt dialog).
+        .overlay { if let u = decrypting { CouraKeyDialog(url: u) { decrypting = nil } } }
         .fullScreenCover(isPresented: $newPoll) {
             NewPollView(showHideNames: true, onDismiss: { newPoll = false }) { spec in newPoll = false; sendPoll(spec) }
         }

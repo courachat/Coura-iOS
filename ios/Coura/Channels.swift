@@ -187,7 +187,7 @@ enum ChannelEngine {
     static let metaTtl: Int64 = 30 * 86_400
 
     enum Refusal { case invalid, expired, used, closed, blocked, notFound, full }
-    struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool; var endsAt: Int64 = 0 }
+    struct Preview { let channelId: String; let name: String; let about: String; let approval: Bool; let subscribers: Int?; let creatorRelays: Bool; var endsAt: Int64 = 0; var picture: Attachment? = nil }
 
     static func now() -> Int64 { Int64(TrustedClock.now) }
 
@@ -258,7 +258,8 @@ enum ChannelEngine {
                                 about: ((p?["about_langs"] as? [String: String])?[AppLanguage.locale.language.languageCode?.identifier ?? "en"]).flatMap { $0.isEmpty ? nil : $0 } ?? p?["about"] as? String ?? "", approval: item?["approval"] as? Bool ?? false,
                                 subscribers: (p?["subscribers"] as? NSNumber)?.intValue,
                                 creatorRelays: !((item?["relays"] as? [String]) ?? link.relays).isEmpty,
-                                endsAt: item?["room"] as? Bool == true ? (item?["ends_at"] as? NSNumber)?.int64Value ?? 0 : 0))
+                                endsAt: item?["room"] as? Bool == true ? (item?["ends_at"] as? NSNumber)?.int64Value ?? 0 : 0,
+                                picture: (p?["picture"] as? [String: Any]).flatMap(attachment)))
     }
     struct RefusalBox: Error { let reason: Refusal; let name: String?; init(_ r: Refusal, _ n: String?) { reason = r; name = n } }
 
@@ -591,12 +592,28 @@ struct JoinChannelView: View {
     @State private var preview: ChannelEngine.Preview?
     @State private var refused: ChannelEngine.RefusalBox?
     @State private var joining = false
+    @State private var previewPicture: UIImage?
+
+    // The channel's picture from the link (Android rememberChannelPicture): only from a known file
+    // server, so a server the creator chose never sees who opens the link.
+    private func loadPreviewPicture(_ pic: Attachment?) async {
+        guard let pic, let url = pic.url, FileTransfer.isAutoDownloadHost(url), let key = pic.key.flatMap({ Data(base64Encoded: $0) }),
+              let body = await FileTransfer.download(url), let data = try? FileTransfer.open(body, key: key) else { return }
+        previewPicture = UIImage(data: data)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer()
             if let p = preview {
-                channelAvatar(p.name, 104, id: p.channelId, room: isRoomLink)
+                Group {
+                    if let img = previewPicture {
+                        Image(uiImage: img).resizable().scaledToFill().frame(width: 104, height: 104).clipShape(Circle())
+                    } else {
+                        channelAvatar(p.name, 104, id: p.channelId, room: p.endsAt > 0)
+                    }
+                }
+                .task(id: p.picture?.url) { await loadPreviewPicture(p.picture) }
                 ChannelTitle(id: p.channelId, name: p.name, size: 22, badgeSize: 22).padding(.top, 18)
                 if isCertifiedChannel(p.channelId) { CertifiedLabel(id: p.channelId, size: 14).padding(.top, 4) }
                 if p.endsAt > 0 {
@@ -1713,7 +1730,32 @@ struct ChannelView: View {
     }
 
     // A file of a post: fetched, then a photo or a video opens here; a view-once one, once.
+    // A file post that could not go out: a tap on it sends it again (Android onRetry), its files
+    // still on this phone.
+    private func retryPost(_ p: ChannelPost) {
+        guard let sk = account.privateKey() else { return }
+        let cid = channelId
+        func mark(_ status: String) {
+            guard var c = ChannelStore.shared.channel(cid), let k = c.posts.firstIndex(where: { $0.id == p.id }) else { return }
+            c.posts[k].status = status
+            ChannelStore.shared.upsert(c)
+        }
+        mark("pending")
+        Task {
+            var uploaded: [Attachment] = []
+            for (i, a) in p.files.enumerated() {
+                guard let up = await FileSender.upload(a, accountSk: sk, progressId: p.id + "-" + String(i)) else { break }
+                uploaded.append(up)
+            }
+            guard uploaded.count == p.files.count else { mark("failed"); Toast.shared.show("⚠ Unstable connection — try again"); return }
+            if var c = ChannelStore.shared.channel(cid) { c.posts.removeAll { $0.id == p.id }; ChannelStore.shared.upsert(c) }
+            if !(await ChannelCreator.publishItem(cid, text: p.text, files: uploaded)) { Toast.shared.show("⚠ Unstable connection — try again") }
+        }
+    }
+
     private func open(_ p: ChannelPost, _ i: Int) {
+        if p.status == "failed" { retryPost(p); return }
+        if p.status == "pending" { return }
         if ChannelViewOnce.open(channelId, post: p, index: i, mine: mine, show: { viewOnceOpen = ChannelViewOnce.Shown(post: p.id, index: i, url: $0, kind: $1) }) { return }
         let f = p.files[i]
         if let u = f.localURL, FileManager.default.fileExists(atPath: u.path) {

@@ -540,7 +540,7 @@ enum AdminLinks {
         let t = UInt64(ChannelEngine.now())
         var item: [String: Any] = ["t": "link", "closed": false, "blocked": c.blocked ?? [],
                                    "keys": c.keys.map { ["g": $0.g, "key": $0.key.map { String(format: "%02x", $0) }.joined(), "from": $0.from] },
-                                   "relays": c.relays, "preview": ["name": c.name, "about": c.about]]
+                                   "relays": c.relays, "preview": adminPreview(c)]
         if kind == "single" { item["single"] = true; item["used"] = false }
         let exp = expiresAt > 0 ? UInt64(expiresAt) : t + UInt64(ChannelCreator.keepLongest)
         let pool = RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays)
@@ -588,4 +588,14 @@ enum AdminLinks {
             for l in o.links where !l.closed { await ChannelCreator.publishLinkItem(id, invitePk: l.invitePk, closed: false) }
         }
     }
+}
+
+// What an administrator's link shows before joining (Android link item preview): name, description,
+// picture, and the count from meta when the creator shows it.
+@MainActor func adminPreview(_ c: ChannelRec) -> [String: Any] {
+    var p: [String: Any] = ["name": c.name, "about": c.about]
+    if c.multiLang == true, let l = c.aboutLangs, !l.isEmpty { p["about_langs"] = l }
+    if let pic = c.picture, pic.url != nil { p["picture"] = ChannelCreator.fileRef(pic) }
+    if c.showSubs == true, let n = c.subscribers { p["subscribers"] = n }
+    return p
 }

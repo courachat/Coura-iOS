@@ -163,6 +163,8 @@ enum ChannelCreator {
             item["relays"] = c.relays
             var preview: [String: Any] = ["name": c.name, "about": c.about]
             if c.multiLang == true, let l = c.aboutLangs, !l.isEmpty { preview["about_langs"] = l }
+            if let pic = c.picture, pic.url != nil { preview["picture"] = fileRef(pic) }
+            if c.showSubs == true { preview["subscribers"] = o.members.count }
             item["preview"] = preview
         }
         let t = UInt64(ChannelEngine.now())

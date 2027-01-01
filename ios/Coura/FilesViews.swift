@@ -418,3 +418,92 @@ struct FileDoc: FileDocument {
     init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { try FileWrapper(url: url) }
 }
+
+// A .coura received in a conversation (Android FileViewer's decrypt dialog): its key asked in a
+// dialog, then the file shown as it originally was (an archive as its list).
+struct CouraKeyDialog: View {
+    let url: URL
+    let onClose: () -> Void
+    @State private var key = ""
+    @State private var shown = false
+    @State private var error = ""
+    @State private var busy = false
+    @State private var preview: URL?
+    @State private var archive: (url: URL, name: String)?
+    @State private var dir = workDir()
+    @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea().onTapGesture(perform: onClose)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Open a .coura file").font(roboto(15, .bold)).foregroundStyle(Palette.textWhite)
+                Text("Enter the key used when the file was saved").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.top, 4)
+                HStack(spacing: 0) {
+                    Group {
+                        if shown { TextField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted)) }
+                        else { SecureField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted)) }
+                    }
+                    .font(roboto(13)).foregroundStyle(Palette.textWhite).tint(Palette.textWhite)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
+                    .onChange(of: key) { _, _ in error = "" }
+                    // Same eye as the Files tab's key field: shows what was typed.
+                    if !key.isEmpty {
+                        Button { shown.toggle() } label: {
+                            Image(shown ? "mo_visibility_off" : "mo_visibility").renderingMode(.template).resizable()
+                                .frame(width: 20, height: 20).foregroundStyle(Palette.textMuted).frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, 12).padding(.trailing, 4).frame(height: 40)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Palette.surfaceBg))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.border, lineWidth: 1))
+                .padding(.top, 16)
+                if !error.isEmpty { Text(error).font(roboto(12)).foregroundStyle(Palette.danger).padding(.top, 4) }
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Text("Cancel").font(roboto(13)).foregroundStyle(Palette.textMuted)
+                            .frame(maxWidth: .infinity).frame(height: 40)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(scheme == .dark ? Color.white.opacity(0.08) : Color(hex: 0xF1F3F6)))
+                    }
+                    Button(action: decrypt) {
+                        Group { if busy { ProgressView().tint(.white) } else { Text("Decrypt").font(roboto(13, .semibold)) } }
+                            .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 40)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Palette.accentBlue))
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("couraDecrypt")
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 16)
+            }
+            .padding(20)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.dialogBg))
+            .padding(.horizontal, 24)
+        }
+        .onAppear { focused = true }
+        .fullScreenCover(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil; onClose() } })) {
+            if let preview { DecryptedFileViewer(url: preview, onClose: { self.preview = nil; onClose() }) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { archive != nil }, set: { if !$0 { archive = nil; onClose() } })) {
+            if let a = archive { NavigationStack { ArchiveView(zip: a.url, name: a.name) { archive = nil; onClose() } } }
+        }
+    }
+
+    private func decrypt() {
+        guard !key.isEmpty else { error = String(localized: "Enter the key.", bundle: AppLanguage.bundle); return }
+        busy = true
+        let k = key, input = url, out = dir
+        Task.detached {
+            let r = try? CouraContainer.decrypt(password: k, input: input, outputDir: out)
+            await MainActor.run {
+                busy = false
+                if let r, r.mime == "application/zip", r.name.lowercased().hasSuffix(".zip") { archive = (r.url, r.name) }
+                else if let r { key = ""; preview = r.url }
+                else { error = String(localized: "Wrong key or corrupted file.", bundle: AppLanguage.bundle) }
+            }
+        }
+    }
+}
