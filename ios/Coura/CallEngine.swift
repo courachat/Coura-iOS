@@ -133,6 +133,9 @@ final class CallEngine: NSObject, ObservableObject {
     }
 
     private func incomingOffer(from: String, sdp: String, callType: String, mk: String? = nil) {
+        // Tor: incoming calls silently ignored, answering would reveal the real IP through WebRTC
+        // (Android TorModeState.blocksCalls).
+        if TorService.enabled { return }
         // Privacy → Who can call me (default "My contacts"): refused with a known reject.
         let allowed: Bool
         switch PrivacyPrefs.callPrivacy {
@@ -263,6 +266,9 @@ final class CallEngine: NSObject, ObservableObject {
     }
 
     private func setUp(peer: String, video: Bool) async {
+        // Fail closed whatever path asked for a call: no peer connection under Tor or in airplane
+        // mode (Android WebRtcManager.createPeerConnection).
+        guard !TorService.enabled, !AppSettings.airplaneOn else { return }
         if factory == nil {
             LKRTCInitializeSSL()
             factory = LKRTCPeerConnectionFactory(encoderFactory: LKRTCDefaultVideoEncoderFactory(),

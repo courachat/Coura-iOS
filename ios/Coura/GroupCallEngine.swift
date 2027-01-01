@@ -155,6 +155,8 @@ final class GroupCallEngine: NSObject, ObservableObject {
     private func ring(_ gid: String, type: String) {
         guard roomId != gid, !dismissed.contains(gid), let name = groupName(gid) else { return }
         if ChatLock.shared.isLocked(gid) { dismissed.insert(gid); onLockedCall(gid); return }
+        // Tor: no ringing for a call that could not be joined without revealing the IP (Android).
+        if TorService.enabled { return }
         // Disguised and in the background: nothing gives COURA away (Android DisguiseManager check).
         if Disguise.shared.kind != nil && !Notifier.shared.appActive { return }
         guard ringing != gid else { return }
@@ -320,7 +322,8 @@ final class GroupCallEngine: NSObject, ObservableObject {
     }
 
     private func connect(_ peer: String, initiator: Bool, groupId: String, type: String) {
-        guard let factory, let audioSource else { return }
+        // Fail closed: never a peer connection under Tor or in airplane mode (Android).
+        guard !TorService.enabled, !AppSettings.airplaneOn, let factory, let audioSource else { return }
         pcs[peer]?.close()
         Task {
             let config = LKRTCConfiguration()
