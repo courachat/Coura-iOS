@@ -298,6 +298,8 @@ struct VoiceBubble: View {
     var avatarId: String
     var avatarName: String
     var onDownload: () -> Void
+    // A view-once voice opened full screen shows no time (Android time = "").
+    var showTime = true
     @ObservedObject private var player = VoicePlayer.shared
     @ObservedObject private var downloads = MediaDownloads.shared
     @State private var bars: [Float] = Array(repeating: 0.15, count: 50)
@@ -357,7 +359,7 @@ struct VoiceBubble: View {
                     .padding(.leading, sent ? 100 : 54)
                 Spacer()
                 HStack(spacing: 2) {
-                    Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55))
+                    if showTime { Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.55)) }
                     if sent { Tick(status: message.status) }
                 }
                 .padding(.trailing, sent ? 7 : 58)

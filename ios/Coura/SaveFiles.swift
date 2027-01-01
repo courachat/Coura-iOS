@@ -18,8 +18,14 @@ struct SaveFilesSheet: View {
     @Environment(\.colorScheme) private var scheme
     @FocusState private var keyFocused: Bool
 
+    // Files already encrypted (.coura): saved as they are at once, no choice asked (Android).
+    private var allCoura: Bool { !files.isEmpty && files.allSatisfy { $0.name.lowercased().hasSuffix(".coura") } }
+
     var body: some View {
         ZStack {
+            // Kept so the save sheet has a view to hang on while nothing else shows.
+            Color.clear.frame(width: 1, height: 1)
+            if !allCoura {
             Color.black.opacity(0.5).ignoresSafeArea().onTapGesture { if !working { onClose() } }
             VStack(alignment: .leading, spacing: 10) {
                 Text(files.count == 1 ? String(localized: "Save the file", bundle: AppLanguage.bundle)
@@ -82,7 +88,9 @@ struct SaveFilesSheet: View {
             .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 8)
             .background(RoundedRectangle(cornerRadius: 24).fill(Palette.dialogBg))
             .padding(.horizontal, 24)
+            }
         }
+        .onAppear { if allCoura { encrypted = false; save() } }
         // One file keeps its name (".coura" added when encrypted); several go together.
         .fileExporter(isPresented: Binding(get: { exporting && docs.count == 1 }, set: { if !$0 { exporting = false } }), document: docs.first,
                       contentType: .data, defaultFilename: exportName) { r in

@@ -19,6 +19,9 @@ struct FoldedText: View {
     var moreColor: Color = Palette.accentBlue
     // Extra space between lines (a conversation's text: Android lineHeight 1.6× its size).
     var lineSpacing: CGFloat = 0
+    // The bubble's own color: "… See more" sits at the end of the last line shown, over the words
+    // it covers (Android puts it inline, right after the last visible word).
+    var maskColor: Color = Palette.bubbleReceived
     static let lines = 20
     @ObservedObject private var expanded = ExpandedTexts.shared
     @State private var fullHeight: CGFloat = 0
@@ -32,7 +35,7 @@ struct FoldedText: View {
             Text(text).font(font).foregroundStyle(color).tint(linkGreen).lineSpacing(lineSpacing).fixedSize(horizontal: false, vertical: true)
         } else {
             let open = expanded.open.contains(key)
-            VStack(alignment: .leading, spacing: 2) {
+            ZStack(alignment: .bottomTrailing) {
                 Text(text).font(font).foregroundStyle(color).tint(linkGreen).lineSpacing(lineSpacing)
                     .lineLimit(open ? nil : Self.lines)
                     .fixedSize(horizontal: false, vertical: true)
@@ -47,7 +50,13 @@ struct FoldedText: View {
                         alignment: .topLeading)
                 if !open && fullHeight > shownHeight + 1 {
                     Button { withAnimation(.easeOut(duration: 0.2)) { expanded.unfold(key) } } label: {
-                        Text("… " + String(localized: "See more", bundle: AppLanguage.bundle)).font(font.weight(.semibold)).foregroundStyle(moreColor)
+                        HStack(spacing: 0) {
+                            Text("… ").font(font).foregroundStyle(color)
+                            Text("See more").font(font.weight(.semibold)).foregroundStyle(moreColor)
+                        }
+                        .padding(.leading, 14)
+                        .background(LinearGradient(stops: [.init(color: maskColor.opacity(0), location: 0), .init(color: maskColor, location: 0.35)],
+                                                   startPoint: .leading, endPoint: .trailing))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("seeMore")

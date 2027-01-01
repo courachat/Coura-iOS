@@ -92,8 +92,14 @@ struct ViewOnceView: View {
     let kind: String
     // An audio file's name, shown in its bubble.
     var name: String? = nil
+    // Who sent it: the avatar of its voice bubble (Android VoiceMessagePlayer).
+    var senderId: String = ""
+    var senderName: String = ""
     let onClose: () -> Void
     @State private var player: AVPlayer?
+    // A voice played from a copy in the media folder, gone when this closes.
+    @State private var voiceCopy: String?
+    private let voiceId = "vo-" + UUID().uuidString
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -101,9 +107,23 @@ struct ViewOnceView: View {
             Group {
                 if kind == "image", let d = try? Data(contentsOf: url), let img = UIImage(data: d) {
                     Image(uiImage: img).resizable().scaledToFit()
-                } else if kind == "audio" || kind == "audiofile" {
+                } else if kind == "audio" {
+                    // A recorded voice: the conversation's voice bubble (waveform, avatar), floating on
+                    // black, with no time (Android VoiceMessagePlayer in ViewOnceScreen).
+                    if let local = voiceCopy {
+                        VoiceBubble(message: ChatStore.Message(id: voiceId, text: "", ts: 0, sent: false, status: "delivered",
+                                                               file: Attachment(kind: "audio", name: "voice.aac", mime: "audio/aac", size: 0, url: nil, key: nil,
+                                                                                inline: nil, local: local, duration: nil, width: nil, height: nil)),
+                                    file: Attachment(kind: "audio", name: "voice.aac", mime: "audio/aac", size: 0, url: nil, key: nil,
+                                                     inline: nil, local: local, duration: nil, width: nil, height: nil),
+                                    avatarId: senderId, avatarName: senderName, onDownload: {}, showTime: false)
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 16).fill(Palette.bubbleReceived))
+                            .frame(maxWidth: 320)
+                    }
+                } else if kind == "audiofile" {
                     // Same received bubble as in the conversation, floating on black (Android).
-                    ViewOnceAudio(url: url, name: kind == "audiofile" ? name : nil)
+                    ViewOnceAudio(url: url, name: name)
                 } else if let player {
                     VideoPlayer(player: player)
                 }
@@ -122,6 +142,9 @@ struct ViewOnceView: View {
             }
         }
         .onAppear {
+            if kind == "audio", voiceCopy == nil, let d = try? Data(contentsOf: url) {
+                voiceCopy = FileTransfer.store(d, id: voiceId, ext: url.pathExtension.isEmpty ? "aac" : url.pathExtension)
+            }
             guard kind == "video" else { return }
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             let p = AVPlayer(url: url)
@@ -132,7 +155,11 @@ struct ViewOnceView: View {
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { n in
             if let item = n.object as? AVPlayerItem, item === player?.currentItem { onClose() }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear {
+            player?.pause()
+            if VoicePlayer.shared.playingId == voiceId { VoicePlayer.shared.stop() }
+            if let c = voiceCopy { FileTransfer.remove(c); voiceCopy = nil }
+        }
     }
 }
 

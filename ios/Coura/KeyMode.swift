@@ -191,7 +191,12 @@ struct KeyedContent: View {
         let mid = id
         Task {
             defer { working = false }
-            guard let body = await FileTransfer.download(fileUrl), let data = try? FileTransfer.open(body, key: k) else { wrong = true; return }
+            // Already fetched while it waited to appear (KeyedPredownload); else fetched now.
+            let pre = KeyedPredownload.shared.body(mid)
+            let fetched: Data?
+            if let pre { fetched = pre } else { fetched = await FileTransfer.download(fileUrl) }
+            guard let body = fetched, let data = try? FileTransfer.open(body, key: k) else { wrong = true; return }
+            KeyedPredownload.shared.forget(mid)
             let name = d["fileName"] as? String ?? "file"
             let mime = d["fileMime"] as? String ?? "application/octet-stream"
             let voice = d["isVoice"] as? Bool == true
@@ -224,4 +229,36 @@ struct KeyedContent: View {
             DocumentBubble(message: m, file: f, onOpen: {}).padding(.horizontal, -12).padding(.vertical, -7)
         }
     }
+}
+
+// A file received in key mode appears in the conversation only once fully downloaded (Android
+// KeyedFilePreDownloadCache): no "downloading" bubble, the message is simply absent until then.
+// Only the network part is done early, the still-encrypted envelope on disk; never the decryption.
+@MainActor
+final class KeyedPredownload: ObservableObject {
+    static let shared = KeyedPredownload()
+    @Published private(set) var ready: Set<String> = []
+    private var running: Set<String> = []
+    private var dir: URL { FileManager.default.temporaryDirectory.appendingPathComponent("keyed_predownload", isDirectory: true) }
+    private func file(_ id: String) -> URL { dir.appendingPathComponent(id + ".env") }
+
+    func isReady(_ id: String) -> Bool {
+        // Read during the view update: never publishes a change from here.
+        ready.contains(id) || FileManager.default.fileExists(atPath: file(id).path)
+    }
+
+    func ensure(_ id: String, url: String) {
+        guard !isReady(id), !running.contains(id) else { return }
+        running.insert(id)
+        let dest = file(id), folder = dir
+        Task {
+            defer { running.remove(id) }
+            guard let body = await FileTransfer.download(url) else { return }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if (try? body.write(to: dest, options: .atomic)) != nil { ready.insert(id) }
+        }
+    }
+
+    func body(_ id: String) -> Data? { try? Data(contentsOf: file(id)) }
+    func forget(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
 }

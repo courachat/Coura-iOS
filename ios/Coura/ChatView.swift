@@ -58,10 +58,17 @@ struct ChatView: View {
     @State private var dismissedPreviewUrl: String?
     @ObservedObject private var keyMode = KeyMode.shared
     @ObservedObject private var polls = PollStore.shared
+    @ObservedObject private var keyedPre = KeyedPredownload.shared
 
     var body: some View {
         let conv = chats.conversation(peerId)
-        let messages = conv?.messages ?? []
+        // A file received in key mode shows once downloaded (Android KeyedFilePreDownloadCache).
+        let messages = (conv?.messages ?? []).filter { m in
+            guard !m.sent, let u = m.keyedFileUrl, !u.isEmpty, m.keyed != nil else { return true }
+            if keyedPre.isReady(m.id) { return true }
+            keyedPre.ensure(m.id, url: u)
+            return false
+        }
         let selectedMsgs = messages.filter { selected.contains($0.id) }
         VStack(spacing: 0) {
             if searching && selected.isEmpty {
@@ -309,7 +316,7 @@ struct ChatView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { viewOnceOpen != nil }, set: { if !$0, let o = viewOnceOpen { ViewOnce.discard(o.0, peer: peerId, chats: chats); viewOnceOpen = nil } })) {
             if let o = viewOnceOpen {
-                ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image", name: o.0.file?.name) {
+                ViewOnceView(url: o.1, kind: o.0.file?.kind ?? "image", name: o.0.file?.name, senderId: peerId, senderName: chats.conversation(peerId)?.name ?? "") {
                     ViewOnce.discard(o.0, peer: peerId, chats: chats)
                     viewOnceOpen = nil
                 }
@@ -1023,7 +1030,8 @@ struct MessageBubble: View {
                     FoldedText(text: message.text.isEmpty ? AttributedString(String(localized: "🔒 Encrypted", bundle: AppLanguage.bundle)) : linkified(message.text, sent: message.sent), key: message.text,
                                font: roboto(MessageFontSize.size(settings.messageFontSize)),
                                color: message.sent ? .white : Palette.textWhite, moreColor: message.sent ? .white : Palette.accentBlue,
-                               lineSpacing: MessageFontSize.size(settings.messageFontSize) * (lineFactor - 1.17))
+                               lineSpacing: MessageFontSize.size(settings.messageFontSize) * (lineFactor - 1.17),
+                               maskColor: message.sent ? (bubbleColor ?? Palette.bubbleSent) : Palette.bubbleReceived)
                         // Android's line height also leaves room above the first line.
                         .padding(.vertical, MessageFontSize.size(settings.messageFontSize) * (lineFactor - 1.17) / 2)
                     // The rest of a long text, from a server the sender chose: on a tap.
