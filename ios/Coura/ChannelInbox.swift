@@ -579,7 +579,7 @@ enum AdminLinks {
                       let sk = Data(hexString: skHex), let pk = try? couraChannelPublicKey(secret: sk),
                       !o.links.contains(where: { $0.invitePk == pk }),
                       let kind = item["kind"] as? String, kind == "timed" || kind == "single" else { continue }
-                o.links.append(OwnLink(inviteSk: sk, invitePk: pk, kind: kind, expiresAt: (item["expires_at"] as? NSNumber)?.int64Value ?? 0, closed: false, createdAt: ChannelEngine.now()))
+                o.links.append(OwnLink(inviteSk: sk, invitePk: pk, kind: kind, expiresAt: (item["expires_at"] as? NSNumber)?.int64Value ?? 0, closed: false, createdAt: ChannelEngine.now(), madeBy: a.pk))
                 changed = true
             }
         }

@@ -117,6 +117,32 @@ extension ChannelCreator {
         var item: [String: Any] = admin ? ["t": "admin", "since": t, "relays": c.relays, "staff_sk": o.staffSk.map { String(format: "%02x", $0) }.joined()]
                                          : ["t": "unadmin", "until": t]
         if admin, let link = permanentLink(id) { item["link"] = link }
+        _ = m; _ = conv
+        await sendToMember(id, member: member, item: item)
+        guard !admin else { return }
+        // A removed administrator stops reading new receipts (§5.9): a new staff key, in meta and to
+        // the remaining administrators; the links it made close (Android removeAdmin / rotateStaffKey).
+        let staff = couraChannelRandomKeypair()
+        guard var o2 = own(id) else { return }
+        o2.staffSk = staff.secret
+        o2.staffPk = staff.publicHex
+        var closing: [String] = []
+        for i in o2.links.indices where o2.links[i].madeBy == member && !o2.links[i].closed {
+            o2.links[i].closed = true
+            closing.append(o2.links[i].invitePk)
+        }
+        save(id, o2)
+        await publishMeta(id)
+        let staffItem: [String: Any] = ["t": "staff", "staff_sk": staff.secret.map { String(format: "%02x", $0) }.joined()]
+        for a in admins where a.until == nil { await sendToMember(id, member: a.pk, item: staffItem) }
+        for pk in closing { await publishLinkItem(id, invitePk: pk, closed: true) }
+    }
+
+    // An item to one member on its private channel (§5.6), signed with the channel key.
+    static func sendToMember(_ id: String, member: String, item: [String: Any]) async {
+        guard let c = ChannelStore.shared.channel(id), let o = own(id), let m = o.members.first(where: { $0.pk == member }),
+              let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: member) else { return }
+        let t = ChannelEngine.now()
         guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
               let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(item), createdAt: UInt64(t), publishedAt: UInt64(t),
                                             convKey: m.pq, tag: tag, expiration: nil, kemCt: nil, staffTagKey: nil, powBits: 0) else { return }

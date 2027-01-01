@@ -25,7 +25,9 @@ struct ChannelOwn: Codable, Equatable {
     mutating func noteJoin(_ pk: String, at: Int64) { var h = history ?? [:]; h[pk] = [at, 0]; history = h }
     mutating func noteLeft(_ pk: String, at: Int64) { var h = history ?? [:]; if let j = h[pk], j.count == 2 { h[pk] = [j[0], at] }; history = h }
 }
-struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil; var createdAt: Int64? = nil }
+struct OwnLink: Codable, Equatable { var inviteSk: Data; var invitePk: String; var kind: String; var expiresAt: Int64; var closed: Bool; var usedBy: String? = nil; var createdAt: Int64? = nil
+    // The administrator who made it (nil: the creator), so removing that administrator closes it.
+    var madeBy: String? = nil }
 struct OwnMember: Codable, Equatable { var pk: String; var joinedAt: Int64; var pq: Data; var kemCt: Data; var joinTs: Int64 }
 
 @MainActor
