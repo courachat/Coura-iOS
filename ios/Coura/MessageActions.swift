@@ -13,9 +13,9 @@ struct DeletedTraceBubble: View {
     var body: some View {
         HStack {
             HStack(spacing: 6) {
-                Image(systemName: "nosign").font(.system(size: 13)).foregroundStyle(Palette.textMuted)
+                Image("mo_block").renderingMode(.template).resizable().frame(width: 15, height: 15).foregroundStyle(Palette.textMuted)
                 Text("This message was deleted").font(roboto(14).italic()).foregroundStyle(Palette.textMuted)
-                Text(Date(timeIntervalSince1970: Double(ts) / 1000), style: .time).font(roboto(11)).foregroundStyle(Palette.textMuted)
+                Text(Date(timeIntervalSince1970: Double(ts) / 1000), style: .time).font(roboto(11)).foregroundStyle(Palette.textMuted).padding(.leading, 4)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             // The bubble shape chosen in Appearance (Android BubbleShapeState).

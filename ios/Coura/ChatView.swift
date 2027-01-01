@@ -905,7 +905,7 @@ struct EncryptionBanner: View {
     var wallpaper: String? = nil
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        (Text(Image(systemName: "lock.fill")).font(.system(size: 11)) + Text(" ") + Text(text))
+        (Text(Image(systemName: "lock.fill")).font(.system(size: 13)) + Text(" ") + Text(text))
             .font(roboto(12, .medium)).foregroundStyle(.white).multilineTextAlignment(.center)
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 10).fill(NoticeTint.color(scheme, wallpaper: wallpaper)))
