@@ -99,7 +99,9 @@ struct RemoteWipeView: View {
         guard let identity = try? await Task.detached(operation: { try couraDeriveIdentityFromRecoveryCode(code: formatted) }).value else {
             return false
         }
-        let relays = RelayPool()
+        // My relays plus every default one (Android wipeRelays): the lost phone may read others than
+        // those chosen here now.
+        let relays = RelayPool(relays: Array(NSOrderedSet(array: RelaySettings.active + RelayPool.defaultRelays)) as? [String] ?? RelayPool.defaultRelays)
         let seen = await relays.query(["authors": [identity.pubkeyHex], "limit": 1], timeout: 5)
         activity(!seen.isEmpty)
         var command: [String: Any] = ["type": "remote_wipe_command", "ts": Int64(TrustedClock.now * 1000)]
