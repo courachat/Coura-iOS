@@ -64,7 +64,9 @@ final class GroupStore: ObservableObject {
         }
         var lastTs: Int64 { messages.last?.ts ?? 0 }
         // Its place and time in the list: a line that is not the preview does not move it (Android ts).
-        var listTs: Int64 { messages.last { $0.noPreview != true }?.ts ?? 0 }
+        // Where it stays in the list once its latest messages expired (Android keeps the row's time).
+        var keptTs: Int64? = nil
+        var listTs: Int64 { max(messages.last { $0.noPreview != true }?.ts ?? 0, keptTs ?? 0) }
     }
 
     @Published var groups: [Group] = []
@@ -74,7 +76,7 @@ final class GroupStore: ObservableObject {
     private let spaceId = AccountSpace.current.id
     // My own uploads leave the file servers with their messages (Android onFileUrlDeleted): deleted,
     // cleared, expired or replaced by a trace.
-    private func dropRemote(_ msgs: [Message]) {
+    func dropRemote(_ msgs: [Message]) {
         let urls = msgs.filter { $0.sent }.compactMap { $0.file?.url }.filter { $0.hasPrefix("https://") }
         guard !urls.isEmpty, let sk = Accounts.shared.session(spaceId).account.privateKey() else { return }
         Task { for u in urls { await FileTransfer.delete(u, accountSk: sk) } }

@@ -306,8 +306,18 @@ final class ChatStore: ObservableObject {
     func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) -> Bool {
         var changed = false
         for i in conversations.indices where conversations[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
-            dropRemote(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }); FileTransfer.dropFiles(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
+            let gone = conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }
+            dropRemote(gone); FileTransfer.dropFiles(gone.map { $0.file })
+            // Only those still unread come off the badge: the unread ones are the newest received,
+            // as many as the counter says (Android deleteExpiredMessages).
+            let received = conversations[i].messages.filter { !$0.sent && $0.isSystem != true }
+            let unreadIds = Set(received.suffix(max(0, conversations[i].unread)).map { $0.id })
+            let goneUnread = gone.filter { unreadIds.contains($0.id) }.count
+            // Its place in the list is kept (Android refreshConversationPreview).
+            let place = conversations[i].listTs
+            conversations[i].unread = max(0, conversations[i].unread - goneUnread)
             conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
+            conversations[i].openedAt = max(conversations[i].openedAt ?? 0, place)
             changed = true
         }
         if changed { save(); Notifier.shared.expire() }

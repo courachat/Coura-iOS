@@ -28,8 +28,16 @@ extension GroupStore {
     func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) {
         var changed = false
         for i in groups.indices where groups[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
-            FileTransfer.dropFiles(groups[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
+            let gone = groups[i].messages.filter { ($0.expiresAt ?? .max) <= now }
+            dropRemote(gone); FileTransfer.dropFiles(gone.map { $0.file })
+            // Only those still unread come off the badge; the group keeps its place (Android).
+            let received = groups[i].messages.filter { !$0.sent && $0.senderId != "" }
+            let unreadIds = Set(received.suffix(max(0, groups[i].unread)).map { $0.id })
+            let goneUnread = gone.filter { unreadIds.contains($0.id) }.count
+            let place = groups[i].listTs
+            groups[i].unread = max(0, groups[i].unread - goneUnread)
             groups[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
+            groups[i].keptTs = max(groups[i].keptTs ?? 0, place)
             changed = true
         }
         if changed { save(); Notifier.shared.expire() }
