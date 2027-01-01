@@ -217,10 +217,17 @@ enum ChannelSocial {
             inners.append((inner, t.post))
         }
         let store = ChannelSocialStore.shared
+        let blocked = Set(c.blocked ?? [])
+        let postTs = Dictionary(c.posts.map { ($0.id, $0.ts) }, uniquingKeysWith: { a, _ in a })
         for (inner, postId) in inners.sorted(by: { $0.0.createdAt < $1.0.createdAt }) {
             guard let item = try? JSONSerialization.jsonObject(with: Data(inner.content.utf8)) as? [String: Any] else { continue }
             let at = Int64(inner.createdAt)
-            switch item["t"] as? String {
+            // Dated before the post it answers: not taken (Android).
+            if let pts = postTs[postId], at < pts { continue }
+            let kind = item["t"] as? String
+            // A blocked pseudonym's comments, votes and reactions are not taken (Android).
+            if ["comment", "vote", "react"].contains(kind ?? ""), blocked.contains(inner.pubkey) { continue }
+            switch kind {
             case "comment":
                 guard item["post"] as? String == postId, store.comment(channelId, inner.id) == nil else { continue }
                 let text = String((item["text"] as? String ?? "").prefix(2000))
@@ -249,7 +256,10 @@ enum ChannelSocial {
                                        other: item["o"] as? Bool == true, otherText: otherText, at: at * 1000)
             case "comment_edit":
                 guard var target = store.comment(channelId, item["target"] as? String ?? ""), !target.deleted, target.author == inner.pubkey,
-                      (target.editedAt ?? 0) < at, let text = item["text"] as? String, !text.isEmpty else { continue }
+                      target.postId == postId, (target.editedAt ?? 0) < at, let text = item["text"] as? String, !text.isEmpty,
+                      // Within 24 h of writing it, and not dated in the future (Android).
+                      (at - target.ts) * 1000 <= Reactions.editWindowMs + Reactions.editClockMarginMs,
+                      at * 1000 <= Int64(Date().timeIntervalSince1970 * 1000) + Reactions.editClockMarginMs else { continue }
                 target.text = String(text.prefix(2000)); target.editedAt = at
                 store.upsert(channelId, target)
             case "delete":
