@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import QuickLook
+import ImageIO
 
 // What the viewer opens on: its pages and the one shown first.
 struct ViewerState: Identifiable {
@@ -291,11 +292,19 @@ private struct ZoomableImage: View {
     let url: URL
     var onTap: () -> Void = {}
     @State private var image: UIImage?
+    @State private var unreadable = false
     @State private var zoom: CGFloat = 1
     @State private var last: CGFloat = 1
     var body: some View {
         Group {
-            if let image {
+            if unreadable {
+                // Could not be decoded (Android UnsupportedPreview), rather than a spinner forever.
+                VStack(spacing: 12) {
+                    Image(systemName: "photo").font(.system(size: 40)).foregroundStyle(.white.opacity(0.6))
+                    Text("No preview available for this file type").font(roboto(14)).foregroundStyle(.white.opacity(0.8))
+                }
+                .onTapGesture { onTap() }
+            } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().scaleEffect(zoom)
                     .gesture(MagnificationGesture()
                         .onChanged { zoom = max(1, last * $0) }
@@ -308,8 +317,26 @@ private struct ZoomableImage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: url) {
-            image = await Task.detached { UIImage(contentsOfFile: url.path)?.preparingForDisplay() }.value
+            // At most twice the screen's size (Android decodeForScreen): a 12 MP photo decoded whole
+            // is ~48 MB for nothing the screen can show. The EXIF orientation is applied.
+            let screen = UIScreen.main.bounds.size, scale = UIScreen.main.scale
+            let maxPixels = max(screen.width, screen.height) * scale * 2
+            let decoded = await Task.detached { Self.decode(url, maxPixels: maxPixels) }.value
+            image = decoded
+            unreadable = decoded == nil
         }
+    }
+
+    nonisolated private static func decode(_ url: URL, maxPixels: CGFloat) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixels),
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 
@@ -407,7 +434,9 @@ struct DecryptedFileViewer: View {
         .fileExporter(isPresented: $exporting, document: FileDoc(url: url), contentType: .data, defaultFilename: url.lastPathComponent) { r in
             switch r {
             case .success: Toast.shared.show("File saved without encryption.")
-            case .failure: Toast.shared.show("Upload failed")
+            case .failure(let e):
+                // Cancelled by the user: nothing failed.
+                if (e as? CocoaError)?.code != .userCancelled { Toast.shared.show("Upload failed") }
             }
         }
     }
