@@ -47,11 +47,16 @@ enum CouraContainer {
         // The logical stream: prefix, then the file. Read one chunk ahead to know which is last.
         var pending = prefix
         var read = 0
+        var shown = -1
         func nextChunk() throws -> Data {
             while pending.count < chunkSize, let more = try source(chunkSize), !more.isEmpty {
                 pending.append(more)
                 read += more.count
-                if total > 0 { progress(Double(read) / Double(total)) }
+                // By whole percents: no redraw for every block read (Android).
+                if total > 0 {
+                    let pct = Int(Int64(read) * 100 / Int64(total))
+                    if pct != shown { shown = pct; progress(Double(pct) / 100) }
+                }
             }
             let chunk = pending.prefix(chunkSize)
             pending = pending.dropFirst(chunk.count)

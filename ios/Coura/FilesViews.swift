@@ -155,7 +155,7 @@ struct KeyBar: View {
             .accessibilityIdentifier("newKey")
             Button {
                 guard !key.isEmpty else { return }
-                // A secret: off the clipboard after a minute, and never synced to other devices.
+                // A secret: off the clipboard after two minutes, and never synced to other devices.
                 UIPasteboard.general.setItems([[UTType.plainText.identifier: key]],
                                               options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                 Toast.shared.show("Key copied")
@@ -191,12 +191,13 @@ struct StrengthMeter: View {
 struct PrimaryButton: View {
     let title: String
     let enabled: Bool
+    var color: Color = Palette.appAccent
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Text(LocalizedStringKey(title)).font(roboto(16, .bold)).foregroundStyle(enabled ? .white : Palette.textMuted.opacity(0.6))
                 .frame(maxWidth: .infinity).frame(height: 52)
-                .background(RoundedRectangle(cornerRadius: 12).fill(enabled ? Palette.appAccent : Color(hex: 0xE2E2E2)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(enabled ? color : Color(hex: 0xE2E2E2)))
         }
         .disabled(!enabled)
     }
@@ -237,7 +238,11 @@ struct EncryptFileView: View {
         }
         .fileExporter(isPresented: $exporting, document: result.map { FileDoc(url: $0) }, contentType: .data,
                       defaultFilename: outName) { r in
-            if case .success = r { saved = true; Toast.shared.show(".coura file saved.") }
+            switch r {
+            case .success: saved = true; Toast.shared.show(".coura file saved.")
+            // Cancelled by the user: nothing failed.
+            case .failure(let e): if (e as? CocoaError)?.code != .userCancelled { Toast.shared.show("Upload failed") }
+            }
         }
         .onDisappear { try? FileManager.default.removeItem(at: dir) }
     }
@@ -253,7 +258,9 @@ struct EncryptFileView: View {
         Spacer().frame(height: 24)
         if let p = progress {
             Text("Encrypting…").font(roboto(14)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
-            ProgressView(value: max(0, p)).tint(Palette.appAccent)
+            // Spinning while the key is derived from the password (deliberately slow), then the share done.
+            if p < 0 { ProgressView().tint(Palette.appAccent).frame(maxWidth: .infinity) }
+            else { ProgressView(value: p).tint(Palette.appAccent) }
         } else {
             PrimaryButton(title: "Encrypt", enabled: file != nil && !key.isEmpty, action: encrypt)
                 .accessibilityIdentifier("encrypt")
@@ -320,6 +327,7 @@ struct DecryptFileView: View {
     @State private var key = ""
     @State private var picking = false
     @State private var busy = false
+    @State private var shown = false
     @State private var error = ""
     @State private var preview: URL?
     @State private var archive: (url: URL, name: String)?
@@ -357,23 +365,38 @@ struct DecryptFileView: View {
                     if preset != nil {
                         Text("Enter the key used when the file was saved").font(roboto(12)).foregroundStyle(Palette.textMuted).padding(.bottom, 8)
                     }
+                    // Paste while empty, then the eye that shows what was typed (Android); a red
+                    // outline on a wrong key.
                     HStack {
-                        SecureField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted))
-                            .font(roboto(15)).foregroundStyle(Palette.textWhite)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button {
-                            if let s = UIPasteboard.general.string { key = s }
-                        } label: { Text("Paste").font(roboto(15, .medium)).foregroundStyle(Palette.appAccent) }
+                        Group {
+                            if shown { TextField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted)) }
+                            else { SecureField("", text: $key, prompt: Text("Decryption key").foregroundColor(Palette.textMuted)) }
+                        }
+                        .font(roboto(15)).foregroundStyle(Palette.textWhite)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .disabled(busy)
+                        if key.isEmpty {
+                            Button {
+                                if let s = UIPasteboard.general.string { key = s.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            } label: { Text("Paste").font(roboto(15, .medium)).foregroundStyle(Palette.appAccent) }
+                        } else {
+                            Button { shown.toggle() } label: {
+                                Image(shown ? "mo_visibility_off" : "mo_visibility").renderingMode(.template).resizable()
+                                    .frame(width: 22, height: 22).foregroundStyle(Palette.textMuted).frame(width: 40, height: 40)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .padding(.horizontal, 18).frame(height: 60)
+                    .padding(.leading, 18).padding(.trailing, 6).frame(height: 60)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Palette.surfaceBg))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(error.isEmpty ? Color.clear : Palette.danger, lineWidth: 1.5))
                     if !error.isEmpty { Text(error).font(roboto(13)).foregroundStyle(Palette.danger).padding(.top, 10) }
                     Spacer().frame(height: 24)
                     if busy {
                         Text("Decrypting…").font(roboto(14)).foregroundStyle(Palette.textWhite).padding(.bottom, 8)
                         ProgressView().tint(Palette.appAccent)
                     } else {
-                        PrimaryButton(title: "Decrypt", enabled: file != nil && !key.isEmpty, action: decrypt)
+                        PrimaryButton(title: "Decrypt", enabled: file != nil && !key.isEmpty, color: Color(hex: 0x16A34A), action: decrypt)
                     }
                     Text("The file opens in COURA. You can then save it as it originally was.")
                         .font(roboto(12)).foregroundStyle(Palette.textMuted).lineSpacing(3).padding(.top, 16)

@@ -370,7 +370,11 @@ struct EncryptFolderView: View {
         }
         .fileExporter(isPresented: $exporting, document: result.map { FileDoc(url: $0) }, contentType: .data,
                       defaultFilename: outName) { r in
-            if case .success = r { saved = true; Toast.shared.show(".coura file saved.") }
+            switch r {
+            case .success: saved = true; Toast.shared.show(".coura file saved.")
+            // Cancelled by the user: nothing failed.
+            case .failure(let e): if (e as? CocoaError)?.code != .userCancelled { Toast.shared.show("Upload failed") }
+            }
         }
         .onDisappear { release(); try? FileManager.default.removeItem(at: dir) }
     }
@@ -619,7 +623,8 @@ struct ResultButtons: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
                 }
                 .accessibilityIdentifier("forwardCoura")
-                ShareLink(item: done) {
+                // Under its own name (the work copy has a random one), the key reminder as it leaves.
+                ShareLink(item: FileViewer.namedCopy(done, name: outName)) {
                     HStack(spacing: 6) {
                         Image("ic_share").renderingMode(.template).resizable().frame(width: 16, height: 16)
                         Text("Share").font(roboto(15, .semibold)).lineLimit(1)
@@ -627,6 +632,7 @@ struct ResultButtons: View {
                     .foregroundStyle(Palette.appAccent).frame(maxWidth: .infinity).frame(height: 50)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.border, lineWidth: 1))
                 }
+                .simultaneousGesture(TapGesture().onEnded { Toast.shared.show("Send the key another way than the file.") })
             }
         }
         .padding(.top, 20)
