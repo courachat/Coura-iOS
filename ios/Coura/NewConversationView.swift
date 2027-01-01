@@ -94,7 +94,7 @@ struct NewConversationView: View {
                     FeedRow(systemName: "timer", iconSize: 20, label: "New ephemeral room").contentShape(Rectangle())
                         .onTapGesture(perform: onNewRoom).accessibilityIdentifier("feed-newroom")
                     // Saved contacts and link contacts, by name (Android allRows); the search ignores the dashes.
-                    let all = chats.conversations.filter { ($0.name != $0.id || LinkEngine.isLink($0.id)) && !ChatLock.shared.isLocked($0.id) }
+                    let all = chats.conversations.filter { (LinkEngine.isLink($0.id) ? LinkEngine.shared.isConfirmedContact($0.id) : $0.name != $0.id) && !ChatLock.shared.isLocked($0.id) }
                         .sorted { let a = $0.name.lowercased(), b = $1.name.lowercased(); return a != b ? a < b : $0.id < $1.id }
                     let q = input.replacingOccurrences(of: "-", with: "").lowercased()
                     let contacts = q.isEmpty ? all : all.filter { $0.name.lowercased().contains(q) || $0.id.lowercased().replacingOccurrences(of: "-", with: "").contains(q) }

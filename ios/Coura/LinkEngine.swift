@@ -93,6 +93,9 @@ final class LinkEngine: ObservableObject {
     func remove(_ id: String) { convs.removeAll { $0.id == id }; save() }
 
     func conv(_ id: String) -> LinkConv? { convs.first { $0.id == id } }
+    // A link contact shows among the contacts once the other side confirmed the connection
+    // (Android ContactsScreen, handshakeConfirmed); before that it is only a conversation.
+    func isConfirmedContact(_ id: String) -> Bool { conv(id).map { $0.state == "active" && $0.handshakeConfirmed } ?? false }
     // Names a link contact announced: (conversation, previous name, new name).
     private var nameChanges: [(String, String, String)] = []
     func takeNameChanges() -> [(String, String, String)] { defer { nameChanges = [] }; return nameChanges }
@@ -340,6 +343,9 @@ final class LinkEngine: ObservableObject {
         // Links expired more than a day ago go; requests unanswered for a week go.
         invites.removeAll { $0.status == "waiting" && $0.expiresAt < now - Self.sharedValidityMs }
         convs.removeAll { $0.state == "awaiting" && now - $0.createdAt > 7 * 86_400_000 }
+        // A connection never confirmed within a day, the life of a shared link, never will be
+        // (Android deleteUnconfirmedLinkConversationsOlderThan).
+        convs.removeAll { !$0.handshakeConfirmed && now - $0.createdAt > 86_400_000 }
         for c in convs where c.outboxContent != nil { await flushOutbox(c) }
 
         let waiting = invites.filter { $0.status == "waiting" }

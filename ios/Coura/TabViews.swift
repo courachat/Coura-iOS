@@ -18,7 +18,7 @@ struct ContactsTab: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let contacts = chats.conversations
             // Link contacts too, named or not (Android ContactRow.Link).
-            .filter { ($0.name != $0.id || LinkEngine.isLink($0.id)) && !lock.isLocked($0.id) }
+            .filter { (LinkEngine.isLink($0.id) ? LinkEngine.shared.isConfirmedContact($0.id) : $0.name != $0.id) && !lock.isLocked($0.id) }
             .filter { q.isEmpty || $0.shownName.localizedCaseInsensitiveContains(q) || (!LinkEngine.isLink($0.id) && $0.id.localizedCaseInsensitiveContains(q)) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         ZStack(alignment: .bottomTrailing) {
