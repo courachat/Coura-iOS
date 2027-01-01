@@ -266,6 +266,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // Shown as a banner while COURA is open too (another conversation than the one on screen).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // UI tests: no banner over the screen (it covered the header buttons the tests tap), the
+        // notification still goes to the list.
+        if ProcessInfo.processInfo.arguments.contains("-uitestReset") { completionHandler([.list]); return }
         completionHandler([.banner, .sound, .list])
     }
 
