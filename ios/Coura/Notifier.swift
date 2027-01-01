@@ -24,9 +24,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                                   textInputPlaceholder: String(localized: "Reply…", bundle: AppLanguage.bundle))
         let read = UNNotificationAction(identifier: "read", title: String(localized: "Mark as read", bundle: AppLanguage.bundle), options: [])
         let back = UNNotificationAction(identifier: "callback", title: String(localized: "Call back", bundle: AppLanguage.bundle), options: [.foreground])
+        // A missed call: Call back, or a message typed right there (Android quick_message).
+        let message = UNTextInputNotificationAction(identifier: "reply", title: String(localized: "Message", bundle: AppLanguage.bundle), options: [],
+                                                    textInputButtonTitle: String(localized: "Send", bundle: AppLanguage.bundle),
+                                                    textInputPlaceholder: String(localized: "Message…", bundle: AppLanguage.bundle))
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "message", actions: [reply, read], intentIdentifiers: []),
-            UNNotificationCategory(identifier: "missed", actions: [back], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "missed", actions: [back, message], intentIdentifiers: []),
+            // A group call ringing: Decline or Join (Android action_decline / action_join).
+            UNNotificationCategory(identifier: "gcall", actions: [
+                UNNotificationAction(identifier: "gdecline", title: String(localized: "Decline", bundle: AppLanguage.bundle), options: [.destructive]),
+                UNNotificationAction(identifier: "gjoin", title: String(localized: "Join", bundle: AppLanguage.bundle), options: [.foreground])
+            ], intentIdentifiers: []),
         ])
     }
 
@@ -207,7 +216,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? "" : name
         content.sound = .default
         content.interruptionLevel = .timeSensitive
-        content.userInfo = withSpace(["conversation": gid])
+        content.categoryIdentifier = "gcall"
+        content.userInfo = withSpace(["conversation": gid, "callType": video ? "video" : "audio", "groupName": name])
         content.title += accountTag
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "gcall-" + gid, content: content, trigger: nil))
     }
@@ -256,12 +266,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let callType = info["callType"] as? String ?? "audio"
         let spaceId = info["space"] as? String
         let isCall = info["call"] != nil
+        let groupName = info["groupName"] as? String ?? ""
         Task { @MainActor in
             guard let conv else { completionHandler(); return }
             let s = Accounts.shared.session(spaceId ?? Accounts.shared.shown.id)
             switch action {
             case "read": s.space.run { self.markRead(conv, s) }
             case "reply": if let t = typed { await s.space.perform { await self.reply(conv, text: t, s) } }
+            case "gdecline": s.space.run { GroupCallEngine.shared.dismissBanner(conv) }; self.cancelGroupCall(conv)
+            case "gjoin":
+                if s.id != Accounts.shared.shown.id { Accounts.shared.switchTo(s.id); try? await Task.sleep(nanoseconds: 400_000_000) }
+                GroupCallEngine.shared.join(conv, type: callType, title: groupName)
             default:
                 // Another account's notification: that account first.
                 if s.id != Accounts.shared.shown.id { Accounts.shared.switchTo(s.id); try? await Task.sleep(nanoseconds: 400_000_000) }
