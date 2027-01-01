@@ -190,6 +190,9 @@ final class VoiceRecorder: ObservableObject {
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100,
                                        AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000]
         guard let r = try? AVAudioRecorder(url: url, settings: settings), r.record() else { return false }
+        // Android encrypts the voice as it is recorded; here the recording is a temporary file, gone
+        // when it stops, kept under the strongest file protection meanwhile (unreadable while locked).
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         recorder = r
         seconds = 0; paused = false
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
