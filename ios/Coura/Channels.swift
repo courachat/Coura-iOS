@@ -168,7 +168,23 @@ final class ChannelStore: ObservableObject {
         if let i = channels.firstIndex(where: { $0.id == c.id }) { channels[i] = c } else { channels.append(c) }
         save()
     }
+    // Everything the channel left on this phone goes with it (Android removeLocalChannel): its posts'
+    // and private messages' files, comments, reactions, private messages, keys. A room also takes
+    // off the file servers what this account sent there (each uploader deletes its own, Android
+    // dropOwnRoomUploads).
     func remove(_ id: String) {
+        if let c = channel(id) {
+            let mine = ChannelCreator.isMine(id)
+            if c.isRoom, let sk = Accounts.shared.session(space.id).account.privateKey() {
+                let own = c.posts.filter { mine ? ($0.author == nil || $0.author == id) : $0.author == c.memberPk }
+                let urls = own.flatMap { $0.files }.compactMap { $0.url }.filter { $0.hasPrefix("https://") }
+                if !urls.isEmpty { Task { for u in urls { await FileTransfer.delete(u, accountSk: sk) } } }
+            }
+            FileTransfer.dropFiles(c.posts.flatMap { $0.files }.map { Optional($0) })
+            FileTransfer.dropFiles(ChannelDms.list(id).flatMap { $0.files ?? [] }.map { Optional($0) })
+        }
+        ChannelDms.forget(id)
+        ChannelSocialStore.shared.forget(id)
         space.defaults.removeObject(forKey: "coura.channelOwn." + id)
         space.defaults.removeObject(forKey: "coura.channelPq." + id)
         channels.removeAll { $0.id == id }; save()

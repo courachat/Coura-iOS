@@ -61,6 +61,10 @@ enum ChannelDms {
         if let d = try? JSONEncoder().encode(l) { AccountSpace.current.defaults.set(d, forKey: key(id)) }
         NotificationCenter.default.post(name: .channelDmsChanged, object: id)
     }
+    static func forget(_ id: String) {
+        unreadCache[AccountSpace.current.id + "|" + id] = nil
+        AccountSpace.current.defaults.removeObject(forKey: key(id))
+    }
     static func add(_ id: String, _ dm: ChannelDm) {
         var l = list(id)
         guard !l.contains(where: { $0.id == dm.id }) else { return }
