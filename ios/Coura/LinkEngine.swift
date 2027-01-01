@@ -47,6 +47,9 @@ struct LinkIncoming {
     var callSignals: [(from: String, payload: [String: Any])] = []
     // A link preview sent after its text (Android LinkMessenger "link_preview_update").
     var previewUpdates: [(from: String, target: String, preview: LinkPreview)] = []
+    // Read receipts from the contact, and my received messages whose sender allows them.
+    var seen: [String] = []
+    var allowReceipts: [String] = []
 }
 
 @MainActor
@@ -312,7 +315,8 @@ final class LinkEngine: ObservableObject {
     func send(_ convId: String, inner body: [String: Any]) async -> Bool {
         guard let store, let c = conv(convId), c.state == "active", let secret = c.channelSecret else { return false }
         var inner = body
-        inner["allowReceipts"] = false
+        // Read receipts allowed as set in Privacy, as for an ID contact (Android LinkMessenger.send).
+        inner["allowReceipts"] = AccountSpace.current.defaults.bool(forKey: "coura.pref.readReceipts")
         guard let enc = try? SignalLock.run({ try couraLsEncrypt(store: store, ns: Self.ns(convId), local: "me", peer: "peer", bundle: nil,
                                             plaintext: Data(jsonString(inner).utf8), nowMs: UInt64(Self.nowMs())) }) else { return false }
         var outer: [String: Any] = ["to": Self.shortId(c.peerIdentityKey), "m": enc.body.base64EncodedString()]
@@ -421,6 +425,7 @@ final class LinkEngine: ObservableObject {
         let ts = (inner["ts"] as? NSNumber)?.int64Value ?? Self.nowMs()
         let ttl = (inner["ttl"] as? NSNumber)?.int64Value
         if inner["hasFile"] as? Bool == true {
+            if inner["allowReceipts"] as? Bool != false { out.allowReceipts.append(msgId) }
             out.messages.append(Inbox.Message(id: msgId, from: convId, text: inner["caption"] as? String ?? "", ts: ts,
                                               replyTo: inner["replyTo"] as? String, ttl: ttl, file: Attachment.from(inner)))
             return
@@ -463,8 +468,11 @@ final class LinkEngine: ObservableObject {
             }
             if j["isDeliveryReceipt"] as? Bool == true { if let id = j["messageId"] as? String { out.delivered.append(id) }; return }
             if j["isViewOnceOpenedReceipt"] as? Bool == true { out.controls.append(Inbox.Control(from: convId, type: "viewOnceOpened", body: j, ts: ts)); return }
-            if j["isReadReceipt"] != nil { return }
+            // Read by the contact: the "seen" ticks, as for an ID contact (Android LinkMessenger).
+            if j["isReadReceipt"] as? Bool == true { out.seen += (j["messageIds"] as? [String]) ?? []; return }
         }
+        // Its sender allows read receipts unless it says otherwise (Android: permissive default).
+        if inner["allowReceipts"] as? Bool != false { out.allowReceipts.append(msgId) }
         out.messages.append(Inbox.Message(id: msgId, from: convId, text: text, ts: ts, replyTo: inner["replyTo"] as? String, ttl: ttl,
                                           poll: PollSpec.parse(inner["poll"] as? [String: Any])?.json, preview: LinkPreview.from(inner)))
     }

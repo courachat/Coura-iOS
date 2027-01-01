@@ -23,6 +23,8 @@ final class Inbox: ObservableObject {
         clearedBy += l.cleared
         callSignals += l.callSignals
         previewUpdates += l.previewUpdates
+        seen.formUnion(l.seen)
+        allowIds.formUnion(l.allowReceipts)
     }
     private(set) var clearedBy: [String] = []
     private(set) var groupUpdates: [(groupId: String, from: String, name: String?, description: String?)] = []
