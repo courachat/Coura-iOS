@@ -106,8 +106,11 @@ enum ChannelCreator {
         guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
         // A room's items never outlive it, and its writers keep per-item outer keys (§15).
         let exp = c.endsAt.map { end in min(expiration ?? end, end) } ?? expiration
-        return (try? couraChannelWrap(signingSk: o.channelSk, content: content, createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
-                                      tag: tag, expiration: exp.map { UInt64($0) }, kemCt: nil, staffTagKey: c.isRoom ? nil : ck.tagKey, powBits: 0))
+        guard let w = try? couraChannelWrap(signingSk: o.channelSk, content: content, createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
+                                            tag: tag, expiration: exp.map { UInt64($0) }, kemCt: nil, staffTagKey: c.isRoom ? nil : ck.tagKey, powBits: 0)
+        else { return nil }
+        ChannelOuter.note(w, staff: c.isRoom ? nil : (couraChannelEpoch(timeSecs: t), key.g))
+        return w
     }
 
     static func publishMeta(_ id: String) async {
@@ -196,16 +199,70 @@ enum ChannelCreator {
     }
 
     // Deleting a post for every reader (§5.2): the creator any, an administrator its own.
+    // Deletion (§5.2), as Android deletePost: gone here at once with its files, even offline; the
+    // order to the readers is kept until a relay takes it, then (its author only) relays are asked
+    // to erase the post itself (NIP-09). The creator deletes any post, an administrator only its
+    // own, except in a room where administrators delete any (§5.7, §15).
     static func deletePost(_ id: String, postId: String) async {
         guard var c = ChannelStore.shared.channel(id), let i = c.posts.firstIndex(where: { $0.id == postId }) else { return }
+        let post = c.posts[i]
+        let author = post.author ?? id
+        guard isMine(id) || author == ChannelSocial.me(c) || (c.isRoom && c.iAmAdmin) else { return }
+        FileTransfer.dropFiles(post.files.map { Optional($0) })
         c.posts[i].deleted = true; c.posts[i].text = ""; c.posts[i].files = []
         ChannelStore.shared.upsert(c)
+        // Never reached the relays: nothing to take back from them.
+        if post.id.hasPrefix("local-") || ["sending", "pending", "failed"].contains(post.status ?? "") { return }
+        setDeletionUnsent(id, postId, true)
+        _ = await sendPostDeletion(id, postId: postId)
+    }
+
+    private static let deletionsKey = "coura.channelDeletionsUnsent"
+    private static func setDeletionUnsent(_ id: String, _ postId: String, _ unsent: Bool) {
+        let d = AccountSpace.current.defaults, k = id + "|" + postId
+        var l = d.stringArray(forKey: deletionsKey) ?? []
+        if unsent { if !l.contains(k) { l.append(k) } } else { l.removeAll { $0 == k } }
+        d.set(Array(l.suffix(500)), forKey: deletionsKey)
+    }
+
+    // The order, then the NIP-09 request for its outer event; off the waiting list once a relay took it.
+    private static func sendPostDeletion(_ id: String, postId: String) async -> Bool {
+        guard let c = ChannelStore.shared.channel(id) else { return false }
         let t = ChannelEngine.now()
-        // In a room, anyone deletes their own messages, the creator anyone's (§15).
-        if c.isRoom { _ = await publishRoomItem(c, item: ["t": "delete", "target": postId], at: t); return }
-        guard let w = staffWrap(c, content: jsonString(["t": "delete", "target": postId]), at: t,
-                                expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return }
-        _ = await pool(c).publish(Publisher.eventJson(w.outer))
+        let sent: Bool
+        if c.isRoom {
+            sent = await publishRoomItem(c, item: ["t": "delete", "target": postId], at: t)
+        } else {
+            guard let w = staffWrap(c, content: jsonString(["t": "delete", "target": postId]), at: t,
+                                    expiration: t + (retentionSecs(c.retention) ?? keepLongest)) else { return false }
+            sent = await pool(c).publish(Publisher.eventJson(w.outer)) > 0
+        }
+        guard sent else { return false }
+        setDeletionUnsent(id, postId, false)
+        // Its author only: relays asked to erase the post, signed with the key it went out with (§4.2).
+        let author = c.posts.first { $0.id == postId }?.author ?? id
+        let signer = own(id)?.channelSk ?? c.memberSk
+        if author == ChannelSocial.me(c), let info = ChannelOuter.info(postId) {
+            var ev: Event?
+            if let epoch = info.epoch, let g = info.g, let key = c.keys.first(where: { $0.g == g }),
+               let ck = try? couraChannelContentKeys(contentKey: key.key) {
+                ev = try? couraChannelStaffDeletion(signingSk: signer, tagKey: ck.tagKey, epoch: epoch, outerIdHex: info.outer, createdAt: UInt64(t))
+            } else {
+                ev = try? couraChannelDeletion(signingSk: signer, innerIdHex: postId, outerIdHex: info.outer, createdAt: UInt64(t))
+            }
+            if let ev { _ = await pool(c).publish(Publisher.eventJson(ev)) }
+        }
+        return true
+    }
+
+    // Deletions made offline: sent at the next sync.
+    static func retryDeletions() async {
+        for k in AccountSpace.current.defaults.stringArray(forKey: deletionsKey) ?? [] {
+            let p = k.split(separator: "|", maxSplits: 1).map(String.init)
+            guard p.count == 2 else { continue }
+            if ChannelStore.shared.channel(p[0]) == nil { setDeletionUnsent(p[0], p[1], false); continue }
+            _ = await sendPostDeletion(p[0], postId: p[1])
+        }
     }
 
     // Admission (§6): every open link's join packets, each answered once with a welcome (all keys)
@@ -449,6 +506,7 @@ enum ChannelCreator {
               let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: published)),
               let w = try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
                                             convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: 0) else { return nil }
+        ChannelOuter.note(w, staff: nil)
         return (w, { bits in
             (try? couraChannelWrap(signingSk: signer, content: content, createdAt: UInt64(t), publishedAt: published,
                                    convKey: encKey, tag: tag, expiration: UInt64(end), kemCt: nil, staffTagKey: nil, powBits: bits)).map { Publisher.eventJson($0.outer) }
@@ -548,5 +606,25 @@ struct MaterialRadio: View {
             if selected { Circle().fill(Palette.appAccent).frame(width: 10, height: 10) }
         }
         .frame(width: 48, height: 48)
+    }
+}
+
+// Where an item this phone published went out (Android "channel-outer-<id>"): its outer event and,
+// when it went out under the weekly staff key (§4.2b), that key's week and generation, so its author
+// can later ask relays to erase it (NIP-09).
+@MainActor
+enum ChannelOuter {
+    private static let key = "coura.channelOuter"
+    static func note(_ w: ChannelWrappedFfi, staff: (epoch: UInt64, g: Int)?) {
+        var d = (AccountSpace.current.defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
+        d[w.inner.id] = w.outer.id + (staff.map { "|\($0.epoch)|\($0.g)" } ?? "")
+        if d.count > 3000 { d = Dictionary(uniqueKeysWithValues: d.prefix(2500).map { ($0.key, $0.value) }) }
+        AccountSpace.current.defaults.set(d, forKey: key)
+    }
+    static func info(_ inner: String) -> (outer: String, epoch: UInt64?, g: Int?)? {
+        guard let v = (AccountSpace.current.defaults.dictionary(forKey: key) as? [String: String])?[inner] else { return nil }
+        let p = v.split(separator: "|").map(String.init)
+        guard let outer = p.first, outer.count == 64 else { return nil }
+        return (outer, p.count > 1 ? UInt64(p[1]) : nil, p.count > 2 ? Int(p[2]) : nil)
     }
 }

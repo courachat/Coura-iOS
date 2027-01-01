@@ -93,8 +93,11 @@ extension ChannelCreator {
         item["att"] = String(a[..<bar]); item["att_j"] = Int64(a[a.index(after: bar)...]) ?? 0
         let t = UInt64(ChannelEngine.now())
         guard let tag = try? couraChannelTag(tagKey: ck.tagKey, epoch: couraChannelEpoch(timeSecs: t)) else { return nil }
-        return try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
-                                     tag: tag, expiration: expiration.map { UInt64($0) }, kemCt: nil, staffTagKey: ck.tagKey, powBits: 0)
+        guard let w = try? couraChannelWrap(signingSk: c.memberSk, content: jsonString(item), createdAt: UInt64(at), publishedAt: t, convKey: ck.encKey,
+                                            tag: tag, expiration: expiration.map { UInt64($0) }, kemCt: nil, staffTagKey: ck.tagKey, powBits: 0)
+        else { return nil }
+        ChannelOuter.note(w, staff: (couraChannelEpoch(timeSecs: t), key.g))
+        return w
     }
 
     // Naming or removing an administrator: the entry in meta (kept with its end), and the

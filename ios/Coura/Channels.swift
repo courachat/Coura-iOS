@@ -346,6 +346,8 @@ enum ChannelEngine {
 
     // Everything new: the creator's private items (keys, refusal), then the posts (§8).
     static func sync(_ id: String) async {
+        // Deletions made offline go first: a reader should not see what its author already removed.
+        await ChannelCreator.retryDeletions()
         await syncMember(id)
         await syncPosts(id)
         await ChannelSocial.sync(id)
