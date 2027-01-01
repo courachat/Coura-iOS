@@ -272,8 +272,31 @@ final class LinkEngine: ObservableObject {
         if ok, var now = conv(c.id), now.outboxContent == content { now.outboxTag = nil; now.outboxContent = nil; update(now) }
     }
 
+    // A typed or received name, as Android MyDisplayName.sanitize: every space or line break becomes
+    // one space, control characters and the invisible ones that can disguise a name (direction
+    // overrides, zero-width spaces; ZWJ kept, some emojis need it) go, spaces collapse, and the
+    // length is capped at 32 (UTF-16, as Android counts) without splitting a character.
+    static let nameMaxLength = 32
+    private static let invisibleScalars: Set<UInt32> = [0x200B, 0x200E, 0x200F, 0x061C, 0xFEFF,
+                                                        0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
+                                                        0x2066, 0x2067, 0x2068, 0x2069]
     static func sanitize(_ name: String) -> String {
-        String(name.trimmingCharacters(in: .whitespacesAndNewlines).filter { !$0.isNewline }.prefix(40))
+        var scalars = String.UnicodeScalarView()
+        for s in name.unicodeScalars {
+            if s.properties.isWhitespace { scalars.append(" ") }
+            else if s.properties.generalCategory == .control || invisibleScalars.contains(s.value) { continue }
+            else { scalars.append(s) }
+        }
+        var collapsed = String(scalars)
+        while collapsed.contains("  ") { collapsed = collapsed.replacingOccurrences(of: "  ", with: " ") }
+        collapsed = collapsed.trimmingCharacters(in: .whitespaces)
+        guard collapsed.utf16.count > nameMaxLength else { return collapsed }
+        var out = ""
+        for ch in collapsed {
+            if out.utf16.count + String(ch).utf16.count > nameMaxLength { break }
+            out.append(ch)
+        }
+        return out.trimmingCharacters(in: .whitespaces)
     }
 
     // Conversations that just got established (both sides), for the chat list.

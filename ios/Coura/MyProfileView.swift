@@ -284,7 +284,7 @@ struct LinkNamePrompt: View {
     @State private var name = ""
     var body: some View {
         MaterialAlert(title: "Which name should we show?", confirm: "Save", dismiss: "Skip", onDismiss: { onDone(nil) },
-                      onConfirm: { onDone(name.trimmingCharacters(in: .whitespaces)) }) {
+                      onConfirm: { onDone(LinkEngine.sanitize(name)) }) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("The person who scans your QR code will see this name. You can change it here at any time.")
                     .font(roboto(14)).foregroundStyle(Palette.textMuted)
