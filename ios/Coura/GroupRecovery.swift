@@ -175,7 +175,8 @@ final class GroupRecovery: ObservableObject {
 
     // The other side's requests and answers. False: not one of them.
     static func handle(_ type: String, from: String, payload: [String: Any], groups: GroupStore, chats: ChatStore, account: Account) -> Bool {
-        guard ["group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared"].contains(type)
+        guard ["group-sk-request", "group-info-request", "group-not-member", "group-add-rejected", "group-accepted", "group-cleared",
+               "group-left-rejected"].contains(type)
         else { return false }
         guard let gid = payload["groupId"] as? String, let g = groups.group(gid), let me = identity(account) else { return true }
         switch type {
@@ -212,7 +213,10 @@ final class GroupRecovery: ObservableObject {
         // Someone I added back had left this group: their phone refuses it (Android
         // TYPE_LEFT_GROUP_REJECTED); off the roster, and an invitation link is the way back.
         case "group-left-rejected":
-            guard g.members.contains(from) else { return true }
+            // A fresh answer only (Android isTooOld, 30 s): a replayed one must not take off someone
+            // who came back since.
+            let sentAt = (payload["ts"] as? NSNumber)?.int64Value ?? 0
+            guard g.members.contains(from), Int64(TrustedClock.now * 1000) - sentAt <= 30_000 else { return true }
             groups.upsert(id: gid, name: g.name, adminId: g.adminId, members: g.members.filter { $0 != from }, description: g.description)
             groups.setPending([from], false, group: gid)
             let name = chats.conversation(from).map { $0.name } ?? from
