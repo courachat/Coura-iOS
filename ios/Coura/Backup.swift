@@ -39,11 +39,12 @@ enum ConversationBackupIOS {
     static func export(account: Account, chats: ChatStore, groups: GroupStore, withFiles: Bool) throws -> URL {
         guard let code = account.recoveryCode, let id = account.couraId else { throw Failure.failed }
         let now = Int64(TrustedClock.now * 1000)
-        // Disappearing messages stay out; one-time link conversations too.
+        // Disappearing and view-once messages stay out (sent with the promise they would vanish);
+        // one-time link conversations too (Android ConversationBackup).
         let convs = chats.conversations.filter { !LinkEngine.isLink($0.id) }.map { c -> ChatStore.Conversation in
-            var c = c; c.messages = c.messages.filter { $0.expiresAt == nil }; return c
+            var c = c; c.messages = c.messages.filter { $0.expiresAt == nil && $0.file?.viewOnce != true }; return c
         }
-        let grps = groups.groups.map { g -> GroupStore.Group in var g = g; g.messages = g.messages.filter { $0.expiresAt == nil }; return g }
+        let grps = groups.groups.map { g -> GroupStore.Group in var g = g; g.messages = g.messages.filter { $0.expiresAt == nil && $0.file?.viewOnce != true }; return g }
         let chs = ChannelStore.shared.channels.filter { !$0.isRoom }
         var own: [String: Data] = [:], pq: [String: Data] = [:]
         for c in chs {
