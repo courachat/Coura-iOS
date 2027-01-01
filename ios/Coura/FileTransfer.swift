@@ -165,30 +165,77 @@ enum FileTransfer {
     }
 
     // Deletes a file this account uploaded (BUD-02 DELETE, signed with the file's own key). A file
-    // on a built-in server goes from all of them; a server without it answers 404.
+    // on a built-in server goes from all of them; a server without it answers 404. A deletion that
+    // does not go through (offline, a server down) is kept and tried again later (Android
+    // onDeleteFailed / retryPendingDeletes).
     static func delete(_ blobUrl: String, accountSk: Data) async {
-        guard !Net.blocked, let u = URL(string: blobUrl), let host = u.host, let scheme = u.scheme else { return }
+        if !(await deleteOnce(blobUrl, accountSk: accountSk)) { await MainActor.run { keepPendingDelete(blobUrl) } }
+    }
+
+    // true once every server holding it answered (done, or already gone).
+    static func deleteOnce(_ blobUrl: String, accountSk: Data) async -> Bool {
+        guard !Net.blocked else { return false }
+        guard let u = URL(string: blobUrl), let host = u.host, let scheme = u.scheme else { return true }
         let hash = (u.lastPathComponent as NSString).deletingPathExtension
-        guard hash.count == 64 else { return }
+        guard hash.count == 64 else { return true }
         let defaultHosts = ServerList.files.defaults.compactMap { URL(string: $0)?.host }
         var servers = [scheme + "://" + host]
         if defaultHosts.contains(host) { servers += defaultHosts.filter { $0 != host }.map { "https://" + $0 } }
-        await withTaskGroup(of: Void.self) { group in
+        return await withTaskGroup(of: Bool.self) { group in
             for server in servers { group.addTask { await deleteOn(server, hash: hash, accountSk: accountSk) } }
+            var all = true
+            for await ok in group where !ok { all = false }
+            return all
         }
     }
 
-    private static func deleteOn(_ server: String, hash: String, accountSk: Data) async {
+    private static func deleteOn(_ server: String, hash: String, accountSk: Data) async -> Bool {
         guard let url = URL(string: server + "/" + hash), let domain = url.host,
-              let (sk, pub) = blobKey(accountSk, hash) else { return }
-        let now = UInt64(TrustedClock.now)
-        let params = FileAuthorizationParams(content: "Delete COURA", blobHashesHex: [hash], serverDomains: [domain])
-        guard let value = try? couraBlossomBuildAuthorization(action: .delete, params: params, authorPubkeyHex: pub, authorPrivkey: sk,
-                                                             createdAtSecs: now, expirationSecs: now + 3600) else { return }
-        var req = URLRequest(url: url, timeoutInterval: 30)
-        req.httpMethod = "DELETE"
-        req.setValue("Nostr " + value, forHTTPHeaderField: "Authorization")
-        _ = try? await Net.session.data(for: req)
+              let (sk, pub) = blobKey(accountSk, hash) else { return true }
+        func attempt(_ key: Data, _ keyPub: String) async -> Int? {
+            let now = UInt64(TrustedClock.now)
+            let params = FileAuthorizationParams(content: "Delete COURA", blobHashesHex: [hash], serverDomains: [domain])
+            guard let value = try? couraBlossomBuildAuthorization(action: .delete, params: params, authorPubkeyHex: keyPub, authorPrivkey: key,
+                                                                 createdAtSecs: now, expirationSecs: now + 3600) else { return nil }
+            var req = URLRequest(url: url, timeoutInterval: 30)
+            req.httpMethod = "DELETE"
+            req.setValue("Nostr " + value, forHTTPHeaderField: "Authorization")
+            return (try? await Net.session.data(for: req)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+        }
+        var code = await attempt(sk, pub)
+        // A file uploaded before per-file keys: only the account key may delete it (Android deleteOn).
+        if code == 401 || code == 403, let accountPub = try? couraChannelPublicKey(secret: accountSk) {
+            code = await attempt(accountSk, accountPub)
+        }
+        guard let code else { return false }
+        return code == 404 || (200..<300).contains(code)
+    }
+
+    // Kept per account, tried again at most every 10 minutes until they go through.
+    private static let pendingDeletesKey = "coura.pendingFileDeletes"
+    @MainActor private static var deletesTriedAt: [String: Date] = [:]
+    @MainActor private static var deletesRunning: Set<String> = []
+    @MainActor static func keepPendingDelete(_ url: String) {
+        let d = AccountSpace.current.defaults
+        var list = d.stringArray(forKey: pendingDeletesKey) ?? []
+        if !list.contains(url) { list.append(url); d.set(Array(list.suffix(500)), forKey: pendingDeletesKey) }
+    }
+    @MainActor static func retryPendingDeletes(accountSk: Data) {
+        let space = AccountSpace.current.id
+        let d = AccountSpace.current.defaults
+        let list = d.stringArray(forKey: pendingDeletesKey) ?? []
+        guard !list.isEmpty, !Net.blocked, !deletesRunning.contains(space),
+              Date().timeIntervalSince(deletesTriedAt[space] ?? .distantPast) > 600 else { return }
+        deletesTriedAt[space] = Date()
+        deletesRunning.insert(space)
+        Task {
+            var left: [String] = []
+            for url in list where !(await deleteOnce(url, accountSk: accountSk)) { left.append(url) }
+            // Deletions added meanwhile are kept.
+            let now = d.stringArray(forKey: pendingDeletesKey) ?? []
+            d.set(left + now.filter { !list.contains($0) }, forKey: pendingDeletesKey)
+            deletesRunning.remove(space)
+        }
     }
 
     // Downloads a file from a received message (https only).

@@ -459,6 +459,7 @@ struct SessionRunner: ViewModifier {
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
                     GroupMessenger.retryOnboarding(groups: groups, me: me)
+                    FileTransfer.retryPendingDeletes(accountSk: sk)
                     // Groups I run follow my relay setting; their members are told (Android followOwnRelays).
                     let own = GroupStore.ownRelays
                     for g in groups.groups where g.adminId == id && g.removedMe != true && Set(g.relays ?? []) != Set(own) {
