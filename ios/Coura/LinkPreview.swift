@@ -39,34 +39,98 @@ struct LinkPreview: Codable, Equatable {
     }
 
     // The page's Open Graph tags, then its image; nil on any failure (the text goes alone).
+    // As Android LinkPreviewFetcher: never this phone's local network (the typed address, what it
+    // resolves to outside Tor, and every redirect), the page read only up to </head> (150 KB at
+    // most), the image capped at 5 MB while it is read.
     static func fetch(_ url: String, accountSk: Data) async -> (LinkPreview, Data?)? {
         guard enabled, !Net.blocked, let u = URL(string: url), u.scheme == "https" || u.scheme == "http",
-              let host = u.host, !isLocal(host) else { return nil }
+              let host = u.host, await safeHost(host) else { return nil }
+        // Facebook and Instagram only show their tags to their own crawler; other sites get a usual
+        // mobile browser.
+        let meta = ["facebook.com", "fb.watch", "instagram.com"].contains { host.lowercased().contains($0) }
+        let agent = meta ? "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+            : "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         var req = URLRequest(url: u, timeoutInterval: 6)
-        req.setValue("Mozilla/5.0 (compatible; facebookexternalhit/1.1)", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await Net.session.data(for: req),
-              (resp as? HTTPURLResponse).map({ (200..<400).contains($0.statusCode) }) == true else { return nil }
-        let html = String(decoding: data.prefix(512 * 1024), as: UTF8.self)
-        let title = meta(html, "og:title") ?? meta(html, "twitter:title") ?? tagTitle(html)
-        let desc = meta(html, "og:description") ?? meta(html, "description")
-        guard title != nil || desc != nil else { return nil }
+        req.setValue(agent, forHTTPHeaderField: "User-Agent")
+        req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        let guardian = RedirectGuard()
+        guard let (bytes, resp) = try? await Net.session.bytes(for: req, delegate: guardian),
+              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
+        var page = Data()
+        do {
+            for try await b in bytes {
+                page.append(b)
+                if page.count >= 150_000 { break }
+                if page.count % 4096 == 0, String(decoding: page.suffix(8192), as: UTF8.self).range(of: "</head>", options: .caseInsensitive) != nil { break }
+            }
+        } catch { if page.isEmpty { return nil } }
+        let html = String(decoding: page, as: UTF8.self)
+        let title = Self.meta(html, "og:title") ?? tagTitle(html)
+        let desc = Self.meta(html, "og:description") ?? Self.meta(html, "description")
+        let imageRef = Self.meta(html, "og:image")
+        guard title != nil || desc != nil || imageRef != nil else { return nil }
         var image: Data? = nil
-        if let img = meta(html, "og:image") ?? meta(html, "twitter:image"), let iu = URL(string: img, relativeTo: u)?.absoluteURL,
-           iu.scheme == "https", let ih = iu.host, !isLocal(ih),
-           let (d, r) = try? await Net.session.data(for: URLRequest(url: iu, timeoutInterval: 6)),
-           (r as? HTTPURLResponse)?.statusCode == 200, d.count < 3 * 1024 * 1024, UIImage(data: d) != nil {
-            image = d
+        if let img = imageRef, let iu = URL(string: img, relativeTo: u)?.absoluteURL, iu.scheme == "https" || iu.scheme == "http",
+           let ih = iu.host, await safeHost(ih) {
+            var ireq = URLRequest(url: iu, timeoutInterval: 6)
+            ireq.setValue(agent, forHTTPHeaderField: "User-Agent")
+            if let (ib, ir) = try? await Net.session.bytes(for: ireq, delegate: guardian), (ir as? HTTPURLResponse)?.statusCode == 200 {
+                var d = Data(), over = false
+                do {
+                    for try await b in ib {
+                        d.append(b)
+                        if d.count > 5_000_000 { over = true; break }
+                    }
+                } catch { d = Data() }
+                if !over, !d.isEmpty, UIImage(data: d) != nil { image = d }
+            }
         }
         let clean: (String?, Int) -> String? = { s, n in s.map { String(decodeEntities($0).trimmingCharacters(in: .whitespacesAndNewlines).prefix(n)) } }
-        var p = LinkPreview(url: url, domain: host.hasPrefix("www.") ? String(host.dropFirst(4)) : host,
-                            title: clean(title, 200), description: clean(desc, 300), imageUrl: nil)
+        var p = LinkPreview(url: url, domain: host, title: clean(title, 200), description: clean(desc, 300), imageUrl: nil)
         if let image { p.imageUrl = await FileTransfer.upload(image, accountSk: accountSk) }
         return (p, image)
     }
 
-    private static func isLocal(_ host: String) -> Bool {
-        host == "localhost" || host.hasSuffix(".local")
-            || host.range(of: #"^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.|\[?::1|\[?f[cd])"#, options: .regularExpression) != nil
+    // A host that is not on this phone's network: the literal address, and outside Tor what it
+    // resolves to (under Tor the exit resolves it).
+    static func safeHost(_ host: String) async -> Bool {
+        if isLocal(host) { return false }
+        if TorService.enabled { return true }
+        return await Task.detached { resolvesPublic(host) }.value
+    }
+
+    static func resolvesPublic(_ host: String) -> Bool {
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return false }
+        defer { freeaddrinfo(first) }
+        var p: UnsafeMutablePointer<addrinfo>? = first
+        while let a = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0,
+               isLocal(String(cString: buf)) { return false }
+            p = a.pointee.ai_next
+        }
+        return true
+    }
+
+    // Every redirect checked the same way (Android network interceptor, at each hop).
+    final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let host = request.url?.host, !LinkPreview.isLocal(host) else { completionHandler(nil); return }
+            if TorService.enabled { completionHandler(request); return }
+            // The delegate runs off the main thread: resolved right here.
+            completionHandler(LinkPreview.resolvesPublic(host) ? request : nil)
+        }
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h == "localhost" || h.hasSuffix(".local") || h == "0.0.0.0"
+            || h.range(of: #"^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.|2(2[4-9]|3[0-9])\.|\[?::1\]?$|\[?::$|\[?fe80:|\[?f[cd][0-9a-f]{2}:|\[?ff[0-9a-f]{2}:)"#, options: .regularExpression) != nil
     }
 
     private static func meta(_ html: String, _ name: String) -> String? {
