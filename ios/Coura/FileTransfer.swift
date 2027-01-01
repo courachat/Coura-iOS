@@ -112,9 +112,49 @@ enum FileTransfer {
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { continue }
+            mirrorInBackground(link, hashHex: hashHex, accountSk: accountSk)
             return link
         }
         return nil
+    }
+
+    // The built-in file servers' hosts, and the order for a background copy or a failing link
+    // (Android byCopyPreference): nostr.download first (another host than the others), COURA's own last.
+    static var defaultHosts: [String] { ServerList.files.defaults.compactMap { URL(string: $0)?.host } }
+    static func byCopyPreference(_ hosts: [String]) -> [String] {
+        func rank(_ h: String) -> Int { h == "nostr.download" ? 0 : h == "blossom.courachat.org" ? 2 : 1 }
+        return hosts.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map { $0.element }
+    }
+
+    // A file just uploaded to a built-in server is copied by a second one (BUD-04 PUT /mirror), the
+    // server fetching it itself (Android mirrorInBackground): if the first loses it, the recipient
+    // finds the copy by its hash. Never for the user's own servers. Never delays the message.
+    static func mirrorInBackground(_ blobUrl: String, hashHex: String, accountSk: Data) {
+        guard let source = URL(string: blobUrl)?.host, defaultHosts.contains(source) else { return }
+        let active = ServerList.files.enabledDefaults.compactMap { URL(string: $0)?.host }
+        let targets = byCopyPreference(active.filter { $0 != source })
+        Task.detached {
+            for host in targets {
+                let target = "https://" + host + "/mirror"
+                guard let url = URL(string: target), let auth = authorization(hashHex: hashHex, server: target, accountSk: accountSk) else { continue }
+                var req = URLRequest(url: url, timeoutInterval: 60)
+                req.httpMethod = "PUT"
+                req.setValue(auth, forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = Data(jsonString(["url": blobUrl]).utf8)
+                if let (_, resp) = try? await Net.session.data(for: req), (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true { return }
+            }
+        }
+    }
+
+    // Other built-in servers to try when a file cannot be fetched from its link: the copy is found
+    // by the hash in its name. Only for links on a built-in server (asking them for a file on
+    // someone's own server would only reveal its hash to them).
+    static func fallbacks(_ url: String) -> [String] {
+        guard let u = URL(string: url), let host = u.host, defaultHosts.contains(host) else { return [] }
+        let name = u.lastPathComponent
+        guard (name as NSString).deletingPathExtension.count == 64 else { return [] }
+        return byCopyPreference(defaultHosts.filter { $0 != host }).map { "https://" + $0 + "/" + name }
     }
 
     // Tests a file server before adding it (Android testFileServer): a small random blob actually
@@ -240,10 +280,19 @@ enum FileTransfer {
 
     // Downloads a file from a received message (https only).
     // progress: the share received (0...1), as it arrives (the percentage under a download).
+    // Never a server on this phone's network, nor one a redirect leads to (Android's DNS guard): the
+    // address in a received message is chosen by someone else. A link that fails is tried on the
+    // other built-in servers by its hash.
     static func download(_ url: String, progress: (@Sendable (Double) -> Void)? = nil) async -> Data? {
-        guard !Net.blocked, let u = URL(string: url), u.scheme == "https" else { return nil }
+        if let d = await downloadOnce(url, progress: progress) { return d }
+        for other in fallbacks(url) { if let d = await downloadOnce(other, progress: nil) { return d } }
+        return nil
+    }
+
+    private static func downloadOnce(_ url: String, progress: (@Sendable (Double) -> Void)?) async -> Data? {
+        guard !Net.blocked, let u = URL(string: url), u.scheme == "https", let host = u.host, await LinkPreview.safeHost(host) else { return nil }
         guard let progress else {
-            guard let (data, resp) = try? await Net.session.data(from: u),
+            guard let (data, resp) = try? await Net.session.data(for: URLRequest(url: u), delegate: LinkPreview.RedirectGuard()),
                   (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true else { return nil }
             return data
         }
@@ -255,6 +304,7 @@ enum FileTransfer {
                 let ok = (resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true
                 cont.resume(returning: ok ? data : nil)
             }
+            task.delegate = LinkPreview.RedirectGuard()
             watch.observation = task.progress.observe(\.fractionCompleted) { p, _ in progress(p.fractionCompleted) }
             task.resume()
         }

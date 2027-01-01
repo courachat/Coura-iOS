@@ -51,7 +51,16 @@ final class MediaDownloads: ObservableObject {
 
     // One download, resumable: from where a pause left it when the server allows it.
     private func download(_ url: String, id: String) async -> Data? {
-        guard !Net.blocked, let u = URL(string: url), u.scheme == "https" else { return nil }
+        if let d = await downloadOnce(url, id: id) { return d }
+        // Paused meanwhile: nothing failed. Otherwise the other built-in servers, by the file's hash.
+        if paused.contains(id) { return nil }
+        for other in FileTransfer.fallbacks(url) { if let d = await FileTransfer.download(other) { return d } }
+        return nil
+    }
+
+    private func downloadOnce(_ url: String, id: String) async -> Data? {
+        // Never a server on this phone's network, nor where a redirect leads (Android's DNS guard).
+        guard !Net.blocked, let u = URL(string: url), u.scheme == "https", let host = u.host, await LinkPreview.safeHost(host) else { return nil }
         final class Watch: @unchecked Sendable { var observation: NSKeyValueObservation? }
         let watch = Watch()
         let resume = resumeData.removeValue(forKey: id)
@@ -63,6 +72,7 @@ final class MediaDownloads: ObservableObject {
             }
             let task = resume.map { Net.session.downloadTask(withResumeData: $0, completionHandler: handler) }
                 ?? Net.session.downloadTask(with: u, completionHandler: handler)
+            task.delegate = LinkPreview.RedirectGuard()
             watch.observation = task.progress.observe(\.fractionCompleted) { p, _ in
                 let v = Int(p.fractionCompleted * 100)
                 Task { @MainActor in if MediaDownloads.shared.percent[id] != v && MediaDownloads.shared.running.contains(id) { MediaDownloads.shared.percent[id] = v } }
