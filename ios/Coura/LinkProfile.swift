@@ -79,6 +79,7 @@ enum LinkProfile {
 
 struct MyProfileForContactView: View {
     let convId: String
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject var account: Account
     @ObservedObject private var photos = ProfilePhotos.shared
     @Environment(\.dismiss) private var dismiss
@@ -94,7 +95,7 @@ struct MyProfileForContactView: View {
     @State private var confirmChecked = false
     @State private var askRemove = false
 
-    private var placeholder: String { account.displayName.isEmpty ? String(localized: "Contact", bundle: AppLanguage.bundle) : account.displayName }
+    private var placeholder: String { account.displayName.isEmpty ? String(localized: "Link contact", bundle: AppLanguage.bundle) : account.displayName }
 
     var body: some View {
         let photo = photos.image(LinkProfile.sentPhotoKey(convId))
@@ -127,7 +128,7 @@ struct MyProfileForContactView: View {
                         .padding(.top, 10).onTapGesture { picking = true }
                     Rectangle().fill(Palette.border).frame(height: 1).padding(.top, 28)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Name sent to this contact").font(roboto(12)).kerning(1).foregroundStyle(Palette.accentBlue)
+                        Text("Name sent to this contact").font(roboto(12)).kerning(1).foregroundStyle(scheme == .dark ? Palette.teal : Palette.accentBlue)
                         if editing {
                             TextField(placeholder, text: $draft)
                                 .font(roboto(15)).foregroundStyle(Palette.textWhite)
