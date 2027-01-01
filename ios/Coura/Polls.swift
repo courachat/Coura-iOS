@@ -87,13 +87,31 @@ struct PollSpec: Equatable {
         guard let o else { return nil }
         let clip: (String?, Int) -> String = { s, n in String((s ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(n)) }
         let q = clip(o["q"] as? String, maxQuestion)
-        let options = ((o["o"] as? [Any]) ?? []).map { clip($0 as? String, maxOption) }.filter { !$0.isEmpty }.prefix(maxOptions)
+        // Each answer with its photo or video, so dropping an empty answer keeps them paired (Android).
+        let rawMedia = o["om"] as? [Any]
+        let pairs = ((o["o"] as? [Any]) ?? []).enumerated().map { (i, v) in (clip(v as? String, maxOption), rawMedia.flatMap { i < $0.count ? $0[i] : nil }) }
+            .filter { !$0.0.isEmpty }.prefix(maxOptions)
+        let options = pairs.map { $0.0 }
         guard !q.isEmpty, options.count >= 2 else { return nil }
         let multi = o["multi"] as? Bool ?? false
         let quizIdx = (o["quiz"] as? NSNumber)?.intValue
         let quiz = quizIdx.flatMap { $0 >= 0 && $0 < options.count && !multi ? $0 : nil }
         var extra: [String: Any] = [:]
-        for k in ["langs", "m", "om"] { if let v = o[k] { extra[k] = v } }
+        if let m = o["m"] { extra["m"] = m }
+        if pairs.contains(where: { $0.1 != nil && !($0.1 is NSNull) }) { extra["om"] = pairs.map { $0.1 ?? NSNull() } }
+        // Other languages, checked as Android: 2- or 3-letter codes, 30 at most, bounded texts, one
+        // answer per main answer.
+        if let l = o["langs"] as? [String: Any] {
+            var langs: [String: Any] = [:]
+            for code in l.keys.sorted() where code.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil && langs.count < 30 {
+                guard let t = l[code] as? [String: Any] else { continue }
+                let to = t["o"] as? [Any]
+                langs[code] = ["q": clip(t["q"] as? String, maxQuestion), "d": clip(t["d"] as? String, maxDescription),
+                               "o": options.indices.map { i in clip(to.flatMap { i < $0.count ? $0[i] as? String : nil }, maxOption) },
+                               "expl": clip(t["expl"] as? String, maxExplanation)]
+            }
+            if !langs.isEmpty { extra["langs"] = langs }
+        }
         return PollSpec(question: q, description: clip(o["d"] as? String, maxDescription), options: Array(options), multi: multi,
                         revote: o["revote"] as? Bool ?? true, shuffle: o["shuffle"] as? Bool ?? false, quiz: quiz,
                         explanation: quiz != nil ? clip(o["expl"] as? String, maxExplanation) : "",
