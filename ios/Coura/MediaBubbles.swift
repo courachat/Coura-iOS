@@ -540,12 +540,13 @@ struct DocumentBubble: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
             if !message.text.isEmpty {
                 Rectangle().fill(sent ? Color.white.opacity(0.12) : Palette.border).frame(height: 1).padding(.horizontal, 10)
-                HStack(alignment: .bottom) {
-                    Text(message.text).font(roboto(14)).foregroundStyle(fg.opacity(0.9))
-                    Spacer(minLength: 6)
-                    if !uploading { meta(fg) }
+                // Same caption as the other files (Android CaptionWithMeta): 16 pt, links, time at 0.6.
+                if uploading {
+                    Text(linkified(message.text, sent: sent)).font(roboto(16)).foregroundStyle(fg.opacity(0.9)).tint(linkGreen)
+                        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 8)
+                } else {
+                    CaptionLine(message: message, fg: fg).padding(.bottom, 2)
                 }
-                .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 8)
             }
         }
         .frame(minWidth: 160, maxWidth: 240)
@@ -750,6 +751,13 @@ struct MediaBubble: View {
                 Image("mi_play_arrow").renderingMode(.template).resizable().frame(width: big ? 36 : 28, height: big ? 36 : 28).foregroundStyle(.white)
                     .frame(width: big ? 52 : 36, height: big ? 52 : 36).background(Circle().fill(.black.opacity(big ? 0.45 : 0.38)))
             } }
+            // A video here: "length · size" at the bottom left (Android VideoBubbleContent).
+            .overlay(alignment: .bottomLeading) { if file.kind == "video" && thumb != nil && !uploading && cell == nil {
+                Text([fmtTime(file.duration ?? 0), file.size > 0 ? formatSize(file.size) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(roboto(12, .semibold)).foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+            } }
             .overlay { if uploading {
                 ZStack {
                     Color.black.opacity(0.4)
@@ -770,7 +778,6 @@ struct MediaBubble: View {
                 }
             } else if cell == nil && showTime {
                 HStack(spacing: 2) {
-                    if file.kind == "video", let d = file.duration { Text(fmtTime(d)).font(roboto(11)).padding(.trailing, 6) }
                     Text(messageTime(message.ts)).font(roboto(11))
                     if message.sent { Tick(status: message.status) }
                 }
