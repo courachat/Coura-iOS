@@ -278,7 +278,23 @@ struct SessionRunner: ViewModifier {
                         let who = c.declaredName.isEmpty ? String(localized: "a new contact", bundle: AppLanguage.bundle) : c.declaredName
                         if account.space.isDisplayed { Toast.shared.show(String(format: String(localized: "🔗 Connected with %@", bundle: AppLanguage.bundle), who)) }
                     }
+                    // Deleted for everyone by its author before it got here, in this batch or one
+                    // before (Android rememberEarlyDeletion / deletedWhileCatchingUp): never shown nor
+                    // notified. Kept across restarts, as Android keeps them in its database.
+                    let deletionKeys = (pendingControls.map { $0.0 } + inbox.controls).compactMap { c -> String? in
+                        switch c.type {
+                        case "deleted": return (c.body["id"] as? String).map { c.from + "|" + $0 }
+                        case "group_msg_deleted": return (c.body["deletedMsgId"] as? String).map { c.from + "|" + $0 }
+                        default: return nil
+                        }
+                    }
+                    let earlyKey = "coura.earlyDeletions"
+                    var kept = account.space.defaults.stringArray(forKey: earlyKey) ?? []
+                    let fresh = deletionKeys.filter { !kept.contains($0) }
+                    if !fresh.isEmpty { kept = Array((kept + fresh).suffix(1000)); account.space.defaults.set(kept, forKey: earlyKey) }
+                    let deletedEarly = Set(kept)
                     for m in inbox.messages {
+                        if deletedEarly.contains(m.from + "|" + m.id) { continue }
                         // Privacy → Messages, only for the first message of someone with no conversation
                         // here: an existing thread keeps working whatever the setting.
                         if chats.conversation(m.from)?.inList != true {
@@ -429,6 +445,7 @@ struct SessionRunner: ViewModifier {
                         }
                         // A disappearing message already past its end is dropped on arrival.
                         if let end = m.expiresAt, end <= Int64(TrustedClock.now * 1000) { continue }
+                        if deletedEarly.contains(m.senderId + "|" + m.id) { continue }
                         groups.add(.init(id: m.id, senderId: m.senderId, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, poll: m.poll, file: m.file, preview: m.preview, expiresAt: m.expiresAt, mentions: m.mentions),
                                    group: m.groupId)
                         // Mentioned (me, or everyone): the "@" by the group until it is opened.
