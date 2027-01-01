@@ -65,6 +65,10 @@ enum FileSender {
             } else if mime.hasPrefix("video/"), let clean = await stripVideo(data, quality: q) {
                 data = clean; mime = "video/mp4"
                 name = ((name as NSString).deletingPathExtension) + ".mp4"
+            } else if (mime.hasPrefix("image/") && mime != "image/gif") || mime.hasPrefix("video/") {
+                // Could not be cleaned: not sent, rather than leak its position (Android Result.Failed).
+                await MainActor.run { Toast.shared.show(String(localized: "Upload failed", bundle: AppLanguage.bundle)) }
+                return nil
             }
         }
         let ext = (name as NSString).pathExtension
