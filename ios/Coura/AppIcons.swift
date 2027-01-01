@@ -23,12 +23,17 @@ enum AppIcons {
         AppIconChoice(id: "AppIcon-Calendar", label: "Calendar"),
     ]
 
+    // While disguised, the icon shown is the cover's: the choice is the one kept for later.
     static var current: AppIconChoice {
-        let name = UIApplication.shared.alternateIconName ?? ""
+        let name = Disguise.shared.kind != nil ? (UserDefaults.standard.string(forKey: Disguise.prevIconKey) ?? "")
+            : (UIApplication.shared.alternateIconName ?? "")
         return all.first { $0.id == name } ?? all[0]
     }
 
+    // As Android AppIconManager.setVariant: while disguised only the choice is saved, so the cover
+    // icon stays; it shows once the disguise is turned off.
     static func set(_ choice: AppIconChoice) {
+        if Disguise.shared.kind != nil { UserDefaults.standard.set(choice.id, forKey: Disguise.prevIconKey); return }
         guard UIApplication.shared.supportsAlternateIcons, choice.id != (UIApplication.shared.alternateIconName ?? "") else { return }
         UIApplication.shared.setAlternateIconName(choice.isDefault ? nil : choice.id)
     }

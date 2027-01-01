@@ -75,7 +75,7 @@ func openNotificationSettings() {
 // and remote destruction.
 struct PrivacyView: View {
     @Pref("incognitoKeyboard") private var incognito = true
-    @Pref("disguiseMode") private var disguise = false
+    @State private var disguise = Disguise.shared.kind != nil
     @Pref("hideCallIp") private var hideIp = false
     // The same switch as the conversation menu (Android coura-keymode).
     @ObservedObject private var keyModeState = KeyMode.shared

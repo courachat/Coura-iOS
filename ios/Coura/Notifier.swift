@@ -75,7 +75,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func message(conversation: String, sender: String, text: String, groupName: String? = nil, muted: Bool,
                  messageId: String? = nil, expiresAt: Int64? = nil, lineKey: String? = nil) {
         let d = AccountSpace.current.defaults
-        guard d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
+        guard !Disguise.shared.silencesAlerts, d.object(forKey: "coura.pref.notifMessages") as? Bool ?? true, !muted,
               !(appActive && AccountSpace.current.isDisplayed && openConversation == conversation) else { return }
         let key = nid(conversation)
         let content = UNMutableNotificationContent()
@@ -182,7 +182,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // A call nobody answered (Android notif_call_missed), with Call back.
     func missedCall(peer: String, name: String, video: Bool) {
-        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true, !ChatLock.shared.isLocked(peer) else { return }
+        guard !Disguise.shared.silencesAlerts, AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true, !ChatLock.shared.isLocked(peer) else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Missed call", bundle: AppLanguage.bundle)
         content.body = name
@@ -196,6 +196,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // Privacy → Ask for my approval: someone used my QR code or link (Android link_request_notif_body,
     // shown even with message notifications off). Its tap opens COURA, where the request waits.
     func linkRequest(name: String) {
+        guard !Disguise.shared.silencesAlerts else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Connection request", bundle: AppLanguage.bundle) + accountTag
         let who = name.isEmpty ? String(localized: "Link contact", bundle: AppLanguage.bundle) : name
@@ -209,7 +210,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // A group call ringing (Android notif_group_call_incoming); its tap opens the group, where
     // Join and Decline are. A locked group never gets here.
     func groupCall(_ gid: String, name: String, video: Bool) {
-        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        guard !Disguise.shared.silencesAlerts, AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.title = video ? String(localized: "Incoming group video call", bundle: AppLanguage.bundle)
             : String(localized: "Incoming group call", bundle: AppLanguage.bundle)
@@ -229,7 +230,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     // A locked chat's call: the bare line only (Android showLockedNotification).
     func lockedNotice(_ id: String) {
-        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        guard !Disguise.shared.silencesAlerts, AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.title = String(localized: "New notification", bundle: AppLanguage.bundle) + accountTag
         content.sound = .default
@@ -239,7 +240,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     // A call for the account not on screen (Android rings for every account): its tap shows that
     // account, whose call screen then takes the call.
     func incomingCallOther(peer: String, name: String, video: Bool) {
-        guard AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
+        guard !Disguise.shared.silencesAlerts, AccountSpace.current.defaults.object(forKey: "coura.pref.notifCalls") as? Bool ?? true else { return }
         let content = UNMutableNotificationContent()
         content.title = (video ? String(localized: "Incoming video call", bundle: AppLanguage.bundle)
             : String(localized: "Incoming voice call", bundle: AppLanguage.bundle)) + accountTag

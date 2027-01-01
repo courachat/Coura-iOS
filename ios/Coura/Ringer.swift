@@ -13,7 +13,8 @@ final class Ringer {
     private var task: Task<Void, Never>?
 
     func start() {
-        guard task == nil else { return }
+        // Disguised and not in use: no ringing at all (Android CouraInitializer, CallPhase.INCOMING).
+        guard task == nil, !Disguise.shared.silencesAlerts else { return }
         let d = AccountSpace.current.defaults
         if (d.string(forKey: "coura.pref.ringtone") ?? "default") != "none" {
             // The ringer switch is respected, as a phone's ring is (soloAmbient goes silent).

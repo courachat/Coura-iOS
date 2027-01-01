@@ -6,21 +6,35 @@ import SwiftUI
 // COURA itself. Turning it on needs a protection, otherwise nobody could ever get back in.
 @MainActor
 final class Disguise: ObservableObject {
-    // This account's own (AccountSpace).
-    static var shared: Disguise { AccountSpace.current.object(Disguise.self) { Disguise() } }
-    let space = AccountSpace.current
+    // The whole app's, as Android's (the icon is the app's, not an account's): one setting for
+    // every account. An older per-account setting is taken over once.
+    static let shared = Disguise()
+    private let store = UserDefaults.standard
     static let typeKey = "coura.disguise.type", prevIconKey = "coura.disguise.prevIcon"
     enum Kind: String { case notepad, todo }
 
-    @Published private(set) var kind: Kind? = AccountSpace.current.defaults.string(forKey: typeKey).flatMap(Kind.init)
+    @Published private(set) var kind: Kind?
     // Shown until COURA is opened from it; again each time the app comes back.
-    @Published var covering = AccountSpace.current.defaults.string(forKey: typeKey) != nil
+    @Published var covering: Bool
+
+    private init() {
+        let legacy = AccountSpace.current.defaults
+        if store.string(forKey: Self.typeKey) == nil, let old = legacy.string(forKey: Self.typeKey) {
+            store.set(old, forKey: Self.typeKey)
+            if let p = legacy.string(forKey: Self.prevIconKey) { store.set(p, forKey: Self.prevIconKey) }
+        }
+        kind = store.string(forKey: Self.typeKey).flatMap(Kind.init)
+        covering = kind != nil
+    }
+
+    // Disguised and not in use: nothing rings or shows a notification (Android: every
+    // NotificationHelper entry point and the ringing, unless the app is in the foreground).
+    var silencesAlerts: Bool { kind != nil && !Notifier.shared.appActive }
 
     func enable(_ k: Kind) {
-        if kind == nil { space.defaults.set(UIApplication.shared.alternateIconName ?? "", forKey: Self.prevIconKey) }
+        if kind == nil { store.set(UIApplication.shared.alternateIconName ?? "", forKey: Self.prevIconKey) }
         kind = k
-        space.defaults.set(k.rawValue, forKey: Self.typeKey)
-        space.defaults.set(true, forKey: "coura.pref.disguiseMode")
+        store.set(k.rawValue, forKey: Self.typeKey)
         UIApplication.shared.setAlternateIconName(k == .notepad ? "AppIcon-Notepad" : "AppIcon-Todo")
         Toast.shared.show("✓ Disguise enabled — restart the app to see the new icon")
     }
@@ -28,9 +42,8 @@ final class Disguise: ObservableObject {
     func disable() {
         kind = nil
         covering = false
-        space.defaults.removeObject(forKey: Self.typeKey)
-        space.defaults.set(false, forKey: "coura.pref.disguiseMode")
-        let prev = space.defaults.string(forKey: Self.prevIconKey) ?? ""
+        store.removeObject(forKey: Self.typeKey)
+        let prev = store.string(forKey: Self.prevIconKey) ?? ""
         UIApplication.shared.setAlternateIconName(prev.isEmpty ? nil : prev)
         Toast.shared.show("✓ Disguise mode turned off")
     }
