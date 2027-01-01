@@ -17,6 +17,16 @@ final class RelayPool {
     // A channel lives on its own relays (CHANNELS §3.5); nil: the user's.
     private let only: [String]?
     init(relays: [String]? = nil) { only = relays }
+    // NIP-42: a relay asking who reads (some do before handing private messages) gets a signed
+    // kind 22242 answer from this account, then the query again (Android onAuthChallenge). Set only
+    // where the account's own messages are read.
+    var authSigner: (@Sendable (_ relay: String, _ challenge: String) -> [String: Any]?)?
+    static func authSigner(pub: String, sk: Data) -> @Sendable (String, String) -> [String: Any]? {
+        { relay, challenge in
+            (try? couraSignEvent(pubkeyHex: pub, createdAt: UInt64(TrustedClock.now), kind: 22242,
+                                 tags: [["relay", relay], ["challenge", challenge]], content: "", privkey: sk)).map(Publisher.eventJson)
+        }
+    }
     private var targets: [String] { only.map(Self.usable) ?? RelaySettings.active }
 
     // Relays measured to refuse COURA messages (web of trust, NIP-05 or payment for writes), or down
@@ -164,6 +174,7 @@ extension RelayPool {
         defer { watchdog.cancel(); task.cancel(with: .goingAway, reason: nil) }
         var events: [[String: Any]] = []
         var eose = false
+        var authSent = false, authId: String? = nil, closedForAuth = false, resentAfterAuth = false
         do {
             try await task.send(.string(text))
             let deadline = Date().addingTimeInterval(timeout)
@@ -171,10 +182,36 @@ extension RelayPool {
                 let reply = try await task.receive()
                 TrustedClock.observe(task.response)
                 guard case .string(let s) = reply,
-                      let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any],
-                      arr.count >= 2, arr[1] as? String == subId else { continue }
+                      let arr = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [Any], arr.count >= 2 else { continue }
+                // NIP-42 challenge: answered once, then the query again once the relay accepts.
+                if arr[0] as? String == "AUTH", let challenge = arr[1] as? String, !authSent, let sign = authSigner,
+                   let ev = sign(relay, challenge), let data = try? JSONSerialization.data(withJSONObject: ["AUTH", ev]),
+                   let auth = String(data: data, encoding: .utf8) {
+                    authSent = true
+                    authId = ev["id"] as? String
+                    try await task.send(.string(auth))
+                    continue
+                }
+                if arr[0] as? String == "OK", let id = authId, arr[1] as? String == id {
+                    authId = nil
+                    if arr.count > 2, arr[2] as? Bool == true, closedForAuth, !resentAfterAuth {
+                        closedForAuth = false; resentAfterAuth = true; try await task.send(.string(text))
+                    }
+                    continue
+                }
+                guard arr[1] as? String == subId else { continue }
                 if arr[0] as? String == "EOSE" { eose = true; break }
-                if arr[0] as? String == "CLOSED" { clog("RELAY", relay + " closed a query: " + (arr.count > 2 ? String(describing: arr[2]) : "")); break }
+                if arr[0] as? String == "CLOSED" {
+                    let reason = arr.count > 2 ? String(describing: arr[2]) : ""
+                    // Refused until this account says who it is: asked again after the answer.
+                    if reason.hasPrefix("auth-required"), authSigner != nil, !resentAfterAuth {
+                        // Accepted already: asked again now; otherwise once the relay accepts.
+                        if authSent && authId == nil { resentAfterAuth = true; try await task.send(.string(text)) }
+                        else { closedForAuth = true }
+                        continue
+                    }
+                    clog("RELAY", relay + " closed a query: " + reason); break
+                }
                 if arr[0] as? String == "EVENT", arr.count >= 3, let e = arr[2] as? [String: Any] { events.append(e) }
             }
         } catch { }

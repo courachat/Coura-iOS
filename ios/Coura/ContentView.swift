@@ -256,7 +256,9 @@ struct SessionRunner: ViewModifier {
                     inbox.groupMembers = groups.memberSets
                     inbox.groupOut = groups.outSets
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
-                    await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: RelayPool())
+                    let inboxRelays = RelayPool()
+                    inboxRelays.authSigner = RelayPool.authSigner(pub: pub, sk: sk)
+                    await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: inboxRelays)
                     // Link conversations: their own channels; a new one shows under the declared name.
                     inbox.absorb(await LinkEngine.shared.poll())
                     // A link contact changed the name it shows me: the conversation follows unless I
