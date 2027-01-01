@@ -82,11 +82,16 @@ final class ChatStore: ObservableObject {
             if let p = PollSpec.parse(json: m.poll) { return "📊 " + p.question }
             if let f = m.file { return f.preview }
             if m.keyed != nil { return m.sent ? String(localized: "Message sent", bundle: AppLanguage.bundle) : String(localized: "Message received", bundle: AppLanguage.bundle) }
-            let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return linkLabel(m.text) ?? m.text
+        }
+
+        // A COURA link as a readable label (Android buildMessagePreview and notifications).
+        static func linkLabel(_ text: String) -> String? {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if CouraLink.isType(t, "join") || GroupLinkCard.parts(t) != nil { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
             if CouraLink.isType(t, "call") { return String(localized: "COURA call invitation", bundle: AppLanguage.bundle) }
             if CouraLink.isType(t, "invite") || CouraLink.isType(t, "add") { return String(localized: "Invitation link", bundle: AppLanguage.bundle) }
-            return m.text
+            return nil
         }
 
         var lastText: String {

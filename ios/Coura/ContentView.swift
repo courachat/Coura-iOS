@@ -458,7 +458,7 @@ struct SessionRunner: ViewModifier {
                         let mentionsMe = (m.mentions ?? []).contains { $0["id"] == id || $0["id"] == mentionEveryoneId }
                         if mentionsMe { MentionFlags.shared.set(m.groupId) }
                         let sender = chats.conversation(m.senderId).map { $0.name } ?? m.senderId
-                        let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { Notifier.shared.fileText($0) } ?? LongText.displayText(m.text)
+                        let gBody = PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { Notifier.shared.fileText($0) } ?? ChatStore.Conversation.linkLabel(m.text) ?? LongText.displayText(m.text)
                         Notifier.shared.message(conversation: m.groupId, sender: sender,
                                                 text: mentionsMe ? "📣 " + String(localized: "New mention", bundle: AppLanguage.bundle) + "\n" + gBody : gBody,
                                                 groupName: g.name, muted: g.isMuted, messageId: m.id, expiresAt: m.expiresAt, lineKey: m.file?.gridId)
@@ -485,7 +485,7 @@ struct SessionRunner: ViewModifier {
                     }
                     // Added by the administrator: the roster grows, the new member gets my sender key,
                     // and the "joined" line shows (Android isMemberJoined).
-                    for j in inbox.takeMembersJoined() where groups.group(j.groupId)?.adminId == j.by {
+                    for j in inbox.takeMembersJoined() where groups.group(j.groupId)?.isAdmin(j.by) == true {
                         guard groups.group(j.groupId)?.members.contains(j.member) == false else { continue }
                         groups.addMembers([j.member], group: j.groupId)
                         let who = chats.conversation(j.member).map { $0.name } ?? j.member

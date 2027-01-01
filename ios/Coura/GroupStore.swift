@@ -8,7 +8,7 @@ final class GroupStore: ObservableObject {
         let id: String
         let senderId: String
         var text: String
-        let ts: Int64
+        var ts: Int64
         let sent: Bool
         var status: String     // sending, sent, error (mine); delivered (theirs)
         var editedAt: Int64? = nil
@@ -126,6 +126,8 @@ final class GroupStore: ObservableObject {
         }
         guard let i = groups.firstIndex(where: { $0.id == id }),
               !groups[i].messages.contains(where: { $0.id == message.id }) else { return }
+        // Strictly after the latest one already here (Android nextGroupMessageTs).
+        if let last = groups[i].messages.map { $0.ts }.max(), message.ts <= last { message.ts = last + 1 }
         groups[i].messages.append(message)
         groups[i].messages.sort { $0.ts < $1.ts }
         if !message.sent && countsUnread { groups[i].unread += 1 }
