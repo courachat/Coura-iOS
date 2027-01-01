@@ -198,8 +198,9 @@ final class CallLinkSignals: ObservableObject {
             guard CallLinks.shared.link(roomId)?.hostId == nil, CallLinks.shared.link(roomId) != nil else { return }
             incoming = (from, roomId, p["callType"] as? String ?? "audio")
         case "call-link-approved":
-            // Only the host the request went to may approve it.
-            if let host = pendingHosts[roomId], host != from { return }
+            // Only the host a request actually went to may approve it: without a request waiting
+            // for this room, an approval is ignored (it would join a call nobody asked for).
+            guard let host = pendingHosts[roomId], host == from else { return }
             pendingHosts[roomId] = nil
             waiting = nil
             let callType = p["callType"] as? String ?? "audio"
