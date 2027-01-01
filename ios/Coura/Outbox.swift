@@ -46,8 +46,29 @@ enum Outbox {
         }
         for (peer, m) in failedVoice where fresh(m.id) { retryFile(m, peer: peer, account: account, chats: chats) }
         for (gid, m) in failedGroupVoice where fresh(m.id) { retryFile(m, group: gid, account: account, groups: groups) }
+        // A first message published but never confirmed (Android getStuckUnconfirmedFirstMessages):
+        // still "sent" two minutes on, to someone with no other confirmed activity (nothing from them,
+        // none of mine delivered or seen). Sent again on a fresh session (the one kept here may never
+        // have reached them), three tries at most: at once, then 10 min, then 1 h after the previous.
+        let gaps: [Int64] = [0, 600_000, 3_600_000]
+        let d = account.space.defaults
+        let stuckFirst: [(String, ChatStore.Message)] = chats.conversations.filter { !LinkEngine.isLink($0.id) }.flatMap { c -> [(String, ChatStore.Message)] in
+            let confirmed = c.messages.contains { m in (!m.sent && m.isSystem != true) || (m.sent && ["delivered", "seen", "read"].contains(m.status)) }
+            guard !confirmed else { return [] }
+            return c.messages.filter { m in
+                guard m.sent, m.status == "sent", now - m.ts > 120_000, m.file == nil, m.keyedFileUrl == nil, (m.expiresAt ?? .max) > now else { return false }
+                let t = (d.string(forKey: "coura.stuckTries." + m.id) ?? "").split(separator: "|")
+                let count = t.first.flatMap { Int($0) } ?? 0
+                let last = t.count > 1 ? Int64(t[1]) ?? 0 : 0
+                return count < gaps.count && now - last >= gaps[count]
+            }.map { (c.id, $0) }
+        }
+        for (_, m) in stuckFirst {
+            let count = (d.string(forKey: "coura.stuckTries." + m.id) ?? "").split(separator: "|").first.flatMap { Int($0) } ?? 0
+            d.set(String(count + 1) + "|" + String(now), forKey: "coura.stuckTries." + m.id)
+        }
         let hasPending = !pending.isEmpty
-        guard !failed.isEmpty || !failedGroup.isEmpty || hasPending else { return }
+        guard !failed.isEmpty || !failedGroup.isEmpty || !stuckFirst.isEmpty || hasPending else { return }
         running.insert(sid)
         lastPass[sid] = Date()
         let store = account.store
@@ -69,6 +90,19 @@ enum Outbox {
                 } catch {
                     chats.setStatus("error", message: m.id, peer: peer)
                 }
+            }
+            // Stuck first messages: a new session with the contact, then the same id and time again.
+            for peer in Set(stuckFirst.map { $0.0 }) {
+                try? SignalLock.run({ try couraLsResetSession(store: store, ns: Publisher.ns, peer: peer) })
+                await Messenger.forget(peer)
+            }
+            for (peer, m) in stuckFirst.sorted(by: { $0.1.ts < $1.1.ts }) {
+                if Net.blocked { return }
+                let ttl = m.expiresAt.map { ($0 - m.ts) / 1000 }
+                _ = try? await Messenger.sendText(m.keyed ?? m.text, to: peer, myId: myId, myPubkeyHex: pub, privkey: sk,
+                                                  store: store, relays: RelayPool(), messageId: m.id, ts: m.ts,
+                                                  replyTo: m.replyTo, ttl: ttl, poll: PollSpec.parse(json: m.poll)?.dict,
+                                                  preview: m.keyed == nil ? m.preview : nil, isKeyed: m.keyed != nil)
             }
             let me = GroupMessenger.Identity(id: myId, pubkeyHex: pub, privkey: sk, store: store)
             for (g, m) in failedGroup.sorted(by: { $0.1.ts < $1.1.ts }) {
