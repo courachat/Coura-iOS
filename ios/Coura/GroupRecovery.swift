@@ -202,6 +202,11 @@ final class GroupRecovery: ObservableObject {
             groups.upsert(id: gid, name: g.name, adminId: g.adminId, members: g.members.filter { $0 != from }, description: g.description)
             groups.setPending([from], false, group: gid)
             shared.refused = Refused(member: from, groupId: gid)
+            // Nobody on screen to see the proposal: a notification says it (Android onGroupAddRejectedUnseen).
+            if !Notifier.shared.appActive {
+                let name = chats.conversation(from).map { $0.name } ?? from
+                Notifier.shared.groupNotice(gid, group: g.name, text: String(format: String(localized: "%@ could not be added: their setting only accepts groups from their contacts. You can invite them privately.", bundle: AppLanguage.bundle), name))
+            }
         case "group-accepted":
             groups.setPending([from], false, group: gid)
         // Someone I added back had left this group: their phone refuses it (Android

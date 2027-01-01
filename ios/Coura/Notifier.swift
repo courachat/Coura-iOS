@@ -207,6 +207,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "linkreq-" + UUID().uuidString, content: content, trigger: nil))
     }
 
+    // A notice about a group for its administrator while COURA is closed (Android
+    // onGroupAddRejectedUnseen): titled with the group, its tap opens it.
+    func groupNotice(_ gid: String, group name: String, text: String) {
+        guard !Disguise.shared.silencesAlerts, AccountSpace.current.defaults.object(forKey: "coura.pref.notifMessages") as? Bool ?? true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = name + accountTag
+        content.body = AccountSpace.current.defaults.string(forKey: "coura.pref.notifContent") == "none" ? "" : text
+        content.sound = .default
+        content.userInfo = withSpace(["conversation": gid])
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "refused-" + gid, content: content, trigger: nil))
+    }
+
     // A group call ringing (Android notif_group_call_incoming); its tap opens the group, where
     // Join and Decline are. A locked group never gets here.
     func groupCall(_ gid: String, name: String, video: Bool) {
