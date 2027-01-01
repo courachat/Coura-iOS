@@ -118,10 +118,15 @@ enum ChannelViews {
             }
         }
         guard var ch = ChannelStore.shared.channel(id) else { return }
+        // Receipts are anonymous (§5.9): a post never counts more readers than the channel has
+        // members (Android viewCap), the creator's own count, else what meta gives.
+        let members: Int? = ChannelCreator.own(id).map { $0.members.count } ?? ch.subscribers.flatMap { $0 > 0 ? $0 : nil }
+        let cap = members.map { $0 + (ch.isRoom ? 1 : 0) }
+        let capped: (Int) -> Int = { n in cap.map { Swift.min(n, $0) } ?? n }
         for i in ch.posts.indices {
             let p = ch.posts[i].id
-            ch.posts[i].recvCount = Swift.max(ch.posts[i].recvCount ?? 0, recv[p]?.count ?? 0)
-            ch.posts[i].seenCount = Swift.max(ch.posts[i].seenCount ?? 0, seen[p]?.count ?? 0)
+            ch.posts[i].recvCount = capped(Swift.max(ch.posts[i].recvCount ?? 0, recv[p]?.count ?? 0))
+            ch.posts[i].seenCount = capped(Swift.max(ch.posts[i].seenCount ?? 0, seen[p]?.count ?? 0))
             if ch.isRoom, openedPosts.contains(p), (ch.posts[i].author ?? id) == ChannelSocial.me(ch) {
                 for k in ch.posts[i].files.indices where ch.posts[i].files[k].viewOnce == true { ch.posts[i].files[k].opened = true }
             }
