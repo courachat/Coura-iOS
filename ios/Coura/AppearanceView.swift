@@ -41,10 +41,15 @@ struct AppearanceView: View {
                 VStack(spacing: 0) {
                     // Every language is AI-translated; "Write to the team" opens the official channel.
                     // One sentence with the link inside, so each language places it where it reads.
-                    Text("Some translations in the app are AI-generated and may be inaccurate. If you spot one, let us know: \(Text("Write to the team").foregroundColor(Palette.accentBlue).font(robotoItalic(13, .semibold))).")
-                        .font(robotoItalic(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 2)
+                    if OfficialChannel.channelId != nil {
+                        Text("Some translations in the app are AI-generated and may be inaccurate. If you spot one, let us know: \(Text("Write to the team").foregroundColor(Palette.accentBlue).font(robotoItalic(13, .semibold))).")
+                            .font(robotoItalic(13)).foregroundStyle(Palette.textMuted).lineSpacing(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { CallLinkSignals.shared.openTeam = true }
+                            .accessibilityAddTraits(.isButton)
+                            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 2)
+                    }
 
                     InfoSectionTitle(text: "Language and theme")
                     InfoCard {
