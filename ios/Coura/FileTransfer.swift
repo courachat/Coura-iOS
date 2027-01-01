@@ -91,29 +91,70 @@ enum FileTransfer {
 
     // Uploads to the first file server that takes it (Settings → Network → Files); its URL.
     // progressId: the message whose upload shows its progress (UploadProgress).
+    // As Android uploadToBlossom: my own servers first, then the built-in ones, COURA's own last.
+    // A small file races the servers of a tier (the first that takes it wins); a large one goes to
+    // one server after another, again after a pause when a server asks to slow down (429). Three
+    // uploads at a time for the whole app, large ones one at a time.
     static func upload(_ body: Data, accountSk: Data, contentType: String = "application/octet-stream", progressId: String? = nil) async -> String? {
         guard !Net.blocked else { return nil }
         let hashHex = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
         let list = ServerList.files
-        let servers = list.custom.filter(\.active).map(\.address) + (list.useDefaults ? list.enabledDefaults : [])
-        for server in servers {
-            guard let url = URL(string: server), let auth = authorization(hashHex: hashHex, server: server, accountSk: accountSk) else { continue }
-            var req = URLRequest(url: url, timeoutInterval: 120)
-            req.httpMethod = "PUT"
-            req.setValue(auth, forHTTPHeaderField: "Authorization")
-            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            let delegate = progressId.map { UploadProgress.Delegate(id: $0) }
-            let result = try? await Net.session.upload(for: req, from: body, delegate: delegate)
-            // A file server of mine also tells its time (TrustedClock).
-            TrustedClock.observe(result?.1)
-            // Cancelled by its sender: no other server is tried.
-            if let progressId, await UploadProgress.shared.cancelled.contains(progressId) { return nil }
-            guard let (data, resp) = result,
-                  (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) == true,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { continue }
-            mirrorInBackground(link, hashHex: hashHex, accountSk: accountSk)
-            return link
+        let custom = list.custom.filter(\.active).map(\.address)
+        // Never without a server: with none of my own, the built-in ones stay in use.
+        let defaults = list.useDefaults || custom.isEmpty ? list.enabledDefaults : []
+        let coura = defaults.filter { URL(string: $0)?.host == "blossom.courachat.org" }
+        let tiers = [custom, defaults.filter { !coura.contains($0) }, coura].filter { !$0.isEmpty }
+        let large = body.count > 2 * 1024 * 1024
+        await UploadSlots.shared.enter(large: large)
+        var link: String?
+        for tier in tiers where link == nil {
+            link = large ? await sequentialUpload(tier, body, hashHex, accountSk, contentType, progressId)
+                         : await raceUpload(tier, body, hashHex, accountSk, contentType, progressId)
+            if let progressId, await UploadProgress.shared.cancelled.contains(progressId) { link = nil; break }
+        }
+        await UploadSlots.shared.leave(large: large)
+        if let link { mirrorInBackground(link, hashHex: hashHex, accountSk: accountSk) }
+        return link
+    }
+
+    // One PUT: its link, or whether the server asked to slow down.
+    private static func putOnce(_ server: String, _ body: Data, _ hashHex: String, _ accountSk: Data, _ contentType: String,
+                                _ progressId: String?) async -> (link: String?, tooMany: Bool) {
+        guard let url = URL(string: server), let auth = authorization(hashHex: hashHex, server: server, accountSk: accountSk) else { return (nil, false) }
+        var req = URLRequest(url: url, timeoutInterval: 120)
+        req.httpMethod = "PUT"
+        req.setValue(auth, forHTTPHeaderField: "Authorization")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let delegate = progressId.map { UploadProgress.Delegate(id: $0) }
+        let result = try? await Net.session.upload(for: req, from: body, delegate: delegate)
+        // A file server of mine also tells its time (TrustedClock).
+        TrustedClock.observe(result?.1)
+        let code = (result?.1 as? HTTPURLResponse)?.statusCode ?? 0
+        guard let (data, _) = result, (200..<300).contains(code),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let link = (obj["url"] as? String) ?? (obj["fileUrl"] as? String), !link.isEmpty else { return (nil, code == 429) }
+        return (link, false)
+    }
+
+    private static func raceUpload(_ tier: [String], _ body: Data, _ hashHex: String, _ accountSk: Data, _ contentType: String,
+                                   _ progressId: String?) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            for server in tier { group.addTask { await putOnce(server, body, hashHex, accountSk, contentType, progressId).link } }
+            for await link in group where link != nil { group.cancelAll(); return link }
+            return nil
+        }
+    }
+
+    private static func sequentialUpload(_ tier: [String], _ body: Data, _ hashHex: String, _ accountSk: Data, _ contentType: String,
+                                         _ progressId: String?) async -> String? {
+        for server in tier {
+            for attempt in 0..<3 {
+                if let progressId, await UploadProgress.shared.cancelled.contains(progressId) { return nil }
+                let r = await putOnce(server, body, hashHex, accountSk, contentType, progressId)
+                if let link = r.link { return link }
+                guard r.tooMany else { break }
+                try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 2_000_000_000)
+            }
         }
         return nil
     }
@@ -382,5 +423,23 @@ enum FileTransfer {
     static func clearOpened() {
         openedLock.lock(); opened = [:]; openedLock.unlock()
         try? FileManager.default.removeItem(at: openedRoot)
+    }
+}
+
+// Uploads in progress for the whole app (Android UPLOAD_SLOTS / LARGE_UPLOAD): three at a time, a
+// large file only one at a time (several large ones shared the connection so badly that an album
+// went slower than one after the other; many at once made servers answer 429).
+actor UploadSlots {
+    static let shared = UploadSlots()
+    private var used = 0
+    private var largeBusy = false
+    func enter(large: Bool) async {
+        while used >= 3 || (large && largeBusy) { try? await Task.sleep(nanoseconds: 200_000_000) }
+        used += 1
+        if large { largeBusy = true }
+    }
+    func leave(large: Bool) {
+        used = max(0, used - 1)
+        if large { largeBusy = false }
     }
 }
