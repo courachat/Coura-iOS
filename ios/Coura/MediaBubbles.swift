@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import AVKit
 import QuickLook
+import ImageIO
 
 // Downloads of received files (Android auto-download policy): voice messages always, photos by
 // default, videos and documents when chosen in Settings → Chats → Automatic download; the rest
@@ -50,15 +51,15 @@ final class MediaDownloads: ObservableObject {
     }
 
     // One download, resumable: from where a pause left it when the server allows it.
-    private func download(_ url: String, id: String) async -> Data? {
-        if let d = await downloadOnce(url, id: id) { return d }
+    private func download(_ url: String, id: String, estimate: Int64) async -> Data? {
+        if let d = await downloadOnce(url, id: id, estimate: estimate) { return d }
         // Paused meanwhile: nothing failed. Otherwise the other built-in servers, by the file's hash.
         if paused.contains(id) { return nil }
         for other in FileTransfer.fallbacks(url) { if let d = await FileTransfer.download(other) { return d } }
         return nil
     }
 
-    private func downloadOnce(_ url: String, id: String) async -> Data? {
+    private func downloadOnce(_ url: String, id: String, estimate: Int64) async -> Data? {
         // Never a server on this phone's network, nor where a redirect leads (Android's DNS guard).
         guard !Net.blocked, let u = URL(string: url), u.scheme == "https", let host = u.host, await LinkPreview.safeHost(host) else { return nil }
         final class Watch: @unchecked Sendable { var observation: NSKeyValueObservation? }
@@ -73,8 +74,14 @@ final class MediaDownloads: ObservableObject {
             let task = resume.map { Net.session.downloadTask(withResumeData: $0, completionHandler: handler) }
                 ?? Net.session.downloadTask(with: u, completionHandler: handler)
             task.delegate = LinkPreview.RedirectGuard()
-            watch.observation = task.progress.observe(\.fractionCompleted) { p, _ in
-                let v = Int(p.fractionCompleted * 100)
+            // Against the server's length, else the sender's size as it travels (encrypted, base64:
+            // about 1.4×, Android ENVELOPE_SIZE_RATIO), so the ring moves even without a
+            // Content-Length; never above 100%.
+            watch.observation = task.progress.observe(\.completedUnitCount) { [weak task] p, _ in
+                let server = task?.countOfBytesExpectedToReceive ?? -1
+                let total = server > 0 ? Double(server) : Double(estimate) * 1.4
+                guard total > 0 else { return }
+                let v = min(100, Int(Double(p.completedUnitCount) / total * 100))
                 Task { @MainActor in if MediaDownloads.shared.percent[id] != v && MediaDownloads.shared.running.contains(id) { MediaDownloads.shared.percent[id] = v } }
             }
             tasks[id] = task
@@ -175,7 +182,7 @@ final class MediaDownloads: ObservableObject {
         Task {
             defer { arriving.remove(id) }
             var body: Data? = nil
-            if let url = f.url { body = await download(url, id: id) }
+            if let url = f.url { body = await download(url, id: id, estimate: f.size) }
             tasks[id] = nil
             // Paused meanwhile: nothing failed, the next tap goes on.
             if paused.contains(id) { return }
@@ -791,17 +798,8 @@ struct MediaBubble: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .task(id: file.local) {
-            guard let url = file.localURL else { return }
-            let isVideo = file.kind == "video"
-            thumb = await Task.detached { () -> UIImage? in
-                if isVideo {
-                    let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-                    gen.appliesPreferredTrackTransform = true
-                    gen.maximumSize = CGSize(width: 600, height: 600)
-                    return (try? gen.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
-                }
-                return UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 600, height: 600))
-            }.value
+            guard let local = file.local else { return }
+            thumb = await BubbleThumbs.get(local, video: file.kind == "video", keep: file.viewOnce != true)
         }
     }
 }
@@ -1007,5 +1005,46 @@ struct CaptionLine: View {
             }
         }
         .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 6)
+    }
+}
+
+// The sharp thumbnail a photo or video bubble shows (Android bubbleThumbnail: 700 px, JPEG 82),
+// made once when first needed and kept sealed next to the file, so a conversation opens on it
+// instead of decoding every photo in front of the reader. Never kept for a view-once message.
+enum BubbleThumbs {
+    nonisolated(unsafe) private static let cache = NSCache<NSString, UIImage>()
+
+    static func forget(_ local: String) { cache.removeObject(forKey: FileTransfer.thumbURL(local).path as NSString) }
+
+    @MainActor static func get(_ local: String, video: Bool, keep: Bool) async -> UIImage? {
+        let t = FileTransfer.thumbURL(local)
+        if keep, let c = cache.object(forKey: t.path as NSString) { return c }
+        if keep, let kept = await Task.detached(operation: { () -> UIImage? in Sealed.read(t).flatMap { UIImage(data: $0) } }).value {
+            cache.setObject(kept, forKey: t.path as NSString)
+            return kept
+        }
+        let url = FileTransfer.url(local)
+        let made = await Task.detached(operation: { () -> UIImage? in
+            guard let img = make(url, video: video) else { return nil }
+            if keep, let jpeg = img.jpegData(compressionQuality: 0.82) { try? Sealed.write(jpeg, to: t) }
+            return img
+        }).value
+        if keep, let made { cache.setObject(made, forKey: t.path as NSString) }
+        return made
+    }
+
+    nonisolated private static func make(_ url: URL, video: Bool) -> UIImage? {
+        if video {
+            let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 700, height: 700)
+            return (try? gen.copyCGImage(at: .zero, actualTime: nil)).map { UIImage(cgImage: $0) }
+        }
+        // Read at the thumbnail's size straight from the file, its EXIF orientation applied.
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: 700]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary).map { UIImage(cgImage: $0) }
     }
 }

@@ -405,12 +405,17 @@ enum FileTransfer {
         for f in files { if let n = f?.local { remove(n) } }
     }
 
-    // A kept file removed: its sealed copy and its open one.
+    // A kept file removed: its sealed copy, its open one and its bubble thumbnail.
     static func remove(_ localName: String) {
         let stored = storedURL(localName)
         dropOpened(stored)
         try? FileManager.default.removeItem(at: stored)
+        try? FileManager.default.removeItem(at: thumbURL(localName))
+        BubbleThumbs.forget(localName)
     }
+
+    // The sharp thumbnail a chat bubble shows (Android bubbleThumbnail), sealed like the file, next to it.
+    static func thumbURL(_ localName: String) -> URL { mediaDir.appendingPathComponent(diskName(localName) + ".thumb") }
 
     nonisolated(unsafe) private static var opened: [String: URL] = [:]
     private static let openedLock = NSLock()
