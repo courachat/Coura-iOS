@@ -10,6 +10,7 @@ enum Outbox {
     // Per account: each one's pass runs on its own.
     private static var running = Set<String>()
     private static var lastPass: [String: Date] = [:]
+    private static var voiceTriedAt: [String: Date] = [:]
 
     // Failed, or still "sending" two minutes on (the app was closed mid-send): a text goes in seconds.
     private static func stuck(_ status: String, _ ts: Int64, _ now: Int64) -> Bool {
@@ -28,6 +29,23 @@ enum Outbox {
         let failedGroup = groups.groups.filter { $0.removedMe != true }.flatMap { g in
             g.messages.filter { $0.sent && stuck($0.status, $0.ts, now) && $0.file == nil && ($0.expiresAt ?? .max) > now }.map { (g, $0) }
         }
+        // Voice messages too, uploaded again when needed (Android retryFailedMessages "audio"); other
+        // files keep their tap.
+        let failedVoice = chats.conversations.flatMap { c in
+            c.messages.filter { $0.sent && stuck($0.status, $0.ts, now) && $0.file?.isVoice == true && $0.file?.local != nil
+                && ($0.expiresAt ?? .max) > now }.map { (c.id, $0) }
+        }
+        let failedGroupVoice = groups.groups.filter { $0.removedMe != true }.flatMap { g in
+            g.messages.filter { $0.sent && stuck($0.status, $0.ts, now) && $0.file?.isVoice == true && $0.file?.local != nil
+                && ($0.expiresAt ?? .max) > now }.map { (g.id, $0) }
+        }
+        // One try per voice message every 10 minutes: a resend still going stays "sending".
+        let fresh: (String) -> Bool = { id in
+            guard Date().timeIntervalSince(voiceTriedAt[id] ?? .distantPast) > 600 else { return false }
+            voiceTriedAt[id] = Date(); return true
+        }
+        for (peer, m) in failedVoice where fresh(m.id) { retryFile(m, peer: peer, account: account, chats: chats) }
+        for (gid, m) in failedGroupVoice where fresh(m.id) { retryFile(m, group: gid, account: account, groups: groups) }
         let hasPending = !pending.isEmpty
         guard !failed.isEmpty || !failedGroup.isEmpty || hasPending else { return }
         running.insert(sid)

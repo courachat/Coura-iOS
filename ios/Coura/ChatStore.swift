@@ -148,6 +148,10 @@ final class ChatStore: ObservableObject {
     func setStatus(_ status: String, message id: String, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
+        // One of mine never goes back: "seen" is final, "delivered" only moves on to "seen" (Android
+        // MessageDao.updateStatus); a receipt can come before the send itself returns.
+        let current = conversations[i].messages[j].status
+        if conversations[i].messages[j].sent && (current == "seen" || (current == "delivered" && status != "seen")) { return }
         conversations[i].messages[j].status = status
         save()
     }

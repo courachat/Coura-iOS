@@ -211,6 +211,10 @@ final class GroupStore: ObservableObject {
     func setStatus(_ status: String, message: String, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               let j = groups[i].messages.firstIndex(where: { $0.id == message }) else { return }
+        // One of mine never goes back: "seen" is final, "delivered" only moves on to "seen" (Android
+        // MessageDao.updateStatus); a receipt can come before the send itself returns.
+        let current = groups[i].messages[j].status
+        if groups[i].messages[j].sent && (current == "seen" || (current == "delivered" && status != "seen")) { return }
         groups[i].messages[j].status = status
         save()
     }
