@@ -208,6 +208,9 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var listenedTick = 0
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    // An audio file (music...) plays at normal speed and never chains to the next voice message
+    // (Android's AudioFileBubbleContent has its own plain player).
+    private var playingVoice = true
     private static let speedKey = "coura.voiceSpeed"
     // Where each voice was left (seconds), while the app is open: not kept on disk (one trace less).
     @Published private var positions: [String: TimeInterval] = [:]
@@ -227,7 +230,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         listenedTick += 1
     }
 
-    func toggle(_ id: String, url: URL, received: Bool = false, at fraction: Double? = nil) {
+    func toggle(_ id: String, url: URL, received: Bool = false, at fraction: Double? = nil, voice: Bool = true) {
         if playingId == id, let p = player {
             if let fraction { p.currentTime = fraction * p.duration; progress = fraction; return }
             if p.isPlaying { p.pause(); isPlaying = false } else { p.play(); isPlaying = true }
@@ -239,7 +242,8 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let p = try? AVAudioPlayer(contentsOf: url) else { Toast.shared.show("⚠ Couldn't play this voice message"); return }
         p.delegate = self
         p.enableRate = true
-        p.rate = speed
+        p.rate = voice ? speed : 1
+        playingVoice = voice
         // A tap on its waveform starts it there; otherwise where it was left.
         let start = fraction.map { $0 * p.duration } ?? positions[id].flatMap { $0 < p.duration - 0.5 ? $0 : nil } ?? 0
         positions[id] = nil
@@ -261,12 +265,13 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     // A tap or drag on a waveform: the one playing jumps there, another starts there.
-    func seek(_ id: String, fraction: Double, url: URL?, received: Bool) {
+    func seek(_ id: String, fraction: Double, url: URL?, received: Bool, voice: Bool = true) {
         if playingId == id, let p = player {
             p.currentTime = fraction * p.duration
             progress = fraction
+            current = Int(p.currentTime)
         } else if let url {
-            toggle(id, url: url, received: received, at: fraction)
+            toggle(id, url: url, received: received, at: fraction, voice: voice)
         }
     }
 
@@ -274,7 +279,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func cycleSpeed() {
         speed = speed == 1 ? 1.5 : speed == 1.5 ? 2 : 1
         UserDefaults.standard.set(speed, forKey: Self.speedKey)
-        player?.rate = speed
+        if playingVoice { player?.rate = speed }
     }
 
     func stop() {
@@ -288,11 +293,11 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
-            let ended = self.playingId
+            let ended = self.playingId, wasVoice = self.playingVoice
             self.positions[ended ?? ""] = nil
             self.player = nil
             self.stop()
-            guard let ended, let next = self.next(after: ended), let url = next.file?.localURL else { return }
+            guard wasVoice, let ended, let next = self.next(after: ended), let url = next.file?.localURL else { return }
             self.toggle(next.id, url: url, received: !next.sent)
         }
     }
@@ -569,20 +574,45 @@ struct AudioFileBubble: View {
         // My audio file going out (Android UploadingAudioBubble): play dimmed, its upload state, the circle.
         let uploading = message.sent && (message.status == "sending" || message.status == "error") && file.local != nil
         let failed = message.status == "error"
+        let play = { if let u = file.localURL { player.toggle(message.id, url: u, voice: false) } else { onDownload() } }
         HStack(spacing: 10) {
+            // The circle plays too; it counts the time while playing, else shows the length (Android).
             VStack(spacing: 1) {
                 Image("mi_headphones").renderingMode(.template).resizable().frame(width: 19, height: 19)
-                Text(fmtTime(file.duration ?? 0)).font(roboto(9, .bold))
+                Text(fmtTime(live && player.isPlaying ? player.current : (file.duration ?? 0))).font(roboto(9, .bold))
             }
             .foregroundStyle(.white).frame(width: 52, height: 52).background(Circle().fill(Color(hex: 0xe67e22)))
+            .contentShape(Circle())
+            .onTapGesture { if !uploading { play() } }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Button { if let u = file.localURL { player.toggle(message.id, url: u) } else { onDownload() } } label: {
+                    Button { play() } label: {
                         Image(live && player.isPlaying ? "mi_pause" : "mi_play_arrow").renderingMode(.template).resizable()
                             .frame(width: 34, height: 34).foregroundStyle(uploading ? Color.white.opacity(0.4) : fg)
                     }
                     .disabled(uploading)
-                    ProgressView(value: live ? player.progress : 0).tint(fg).frame(height: 24)
+                    // A tap or a drag anywhere on the track seeks (Android's scrubber); taller than
+                    // the visible 3 pt line so it is easy to hit.
+                    GeometryReader { g in
+                        let prog = live ? min(max(player.progress, 0), 1) : 0
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(fg.opacity(0.3)).frame(height: 3)
+                            Capsule().fill(fg.opacity(0.9)).frame(width: g.size.width * prog, height: 3)
+                            Circle().fill(fg).frame(width: 11, height: 11).offset(x: max(0, g.size.width * prog - 5.5))
+                        }
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                guard live, file.localURL != nil else { return }
+                                player.seek(message.id, fraction: min(max(v.location.x / g.size.width, 0), 1), url: file.localURL, received: !message.sent, voice: false)
+                            }
+                            .onEnded { v in
+                                guard !uploading, file.localURL != nil else { return }
+                                player.seek(message.id, fraction: min(max(v.location.x / g.size.width, 0), 1), url: file.localURL, received: !message.sent, voice: false)
+                            })
+                    }
+                    .frame(height: 24)
                 }
                 // Not here yet: its download's state, else "name · size" (Android PendingAudioBubble).
                 if uploading {
@@ -599,9 +629,19 @@ struct AudioFileBubble: View {
                          : [file.name.isEmpty ? "audio" : file.name, file.size > 0 ? formatSize(file.size) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(roboto(11)).foregroundStyle(failed ? Color(hex: 0xff8a80) : fg.opacity(0.65)).lineLimit(1)
                 } else {
-                    Text(file.name).font(roboto(12)).foregroundStyle(fg.opacity(0.7)).lineLimit(1)
+                    // "name · size", the time and tick on the same line when there is no caption (Android).
+                    HStack(spacing: 2) {
+                        Text([file.name.isEmpty ? "audio" : file.name, file.size > 0 ? formatSize(file.size) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(roboto(11)).foregroundStyle(fg.opacity(0.65)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 6)
+                        if message.text.isEmpty {
+                            Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
+                            if message.sent { Tick(status: message.status) }
+                        }
+                    }
+                    .padding(.leading, 28)
                 }
-                if message.text.isEmpty && !uploading {
+                if message.text.isEmpty && !uploading && file.localURL == nil {
                     HStack(spacing: 2) {
                         Spacer()
                         Text(messageTime(message.ts)).font(roboto(11)).foregroundStyle(fg.opacity(0.45))
@@ -625,8 +665,10 @@ struct AudioFileBubble: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
         .frame(minWidth: 220, maxWidth: 270)
-        // Its caption (Android AudioFileBubbleContent), the time after it.
+        // Its caption under a thin line (Android AudioFileBubbleContent), the time after it.
         if !message.text.isEmpty {
+            Rectangle().fill(message.sent ? Color.white.opacity(0.12) : Palette.border).frame(height: 1)
+                .padding(.horizontal, 10).frame(maxWidth: 270)
             CaptionLine(message: message, fg: fg).frame(maxWidth: 270, alignment: .leading)
         }
     }
