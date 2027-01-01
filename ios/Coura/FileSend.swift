@@ -164,14 +164,16 @@ enum FileSender {
 }
 
 // The voice recorder (Android VoiceRecorder): AAC in ADTS ("voice.aac", audio/aac), 44.1 kHz,
-// 96 kbit/s, mono; pause and resume while locked.
+// 96 kbit/s, mono; pause and resume. As Android, no voice is ever written in clear, not even while
+// it is being recorded: the microphone's sound is encoded as it arrives and kept in memory only,
+// then sealed like any other file once sent.
 @MainActor
 final class VoiceRecorder: ObservableObject {
     @Published var seconds = 0
     @Published var paused = false
-    private var recorder: AVAudioRecorder?
+    private var engine: AVAudioEngine?
+    private var stream: AACStream?
     private var timer: Timer?
-    private var url: URL { FileManager.default.temporaryDirectory.appendingPathComponent("voice.aac") }
 
     // Asks for the microphone once; false when it is refused.
     static func permission() async -> Bool {
@@ -186,14 +188,15 @@ final class VoiceRecorder: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
         try? session.setActive(true)
-        try? FileManager.default.removeItem(at: url)
-        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100,
-                                       AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 96000]
-        guard let r = try? AVAudioRecorder(url: url, settings: settings), r.record() else { return false }
-        // Android encrypts the voice as it is recorded; here the recording is a temporary file, gone
-        // when it stops, kept under the strongest file protection meanwhile (unreadable while locked).
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-        recorder = r
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, let stream = AACStream(input: format) else { return false }
+        // Built outside the main actor: it is called on the audio thread.
+        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.tap(stream))
+        do { try engine.start() } catch { input.removeTap(onBus: 0); return false }
+        self.engine = engine
+        self.stream = stream
         seconds = 0; paused = false
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -204,27 +207,111 @@ final class VoiceRecorder: ObservableObject {
         return true
     }
 
+    nonisolated private static func tap(_ stream: AACStream) -> AVAudioNodeTapBlock {
+        { buffer, _ in stream.feed(buffer) }
+    }
+
     func togglePause() {
-        guard let recorder else { return }
+        guard let stream else { return }
         paused.toggle()
-        if paused { recorder.pause() } else { recorder.record() }
+        stream.paused = paused
+    }
+
+    private func finish() {
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop(); engine = nil
+        timer?.invalidate(); timer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func cancel() {
-        recorder?.stop(); recorder?.deleteRecording(); recorder = nil
-        timer?.invalidate(); timer = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        finish()
+        stream?.discard(); stream = nil
     }
 
     // The recording and its length; nil under a second (Android sends from 1 s).
     func stop() -> (Data, Int)? {
-        let secs = max(seconds, Int((recorder?.currentTime ?? 0).rounded()))
-        recorder?.stop(); recorder = nil
-        timer?.invalidate(); timer = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        guard secs >= 1, let data = try? Data(contentsOf: url) else { return nil }
-        try? FileManager.default.removeItem(at: url)
-        return (data, secs)
+        finish()
+        let data = stream?.finish() ?? Data()
+        stream = nil
+        guard seconds >= 1, !data.isEmpty else { return nil }
+        return (data, seconds)
+    }
+}
+
+// Microphone buffers encoded to AAC as they come, each packet with its ADTS header, in memory only.
+// Fed from the audio thread, read on the main one: guarded by a lock.
+final class AACStream: @unchecked Sendable {
+    private let lock = NSLock()
+    private let converter: AVAudioConverter
+    private let output: AVAudioFormat
+    private var data = Data()
+    private var _paused = false
+    var paused: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _paused }
+        set { lock.lock(); _paused = newValue; lock.unlock() }
+    }
+
+    init?(input: AVAudioFormat) {
+        var desc = AudioStreamBasicDescription(mSampleRate: 44100, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0,
+                                               mFramesPerPacket: 1024, mBytesPerFrame: 0, mChannelsPerFrame: 1, mBitsPerChannel: 0, mReserved: 0)
+        guard let out = AVAudioFormat(streamDescription: &desc), let c = AVAudioConverter(from: input, to: out) else { return nil }
+        c.bitRate = 96000
+        converter = c
+        output = out
+    }
+
+    func feed(_ buffer: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        guard !_paused else { return }
+        convert(buffer, end: false)
+    }
+
+    func finish() -> Data {
+        lock.lock(); defer { lock.unlock() }
+        convert(nil, end: true)
+        let d = data
+        data = Data()
+        return d
+    }
+
+    func discard() {
+        lock.lock(); data = Data(); lock.unlock()
+    }
+
+    // Called under the lock.
+    private func convert(_ buffer: AVAudioPCMBuffer?, end: Bool) {
+        var given = false
+        while true {
+            let out = AVAudioCompressedBuffer(format: output, packetCapacity: 16, maximumPacketSize: max(converter.maximumOutputPacketSize, 1536))
+            var error: NSError?
+            let status = converter.convert(to: out, error: &error) { _, inputStatus in
+                if let buffer, !given { given = true; inputStatus.pointee = .haveData; return buffer }
+                inputStatus.pointee = end ? .endOfStream : .noDataNow
+                return nil
+            }
+            append(out)
+            if status != .haveData || out.packetCount == 0 { break }
+        }
+    }
+
+    private func append(_ out: AVAudioCompressedBuffer) {
+        guard let descs = out.packetDescriptions else { return }
+        let bytes = out.data.assumingMemoryBound(to: UInt8.self)
+        for i in 0..<Int(out.packetCount) {
+            let d = descs[i]
+            let size = Int(d.mDataByteSize)
+            guard size > 0 else { continue }
+            data.append(Self.adts(size))
+            data.append(bytes + Int(d.mStartOffset), count: size)
+        }
+    }
+
+    // ADTS header for one AAC-LC packet, 44.1 kHz (index 4), mono, no CRC.
+    private static func adts(_ size: Int) -> Data {
+        let full = size + 7
+        return Data([0xFF, 0xF1, UInt8((1 << 6) | (4 << 2)), UInt8((1 << 6) | ((full >> 11) & 0x3)),
+                     UInt8((full >> 3) & 0xFF), UInt8(((full & 0x7) << 5) | 0x1F), 0xFC])
     }
 }
 
