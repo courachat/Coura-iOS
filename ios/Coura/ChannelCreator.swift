@@ -49,7 +49,27 @@ enum ChannelCreator {
                       case 4: return 7 * 86_400; case 5: return 86_400; default: return nil }
     }
 
-    private static func pool(_ c: ChannelRec) -> RelayPool { RelayPool(relays: c.relays.isEmpty ? RelayPool.defaultRelays : c.relays) }
+    // Its relays, plus (creator side) those it left less than 30 days ago (Android setsOf).
+    private static func pool(_ c: ChannelRec) -> RelayPool {
+        let current = c.relays.isEmpty ? RelayPool.defaultRelays : c.relays
+        guard let old = c.oldRelays, (c.oldRelaysUntil ?? 0) > ChannelEngine.now() else { return RelayPool(relays: current) }
+        let previous = old.isEmpty ? RelayPool.defaultRelays : old
+        return RelayPool(relays: Array(NSOrderedSet(array: current + previous)) as? [String] ?? current)
+    }
+
+    // Creator side (§3.5): the channel follows my relay setting (Android followOwnRelays). The new
+    // list goes out in meta and in the open link items, on the old relays too, kept 30 days.
+    static func followOwnRelays(_ id: String) async {
+        guard var c = ChannelStore.shared.channel(id), let o = own(id) else { return }
+        let wanted = GroupStore.ownRelays
+        guard Set(wanted) != Set(c.relays) else { return }
+        c.oldRelays = c.relays
+        c.oldRelaysUntil = ChannelEngine.now() + 30 * 86_400
+        c.relays = wanted
+        ChannelStore.shared.upsert(c)
+        await publishMeta(id)
+        for l in o.links where !l.closed { await publishLinkItem(id, invitePk: l.invitePk, closed: false) }
+    }
 
     // A new channel: its keys, meta and permanent link; the link to share.
     static func create(name: String, about: String, retention: Int, comments: Bool, accountSk: Data,

@@ -61,6 +61,9 @@ struct ChannelRec: Codable, Identifiable, Equatable {
     var memberPk: String
     var keys: [ChannelKey]
     var relays: [String]               // empty: the COURA relays
+    // Creator side (§3.5): the relays it left, still published on for 30 days after a move.
+    var oldRelays: [String]? = nil
+    var oldRelaysUntil: Int64? = nil
     var joinState = "pending"          // pending | member | refused
     var since: Int64 = 0
     var metaAt: Int64 = 0
@@ -538,7 +541,8 @@ enum ChannelEngine {
                 } else { c.picture = nil }
                 c.retention = (item["retention"] as? NSNumber)?.intValue ?? c.retention
                 c.since = (item["since"] as? NSNumber)?.int64Value ?? c.since
-                if let r = item["relays"] as? [String] { c.relays = r }
+                // Absent: the COURA relays (§3.5, Android).
+                c.relays = (item["relays"] as? [String]) ?? []
                 if item["closed"] as? Bool == true {
                     if !ChannelCreator.isMine(id) { ChannelEngine.toastGone(c) }
                     ChannelStore.shared.remove(id); return
