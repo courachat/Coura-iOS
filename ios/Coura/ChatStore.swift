@@ -105,6 +105,13 @@ final class ChatStore: ObservableObject {
     private let url: URL
     // This account's id: its notifications are told what leaves.
     private let spaceId = AccountSpace.current.id
+    // My own uploads leave the file servers with their messages (Android onFileUrlDeleted): deleted,
+    // cleared, expired or replaced by a trace.
+    private func dropRemote(_ msgs: [Message]) {
+        let urls = msgs.filter { $0.sent }.compactMap { $0.file?.url }.filter { $0.hasPrefix("https://") }
+        guard !urls.isEmpty, let sk = Accounts.shared.session(spaceId).account.privateKey() else { return }
+        Task { for u in urls { await FileTransfer.delete(u, accountSk: sk) } }
+    }
 
     init() {
         let dir = AccountSpace.current.dir
@@ -172,7 +179,7 @@ final class ChatStore: ObservableObject {
         guard let i = conversations.firstIndex(where: { $0.id == peer }),
               let j = conversations[i].messages.firstIndex(where: { $0.id == id }) else { return }
         let old = conversations[i].messages[j]
-        FileTransfer.dropFiles([old.file])
+        dropRemote([old]); FileTransfer.dropFiles([old.file])
         conversations[i].messages[j] = Message(id: "deleted-" + id, text: "", ts: old.ts, sent: false, status: "delivered",
                                                expiresAt: old.expiresAt, trace: true)
         save()
@@ -181,7 +188,7 @@ final class ChatStore: ObservableObject {
 
     func deleteMessages(_ ids: Set<String>, peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
-        FileTransfer.dropFiles(conversations[i].messages.filter { ids.contains($0.id) }.map { $0.file })
+        dropRemote(conversations[i].messages.filter { ids.contains($0.id) }); FileTransfer.dropFiles(conversations[i].messages.filter { ids.contains($0.id) }.map { $0.file })
         conversations[i].messages.removeAll { ids.contains($0.id) }
         save()
         Notifier.shared.forget(peer, ids: ids, space: spaceId)
@@ -299,7 +306,7 @@ final class ChatStore: ObservableObject {
     func sweepExpired(now: Int64 = Int64(TrustedClock.now * 1000)) -> Bool {
         var changed = false
         for i in conversations.indices where conversations[i].messages.contains(where: { ($0.expiresAt ?? .max) <= now }) {
-            FileTransfer.dropFiles(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
+            dropRemote(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }); FileTransfer.dropFiles(conversations[i].messages.filter { ($0.expiresAt ?? .max) <= now }.map { $0.file })
             conversations[i].messages.removeAll { ($0.expiresAt ?? .max) <= now }
             changed = true
         }
@@ -349,7 +356,7 @@ final class ChatStore: ObservableObject {
     // The messages go, the conversation stays (Android clearConversation).
     func clear(_ peer: String) {
         guard let i = conversations.firstIndex(where: { $0.id == peer }) else { return }
-        FileTransfer.dropFiles(conversations[i].messages.map { $0.file })
+        dropRemote(conversations[i].messages); FileTransfer.dropFiles(conversations[i].messages.map { $0.file })
         conversations[i].messages = []
         conversations[i].unread = 0
         save()

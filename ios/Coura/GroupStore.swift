@@ -72,6 +72,13 @@ final class GroupStore: ObservableObject {
 
     // This account's id: its notifications are told what leaves.
     private let spaceId = AccountSpace.current.id
+    // My own uploads leave the file servers with their messages (Android onFileUrlDeleted): deleted,
+    // cleared, expired or replaced by a trace.
+    private func dropRemote(_ msgs: [Message]) {
+        let urls = msgs.filter { $0.sent }.compactMap { $0.file?.url }.filter { $0.hasPrefix("https://") }
+        guard !urls.isEmpty, let sk = Accounts.shared.session(spaceId).account.privateKey() else { return }
+        Task { for u in urls { await FileTransfer.delete(u, accountSk: sk) } }
+    }
 
     init() {
         let dir = AccountSpace.current.dir
@@ -183,7 +190,7 @@ final class GroupStore: ObservableObject {
         guard let i = groups.firstIndex(where: { $0.id == id }),
               let j = groups[i].messages.firstIndex(where: { $0.id == mid }) else { return }
         let old = groups[i].messages[j]
-        FileTransfer.dropFiles([old.file])
+        dropRemote([old]); FileTransfer.dropFiles([old.file])
         groups[i].messages[j] = Message(id: "deleted-" + mid, senderId: old.senderId, text: "", ts: old.ts, sent: false, status: "delivered",
                                         expiresAt: old.expiresAt, trace: true)
         save()
@@ -191,7 +198,7 @@ final class GroupStore: ObservableObject {
 
     func deleteMessages(_ ids: Set<String>, group id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
-        FileTransfer.dropFiles(groups[i].messages.filter { ids.contains($0.id) }.map { $0.file })
+        dropRemote(groups[i].messages.filter { ids.contains($0.id) }); FileTransfer.dropFiles(groups[i].messages.filter { ids.contains($0.id) }.map { $0.file })
         groups[i].messages.removeAll { ids.contains($0.id) }
         save()
         Notifier.shared.forget(id, ids: ids, space: spaceId)
@@ -299,7 +306,7 @@ final class GroupStore: ObservableObject {
 
     func clear(_ id: String) {
         guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
-        FileTransfer.dropFiles(groups[i].messages.map { $0.file })
+        dropRemote(groups[i].messages); FileTransfer.dropFiles(groups[i].messages.map { $0.file })
         groups[i].messages = []
         groups[i].unread = 0
         save()
