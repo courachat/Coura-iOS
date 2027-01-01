@@ -9,7 +9,7 @@ final class ChatStore: ObservableObject {
     struct Message: Codable, Identifiable, Equatable {
         let id: String
         var text: String
-        let ts: Int64          // ms
+        var ts: Int64          // ms
         let sent: Bool
         var status: String     // sending, sent, delivered, error (mine); delivered (theirs)
         // Changed by its author (Android MessageEntity.editedAt): "edited" before the time.
@@ -126,6 +126,9 @@ final class ChatStore: ObservableObject {
         }
         if let i = conversations.firstIndex(where: { $0.id == peer }) {
             guard !conversations[i].messages.contains(where: { $0.id == message.id }) else { return false }
+            // Strictly after the latest one already here (Android CouraRepository.nextMessageTs):
+            // the conversation only grows forward, whichever phone's clock is off.
+            if let last = conversations[i].messages.map(\.ts).max(), message.ts <= last { message.ts = last + 1 }
             conversations[i].messages.append(message)
             conversations[i].started = true
             conversations[i].messages.sort { $0.ts < $1.ts }

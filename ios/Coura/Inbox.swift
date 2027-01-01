@@ -88,6 +88,10 @@ final class Inbox: ObservableObject {
     // Group envelopes are left out: a group message may wait for its sender key, and is read again.
     // Saved one round later, once what they brought is in the conversations.
     private static let handledKey = "coura.inboxHandled"
+    private static let caughtUpKey = "coura.inboxCaughtUp"
+    // Group keys that could not be opened, already reported (see "group_skdm").
+    private var skdmReported = Set<String>()
+    private static let backdateMargin = 2 * 24 * 3600 + 3600
     private var handledLoaded = false
     private var handledOrder: [String] = []
     private var toKeep: [String] = []
@@ -131,8 +135,35 @@ final class Inbox: ObservableObject {
     func refresh(myId: String, myPubkeyHex: String, privkey: Data, store: FileKeyValueStore, relays: RelayPool) async {
         loadHandled()
         keepHandled()
-        let since = Int(TrustedClock.now) - 3 * 24 * 3600
-        let events = await relays.query(["kinds": [Publisher.kindMessage], "#p": [myPubkeyHex], "since": since], timeout: 6)
+        // From the saved catch-up point, 30 days back at most (Android NostrMessageManager): a phone
+        // off for days still finds what came meanwhile. Envelopes are backdated up to 48 h (NIP-59),
+        // so the point is read with that margin.
+        let started = Int(TrustedClock.now)
+        let floor = started - 30 * 24 * 3600
+        let saved = AccountSpace.current.defaults.object(forKey: Self.caughtUpKey) as? Int
+        let since = max(floor, (saved ?? floor) - Self.backdateMargin)
+        var events: [[String: Any]] = []
+        var answered = false
+        var until: Int? = nil
+        // A relay answers 500 events at most, newest first: older pages asked while one comes full.
+        for _ in 0..<8 {
+            var filter: [String: Any] = ["kinds": [Publisher.kindMessage], "#p": [myPubkeyHex], "since": since, "limit": 500]
+            if let until { filter["until"] = until }
+            let page = await relays.queryAnswered(filter, timeout: 6)
+            answered = answered || page.answered
+            let known = Set(events.compactMap { $0["id"] as? String })
+            events += page.events.filter { ($0["id"] as? String).map { !known.contains($0) } ?? false }
+            guard page.events.count >= 500, let oldest = page.events.compactMap({ $0["created_at"] as? Int }).min(), oldest > since else { break }
+            until = oldest
+        }
+        defer {
+            // Moved on only once a relay answered, and never past a group message still waiting
+            // (for its sender's key or roster entry), which must be read again after a restart.
+            if answered {
+                let pending = (parked + held).map { Int($0.ts / 1000) }.min()
+                AccountSpace.current.defaults.set(min(started, pending ?? started), forKey: Self.caughtUpKey)
+            }
+        }
         // Oldest first: a sender key comes before the messages it opens.
         let sorted = events.sorted { ($0["created_at"] as? Int ?? 0) < ($1["created_at"] as? Int ?? 0) }
         var newKeys = false
@@ -149,6 +180,9 @@ final class Inbox: ObservableObject {
             if env.payload["groupId"] == nil && !((env.payload["type"] as? String) ?? "").hasPrefix("group") { toKeep.append(id) }
             // Blocked contact: everything from them is ignored, before any routing.
             if blocked.contains(env.from) { continue }
+            // My own messages are ignored, except the remote destruction command, which this
+            // account sends to itself (Android handleIncomingMessage).
+            if env.from.caseInsensitiveCompare(myId) == .orderedSame, env.payload["type"] as? String != "remote_wipe_command" { continue }
             let ts = (env.payload["ts"] as? NSNumber)?.int64Value ?? 0
             switch env.payload["type"] as? String {
             case "message":
@@ -218,8 +252,16 @@ final class Inbox: ObservableObject {
                                                 members: members, description: String((env.payload["description"] as? String ?? "").prefix(200)),
                                                 from: env.from, admins: env.payload["admins"] as? [String] ?? []))
             case "group_skdm":
-                guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store),
-                      let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                // Group keys travel over the 1-to-1 session: one that cannot be opened is the same
+                // lost session as an unreadable message (Android requestSessionReset).
+                guard let text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else {
+                    // Read again every round (group envelopes are not kept as handled): reported once.
+                    if (env.payload["encrypted"] as? String)?.hasPrefix("SIG3.") == true, skdmReported.insert(id).inserted {
+                        unreadable.append((env.from, env.payload["id"] as? String ?? id, ts))
+                    }
+                    continue
+                }
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
                       let gid = obj["groupId"] as? String, let dist = (obj["dist"] as? String).flatMap({ Data(base64Encoded: $0) })
                 else { continue }
                 guard allowed(gid, env.from) else { continue }
