@@ -221,15 +221,29 @@ enum FileTransfer {
     }
 
     // Saved under an anonymous name (the message id), sealed with the account's key (Sealed, as
-    // Android's MediaVault) on top of iOS file protection.
+    // Android's MediaVault) on top of iOS file protection. On disk the name has no extension, as on
+    // Android: what kind of file it is stays hidden. The returned name keeps it, for the readable
+    // copy (players and viewers go by it).
     static func store(_ data: Data, id: String, ext: String) -> String? {
         let name = id.replacingOccurrences(of: "/", with: "_") + (ext.isEmpty ? "" : "." + ext)
-        let url = mediaDir.appendingPathComponent(name)
-        do { try Sealed.write(data, to: url); dropOpened(url); return name } catch { return nil }
+        let url = mediaDir.appendingPathComponent(diskName(name))
+        do {
+            try Sealed.write(data, to: url); dropOpened(url)
+            // An older copy under the full name goes.
+            if ext.isEmpty == false { try? FileManager.default.removeItem(at: mediaDir.appendingPathComponent(name)) }
+            return name
+        } catch { return nil }
     }
 
-    // Where a kept file is on disk (sealed).
-    static func storedURL(_ localName: String) -> URL { mediaDir.appendingPathComponent(localName) }
+    private static func diskName(_ localName: String) -> String { (localName as NSString).deletingPathExtension }
+
+    // Where a kept file is on disk (sealed): its bare name, or the full one for a file kept before.
+    static func storedURL(_ localName: String) -> URL {
+        let bare = mediaDir.appendingPathComponent(diskName(localName))
+        if bare.lastPathComponent == localName || FileManager.default.fileExists(atPath: bare.path) { return bare }
+        let legacy = mediaDir.appendingPathComponent(localName)
+        return FileManager.default.fileExists(atPath: legacy.path) ? legacy : bare
+    }
 
     // A kept file, readable: its plain copy in a private temporary folder, made when first needed
     // and gone when COURA leaves the screen (clearOpened); an older plain file as it is.
