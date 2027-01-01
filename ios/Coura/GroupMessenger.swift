@@ -57,20 +57,22 @@ enum GroupMessenger {
         d.set(Array(list.suffix(500)), forKey: onboardingKey)
     }
 
-    @MainActor private static var onboardingRunning = false
-    @MainActor private static var onboardingTriedAt = Date.distantPast
+    // Per account: each has its own waiting members.
+    @MainActor private static var onboardingRunning: Set<String> = []
+    @MainActor private static var onboardingTriedAt: [String: Date] = [:]
     @MainActor static func retryOnboarding(groups: GroupStore, me: Identity) {
         let d = AccountSpace.current.defaults
         let list = d.stringArray(forKey: onboardingKey) ?? []
-        guard !list.isEmpty, !onboardingRunning, Date().timeIntervalSince(onboardingTriedAt) > 300 else { return }
-        onboardingTriedAt = Date()
+        let space = AccountSpace.current.id
+        guard !list.isEmpty, !onboardingRunning.contains(space), Date().timeIntervalSince(onboardingTriedAt[space] ?? .distantPast) > 300 else { return }
+        onboardingTriedAt[space] = Date()
         // Still a member of a group I administer; the others are dropped.
         let items: [(GroupStore.Group, String)] = list.compactMap { e in
             let p = e.split(separator: "|", maxSplits: 1).map(String.init)
             guard p.count == 2, let g = groups.group(p[0]), g.isAdmin(me.id), g.removedMe != true, g.members.contains(p[1]) else { return nil }
             return (g, p[1])
         }
-        onboardingRunning = true
+        onboardingRunning.insert(space)
         Task {
             var still: [String] = []
             let relays = RelayPool()
@@ -87,7 +89,7 @@ enum GroupMessenger {
             // Entries added meanwhile are kept too.
             let now = d.stringArray(forKey: onboardingKey) ?? []
             d.set(now.filter { !list.contains($0) } + still, forKey: onboardingKey)
-            onboardingRunning = false
+            onboardingRunning.remove(space)
         }
     }
 
