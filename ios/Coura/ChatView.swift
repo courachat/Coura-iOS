@@ -651,6 +651,7 @@ struct ChatView: View {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
+        ConversationTtl.shareFollowed(peerId, chats: chats, account: account)
         let peer = peerId
         let store = account.store
         ProfilePhotos.shared.sendTo(peer, account: account, chats: chats)
@@ -684,6 +685,7 @@ struct ChatView: View {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
+        ConversationTtl.shareFollowed(peerId, chats: chats, account: account)
         let text = spec.fallbackText
         chats.add(.init(id: msgId, text: text, ts: ts, sent: true, status: "sending", expiresAt: ttl.map { ts + $0 * 1000 }, poll: spec.json), peer: peerId)
         let peer = peerId, store = account.store
@@ -719,6 +721,7 @@ struct ChatView: View {
         let msgId = UUID().uuidString.lowercased()
         let ts = Int64(TrustedClock.now * 1000)
         let ttl = chats.effectiveTtl(peerId)
+        ConversationTtl.shareFollowed(peerId, chats: chats, account: account)
         let key = keyMode.key, peer = peerId, store = account.store
         Task {
             // Same metadata removal as any photo sent.
@@ -774,6 +777,7 @@ struct ChatView: View {
         let ts = Int64(TrustedClock.now * 1000)
         // Settings → Chats → Disappearing messages: the delay travels with the message.
         let ttl = chats.effectiveTtl(peerId)
+        ConversationTtl.shareFollowed(peerId, chats: chats, account: account)
         chats.add(.init(id: msgId, text: keyed == nil ? text : "", ts: ts, sent: true, status: "sending", replyTo: replyTo,
                         expiresAt: ttl.map { ts + $0 * 1000 }, preview: keyed == nil ? preview : nil, keyed: keyed), peer: peerId)
         // My profile photo goes along (or its removal), as the privacy setting says.

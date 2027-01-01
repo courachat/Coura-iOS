@@ -19,6 +19,29 @@ enum ConversationTtl {
         return "⏱ " + text
     }
 
+    // A conversation following Settings → Chats tells the other side the delay it follows, once per
+    // value, so both ends keep one rule (Android shareFollowedTtl). Nothing goes while the default is
+    // off and was never shared.
+    static func shareFollowed(_ peer: String, chats: ChatStore, account: Account) {
+        guard chats.conversation(peer)?.ttl == nil, let id = account.couraId, let pub = account.pubkeyHex,
+              let sk = account.privateKey() else { return }
+        let value = ChatPrefs.defaultTtl ?? ChatPrefs.ttlNever
+        let key = "coura.ttlShared." + peer
+        let shared = (account.space.defaults.object(forKey: key) as? NSNumber)?.int64Value
+        if shared == value || (shared == nil && value == ChatPrefs.ttlNever) { return }
+        account.space.defaults.set(NSNumber(value: value), forKey: key)
+        let payload: [String: Any] = ["type": "conversation-ttl-update", "from": id, "to": peer, "messageTtl": value,
+                                      "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased()]
+        Task { _ = try? await Messenger.sendPayload(payload, to: peer, myPubkeyHex: pub, privkey: sk, relays: RelayPool()) }
+    }
+
+    // Settings → Chats changed: every conversation following it shares the new delay at once.
+    static func shareDefaultChange(chats: ChatStore, account: Account) {
+        for c in chats.conversations where c.ttl == nil && c.messages.contains(where: { $0.isSystem != true }) {
+            shareFollowed(c.id, chats: chats, account: account)
+        }
+    }
+
     // Saved here, a line added, and the choice sent to the other side.
     static func choose(_ ttl: Int64, peer: String, chats: ChatStore, account: Account) {
         chats.setTtl(ttl, peer: peer)

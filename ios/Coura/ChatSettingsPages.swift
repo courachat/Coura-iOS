@@ -24,6 +24,8 @@ enum ChatPrefs {
 }
 
 struct DisappearingMessagesView: View {
+    @EnvironmentObject var chats: ChatStore
+    @EnvironmentObject var account: Account
     @AppStorage(ChatPrefs.ttlKey) private var ttl: Int = Int(ChatPrefs.ttlNever)
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -42,7 +44,7 @@ struct DisappearingMessagesView: View {
                             Spacer()
                         }
                         .padding(.vertical, 14).contentShape(Rectangle())
-                        .onTapGesture { ttl = Int(value); dismiss() }
+                        .onTapGesture { ttl = Int(value); ConversationTtl.shareDefaultChange(chats: chats, account: account); dismiss() }
                         .accessibilityIdentifier("ttl-\(value)")
                     }
                 }
