@@ -178,19 +178,37 @@ enum GroupMessenger {
             wire = w
         }
         let blob = wire.base64EncodedString()
-        var delivered = false
-        await withTaskGroup(of: Bool.self) { group in
-            for m in members where m != me.id {
-                group.addTask {
+        // Every member at once; done as soon as one got it (the tick), the others carry on behind:
+        // a single slow member no longer keeps the message on the clock (Android dispatchGroupPayload).
+        let targets = members.filter { $0 != me.id }
+        guard !targets.isEmpty else { return false }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            let first = FirstSuccess(count: targets.count, cont)
+            for m in targets {
+                Task {
                     let payload: [String: Any] = ["type": "group_message", "from": me.id, "to": m, "groupId": gid,
                                                   "msg": blob, "senderId": me.id, "id": messageId, "ts": ts]
-                    return (try? await Messenger.sendPayload(payload, to: m, myPubkeyHex: me.pubkeyHex, privkey: me.privkey,
-                                                             relays: relays)) != nil
+                    first.report((try? await Messenger.sendPayload(payload, to: m, myPubkeyHex: me.pubkeyHex, privkey: me.privkey,
+                                                                   relays: relays)) != nil)
                 }
             }
-            for await ok in group where ok { delivered = true }
         }
-        return delivered
+    }
+
+    // Resumes once: true at the first success, false when every send failed.
+    private final class FirstSuccess: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remaining: Int
+        private var cont: CheckedContinuation<Bool, Never>?
+        init(count: Int, _ cont: CheckedContinuation<Bool, Never>) { remaining = count; self.cont = cont }
+        func report(_ ok: Bool) {
+            lock.lock()
+            remaining -= 1
+            let c: CheckedContinuation<Bool, Never>? = (ok || remaining == 0) ? cont : nil
+            if c != nil { cont = nil }
+            lock.unlock()
+            c?.resume(returning: ok)
+        }
     }
 
     // New members, by the administrator (GroupManager.addMembersToGroup): each gets the group with
