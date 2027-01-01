@@ -93,7 +93,7 @@ enum GroupAdmin {
                                : String(localized: "\(name) is no longer an admin", bundle: AppLanguage.bundle), group: gid)
         Task {
             await send(["type": "group_created", "groupId": gid, "groupName": g.name, "members": g.members, "adminId": g.adminId,
-                        "admins": admins, "relays": [String](), "description": g.description], to: g.members, me: me)
+                        "admins": admins, "relays": g.relays ?? GroupStore.ownRelays, "description": g.description], to: g.members, me: me)
         }
     }
 

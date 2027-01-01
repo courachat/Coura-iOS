@@ -155,6 +155,21 @@ enum Messenger {
     // Any payload to an ID, in a NIP-59 gift wrap (NostrMessageManager.sendMessage). Returns how
     // many relays took it.
     @discardableResult
+    // A group's administrators and relays as its info announces them (Android sendGroupCreatedNotif):
+    // the relays it has, or mine for a group I run that has none yet.
+    @MainActor static func groupAnnounce(_ gid: String) -> (admins: [String], relays: [String]) {
+        let g = Accounts.shared.session(AccountSpace.current.id).groups.group(gid)
+        return (g?.admins ?? [], g?.relays ?? GroupStore.ownRelays)
+    }
+    @MainActor static func groupRelayTargets(_ gid: String) -> [String]? {
+        Accounts.shared.session(AccountSpace.current.id).groups.relayTargets(gid)
+    }
+    // Group messages that may reach someone not listening on the group's relays yet, or any more:
+    // sent both ways (Android NostrMessageManager.GROUP_BOTH_WAYS).
+    static let groupBothWays: Set<String> = ["group_created", "group-join-request", "group-join-approved", "group-join-denied",
+                                             "group-join-cancel", "group-kicked", "group-left-rejected", "group-add-rejected",
+                                             "group-info-request"]
+
     static func sendPayload(_ payload: [String: Any], to alias: String, myPubkeyHex: String, privkey: Data,
                             relays: RelayPool, caller: String = #fileID, line: Int = #line) async throws -> Int {
         // A link conversation: the payload (a call signal, an instruction) as the message's text.
@@ -166,7 +181,16 @@ enum Messenger {
         let p = try await peer(alias, relays: relays)
         let wrap = try giftWrap(jsonString(payload), senderPrivkey: privkey, senderPubkeyHex: myPubkeyHex,
                                 recipientPubkeyHex: p.pubkeyHex, recipientKem: p.envKem)
-        let sent = await relays.publish(Publisher.eventJson(wrap), caller: caller, line: line)
+        // A group's traffic goes to that group's relays (GROUPS.md §5); what may reach someone not
+        // listening there goes the one-to-one way as well.
+        let gid = payload["groupId"] as? String ?? ""
+        let targets = gid.isEmpty ? nil : await groupRelayTargets(gid)
+        let oneToOne = targets == nil || groupBothWays.contains(payload["type"] as? String ?? "")
+        let onGroup = targets.map { RelayPool(relays: $0) }
+        let event = Publisher.eventJson(wrap)
+        let sentGroup = onGroup == nil ? 0 : await onGroup!.publish(event, caller: caller, line: line)
+        let sentOwn = oneToOne ? await relays.publish(event, caller: caller, line: line) : 0
+        let sent = max(sentGroup, sentOwn)
         if sent == 0 { throw Failure.notPublished }
         return sent
     }

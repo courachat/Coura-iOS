@@ -29,9 +29,10 @@ enum GroupMessenger {
         await withTaskGroup(of: (String, Bool).self) { group in
             for member in members where member != me.id {
                 group.addTask {
+                    let info = await Messenger.groupAnnounce(gid)
                     let created: [String: Any] = [
                         "type": "group_created", "from": me.id, "to": member, "groupId": gid, "groupName": name,
-                        "members": members, "adminId": adminId, "admins": [String](), "relays": [String](),
+                        "members": members, "adminId": adminId, "admins": info.admins, "relays": info.relays,
                         "description": description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
                     ]
                     let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex,
@@ -79,7 +80,7 @@ enum GroupMessenger {
             for (g, member) in items {
                 let created: [String: Any] = [
                     "type": "group_created", "from": me.id, "to": member, "groupId": g.id, "groupName": g.name,
-                    "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": [String](),
+                    "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": g.relays ?? GroupStore.ownRelays,
                     "description": g.description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
                 ]
                 let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)) != nil
@@ -198,10 +199,11 @@ enum GroupMessenger {
                            description: String, me: Identity, relays: RelayPool) async {
         guard let dist = try? distribution(gid, me: me) else { return }
         let all = existing + new.filter { !existing.contains($0) }
+        let info = await Messenger.groupAnnounce(gid)
         for member in new {
             let created: [String: Any] = [
                 "type": "group_created", "from": me.id, "to": member, "groupId": gid, "groupName": name,
-                "members": all, "adminId": adminId, "admins": [String](), "relays": [String](),
+                "members": all, "adminId": adminId, "admins": info.admins, "relays": info.relays,
                 "description": description, "ts": nowMs(), "id": UUID().uuidString.lowercased(),
             ]
             let notified = (try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: relays)) != nil

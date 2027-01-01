@@ -238,7 +238,7 @@ extension GroupMessenger {
     static func sendInfo(_ g: GroupStore.Group, to member: String, me: Identity) async {
         let created: [String: Any] = [
             "type": "group_created", "from": me.id, "to": member, "groupId": g.id, "groupName": g.name,
-            "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": [String](),
+            "members": g.members, "adminId": g.adminId, "admins": g.admins ?? [], "relays": g.relays ?? [],
             "description": g.description, "ts": Int64(TrustedClock.now * 1000), "id": UUID().uuidString.lowercased(),
         ]
         _ = try? await Messenger.sendPayload(created, to: member, myPubkeyHex: me.pubkeyHex, privkey: me.privkey, relays: RelayPool())

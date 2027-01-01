@@ -38,7 +38,7 @@ final class Inbox: ObservableObject {
         defer { clearedBy = []; groupUpdates = []; wipeCommands = [] }
         return (clearedBy, groupUpdates, wipeCommands)
     }
-    struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String; var admins: [String] = [] }
+    struct GroupInvite { let id: String; let name: String; let adminId: String; let members: [String]; let description: String; let from: String; var admins: [String] = []; var relays: [String]? = nil; var ts: Int64 = 0 }
     struct GroupMessage { let id: String; let groupId: String; let senderId: String; let text: String; let ts: Int64; var replyTo: String? = nil; var poll: String? = nil; var file: Attachment? = nil; var preview: LinkPreview? = nil; var expiresAt: Int64? = nil; var mentions: [[String: String]]? = nil }
     // Group instructions from an administrator, checked when applied: settings, deletion, removals.
     private(set) var groupCommands: [(type: String, from: String, payload: [String: Any])] = []
@@ -134,7 +134,8 @@ final class Inbox: ObservableObject {
 
     // Reads the gift wraps addressed to this account and opens the new ones. Gift wraps carry a
     // time shifted up to 48 h into the past, so the window starts further back.
-    func refresh(myId: String, myPubkeyHex: String, privkey: Data, store: FileKeyValueStore, relays: RelayPool) async {
+    // extra: the relays only some group uses (GROUPS.md §5), read too.
+    func refresh(myId: String, myPubkeyHex: String, privkey: Data, store: FileKeyValueStore, relays: RelayPool, extra: RelayPool? = nil) async {
         loadHandled()
         keepHandled()
         // From the saved catch-up point, 30 days back at most (Android NostrMessageManager): a phone
@@ -151,7 +152,11 @@ final class Inbox: ObservableObject {
         for _ in 0..<8 {
             var filter: [String: Any] = ["kinds": [Publisher.kindMessage], "#p": [myPubkeyHex], "since": since, "limit": 500]
             if let until { filter["until"] = until }
-            let page = await relays.queryAnswered(filter, timeout: 6)
+            var page = await relays.queryAnswered(filter, timeout: 6)
+            if let extra {
+                let more = await extra.queryAnswered(filter, timeout: 6)
+                page = (page.events + more.events, page.answered || more.answered)
+            }
             answered = answered || page.answered
             let known = Set(events.compactMap { $0["id"] as? String })
             events += page.events.filter { ($0["id"] as? String).map { !known.contains($0) } ?? false }
@@ -253,7 +258,8 @@ final class Inbox: ObservableObject {
                       let members = env.payload["members"] as? [String], members.contains(myId) else { continue }
                 groupInvites.append(GroupInvite(id: gid, name: name, adminId: env.payload["adminId"] as? String ?? env.from,
                                                 members: members, description: String((env.payload["description"] as? String ?? "").prefix(200)),
-                                                from: env.from, admins: env.payload["admins"] as? [String] ?? []))
+                                                from: env.from, admins: env.payload["admins"] as? [String] ?? [],
+                                                relays: env.payload["relays"] as? [String], ts: ts))
             case "group_skdm":
                 // Group keys travel over the 1-to-1 session: one that cannot be opened is the same
                 // lost session as an unreadable message (Android requestSessionReset).

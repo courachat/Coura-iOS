@@ -49,6 +49,11 @@ final class GroupStore: ObservableObject {
         var removedMe: Bool? = nil
         // Added, but their app has not taken the group yet (offline, or it may refuse): "Pending".
         var pending: [String]? = nil
+        // The relays its traffic goes to (GROUPS.md §5), the main administrator's choice: empty for
+        // the COURA relays. After a move the old ones stay in use for 30 days.
+        var relays: [String]? = nil
+        var oldRelays: [String]? = nil
+        var oldRelaysUntil: Int64? = nil
         func isAdmin(_ id: String) -> Bool { id == adminId || (admins ?? []).contains(id) }
         var pinned: Bool? = nil
         var isPinned: Bool { pinned ?? false }
@@ -78,6 +83,35 @@ final class GroupStore: ObservableObject {
     }
 
     func group(_ id: String) -> Group? { groups.first { $0.id == id } }
+
+    // Where a group's traffic goes (Android CouraInitializer.groupRelayUrls): its relays, the old ones
+    // too for 30 days after a move, the COURA relays for an empty list. nil when it is not a group
+    // of mine (the one-to-one way then).
+    func relayTargets(_ gid: String) -> [String]? {
+        guard let g = group(gid), g.removedMe != true else { return nil }
+        let now = Int64(TrustedClock.now * 1000)
+        var sets = [g.relays ?? []]
+        if let old = g.oldRelays, (g.oldRelaysUntil ?? 0) > now, Set(old) != Set(g.relays ?? []) { sets.append(old) }
+        let coura = RelaySettings.enabledDefaults.isEmpty ? RelayPool.defaultRelays : RelaySettings.enabledDefaults
+        return Array(NSOrderedSet(array: sets.flatMap { $0.isEmpty ? coura : $0 })) as? [String]
+    }
+
+    // The relays an administrator's own groups live on: its own active relays once the COURA relays
+    // are off, none (the COURA relays) otherwise (Android ownChannelRelays).
+    static var ownRelays: [String] {
+        RelaySettings.useDefaults ? [] : RelaySettings.custom.filter { $0.active }.map { $0.address }.filter { !RelayPool.unusable.contains($0) }
+    }
+
+    // The main administrator moved the group (or announced it): kept, the previous ones for 30 days.
+    func setRelays(_ relays: [String], group id: String) {
+        guard let i = groups.firstIndex(where: { $0.id == id }), Set(groups[i].relays ?? []) != Set(relays) || groups[i].relays == nil else { return }
+        if let old = groups[i].relays, Set(old) != Set(relays) {
+            groups[i].oldRelays = old
+            groups[i].oldRelaysUntil = Int64(TrustedClock.now * 1000) + 30 * 86_400_000
+        }
+        groups[i].relays = relays
+        save()
+    }
 
     var memberSets: [String: Set<String>] { Dictionary(uniqueKeysWithValues: groups.map { ($0.id, Set($0.members)) }) }
 

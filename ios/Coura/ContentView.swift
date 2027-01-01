@@ -258,7 +258,11 @@ struct SessionRunner: ViewModifier {
                     inbox.blocked = Set(BlockList.shared.contacts.keys)
                     let inboxRelays = RelayPool()
                     inboxRelays.authSigner = RelayPool.authSigner(pub: pub, sk: sk)
-                    await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: inboxRelays)
+                    // The relays only a group of mine uses: read as well (Android refreshGroupRelays).
+                    let groupOnly = Set(groups.groups.compactMap { groups.relayTargets($0.id) }.flatMap { $0 }).subtracting(RelaySettings.active)
+                    let groupRelays = groupOnly.isEmpty ? nil : RelayPool(relays: groupOnly.sorted())
+                    groupRelays?.authSigner = inboxRelays.authSigner
+                    await inbox.refresh(myId: id, myPubkeyHex: pub, privkey: sk, store: account.store, relays: inboxRelays, extra: groupRelays)
                     // Link conversations: their own channels; a new one shows under the declared name.
                     inbox.absorb(await LinkEngine.shared.poll())
                     // A link contact changed the name it shows me: the conversation follows unless I
@@ -399,15 +403,27 @@ struct SessionRunner: ViewModifier {
                             if groups.group(g.id) == nil { GroupRecovery.shared.refused(g, me: meG) }
                             continue
                         }
-                        let isNew = groups.group(g.id) == nil
+                        let existing = groups.group(g.id)
+                        let isNew = existing == nil
+                        // Already in it: only an administrator's word changes the group; the main
+                        // one's alone changes its administrators, description and relays, and an
+                        // older info than the last applied never does (Android handleGroupCreatedNotif).
+                        let alreadyMember = existing?.members.contains(id) ?? false
+                        if let existing, alreadyMember, !existing.isAdmin(g.from) { continue }
+                        let infoTsKey = "coura.groupInfoTs." + g.id
+                        let lastInfoTs = (account.space.defaults.object(forKey: infoTsKey) as? NSNumber)?.int64Value ?? 0
+                        let fromMain = (existing == nil || !alreadyMember || g.from == existing?.adminId) && g.ts >= lastInfoTs
+                        if fromMain { account.space.defaults.set(NSNumber(value: g.ts), forKey: infoTsKey) }
                         // A group I asked to join: open it once its info arrives.
                         if GroupJoin.shared.pending.contains(g.id) {
                             GroupJoin.shared.donePending(g.id)
                             if GroupJoin.shared.waiting?.groupId == g.id { GroupJoin.shared.waiting = nil; CallLinkSignals.shared.openChat = g.id }
                         }
-                        groups.upsert(id: g.id, name: g.name, adminId: g.adminId, members: g.members, description: g.description)
+                        groups.upsert(id: g.id, name: g.name, adminId: fromMain ? g.adminId : existing?.adminId ?? g.adminId, members: g.members,
+                                      description: fromMain ? g.description : existing?.description ?? g.description)
+                        if fromMain, let r = g.relays { groups.setRelays(r, group: g.id) }
                         // The administrators come only from the main one.
-                        if g.from == g.adminId {
+                        if fromMain {
                             let before = Set(groups.group(g.id)?.admins ?? [])
                             let after = g.admins.filter { g.members.contains($0) }
                             groups.setAdmins(after, group: g.id)
@@ -443,6 +459,13 @@ struct SessionRunner: ViewModifier {
                     Drafts.shared.purge()
                     Outbox.retry(account: account, chats: chats, groups: groups)
                     GroupMessenger.retryOnboarding(groups: groups, me: me)
+                    // Groups I run follow my relay setting; their members are told (Android followOwnRelays).
+                    let own = GroupStore.ownRelays
+                    for g in groups.groups where g.adminId == id && g.removedMe != true && Set(g.relays ?? []) != Set(own) {
+                        groups.setRelays(own, group: g.id)
+                        guard let moved = groups.group(g.id) else { continue }
+                        for m in moved.members where m != id { Task { await GroupMessenger.sendInfo(moved, to: m, me: me) } }
+                    }
                     // Messages of a group not known yet wait for its info (asked by GroupRecovery.tick).
                     for m in GroupRecovery.shared.takeReady(groups) + inbox.takeGroupMessages() {
                         guard let g = groups.group(m.groupId) else {
