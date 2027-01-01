@@ -289,7 +289,9 @@ enum ChannelCreator {
     // under the hybrid key made from the reader's Kyber key.
     static func admit(_ id: String) async {
         guard let c = ChannelStore.shared.channel(id), var o = own(id) else { return }
-        let open = o.links.filter { !$0.closed && ($0.expiresAt == 0 || $0.expiresAt > ChannelEngine.now()) }
+        // Timed links a little past their end too: a packet written before it is still answered,
+        // a later one refused (Android: ts > expiresAt → "expired").
+        let open = o.links.filter { !$0.closed && ($0.expiresAt == 0 || $0.expiresAt > ChannelEngine.now() - 3 * 86_400) }
         let since = max(0, o.lastJoinScan - 3 * 86_400)
         for l in open {
             guard let tag = try? couraChannelJoinTag(invitePkHex: l.invitePk) else { continue }
@@ -299,30 +301,51 @@ enum ChannelCreator {
                       let j = try? couraChannelOpenJoin(inviteSk: l.inviteSk, sealed: content),
                       !o.answered.contains(j.ephPubHex), !j.kemPk.isEmpty else { continue }
                 o.answered.append(j.ephPubHex)
-                if (c.blocked ?? []).contains(j.memberPkHex) { continue }
-                if let r = o.removed?[j.memberPkHex], (l.createdAt ?? 0) < r { continue }
-                // A single-use link admits one pseudonym, then says it is used (§3.4).
-                if l.kind == "single", let i = o.links.firstIndex(where: { $0.invitePk == l.invitePk }) {
-                    if let used = o.links[i].usedBy, used != j.memberPkHex { continue }
-                    if o.links[i].usedBy == nil {
-                        o.links[i].usedBy = j.memberPkHex
-                        save(id, o)
-                        await publishLinkItem(id, invitePk: l.invitePk, closed: false)
-                    }
-                }
-                if let m = o.members.firstIndex(where: { $0.pk == j.memberPkHex }), o.members[m].joinTs >= Int64(j.ts) { continue }
-                // A full room takes no newcomer (§15).
-                if let max = c.maxMembers, max > 0, !o.members.contains(where: { $0.pk == j.memberPkHex }), o.members.count + 1 >= max { continue }
+                let ts = Int64(j.ts)
+                // The signed time of writing: one beyond tomorrow is not a real packet (Android).
+                if ts > ChannelEngine.now() + 86_400 { continue }
+                if let m = o.members.firstIndex(where: { $0.pk == j.memberPkHex }), o.members[m].joinTs >= ts { continue }
                 guard let pq = try? couraChannelMemberEncapsulate(channelSk: o.channelSk, memberPkHex: j.memberPkHex, kemPk: j.kemPk) else { continue }
+                // Refused readers are told why, under their hybrid key (Android "refused" + reason),
+                // instead of waiting for ever.
+                let current = o.links.first(where: { $0.invitePk == l.invitePk }) ?? l
+                let isMember = o.members.contains(where: { $0.pk == j.memberPkHex })
+                var refusal: String?
+                if (c.blocked ?? []).contains(j.memberPkHex) { refusal = "blocked" }
+                else if current.closed { refusal = "disabled" }
+                else if current.expiresAt != 0 && ts > current.expiresAt { refusal = "expired" }
+                else if current.kind == "single", let used = current.usedBy, used != j.memberPkHex { refusal = "used" }
+                else if let r = o.removed?[j.memberPkHex], (l.createdAt ?? 0) <= r { refusal = "removed" }
+                // A full room takes no newcomer (§15).
+                else if let max = c.maxMembers, max > 0, !isMember, o.members.count + 1 >= max { refusal = "full" }
+                if let refusal {
+                    await sendRefused(c, o, memberPk: j.memberPkHex, pq: pq.conv, kemCt: pq.kemCt, reason: refusal)
+                    continue
+                }
+                // A single-use link admits one pseudonym, then says it is used (§3.4).
+                if current.kind == "single", current.usedBy == nil, let i = o.links.firstIndex(where: { $0.invitePk == l.invitePk }) {
+                    o.links[i].usedBy = j.memberPkHex
+                    save(id, o)
+                    await publishLinkItem(id, invitePk: l.invitePk, closed: false)
+                }
                 let now = ChannelEngine.now()
+                // Many automatic admissions in the last hour: the next ones wait for the creator, as
+                // with approval, and it is told once an hour (Android ADMISSION_SURGE, 30): a flood of
+                // fake readers through an open link becomes visible instead of silent.
+                let surge = o.approve != true && !isMember && o.members.filter { $0.joinedAt >= now - 3600 }.count >= 30
                 // Approval: the newcomer waits for the creator's answer.
-                if o.approve == true && !o.members.contains(where: { $0.pk == j.memberPkHex }) {
+                if (o.approve == true || surge) && !isMember {
                     var p = o.pending ?? []
                     p.removeAll { $0.pk == j.memberPkHex }
                     p.append(OwnMember(pk: j.memberPkHex, joinedAt: now, pq: pq.conv, kemCt: pq.kemCt, joinTs: Int64(j.ts)))
                     o.pending = p
                     save(id, o)
-                    Notifier.shared.message(conversation: id, sender: c.name, text: String(localized: "New request to join", bundle: AppLanguage.bundle), muted: false)
+                    let surgeKey = "coura.channelSurgeAt." + id
+                    let told = (AccountSpace.current.defaults.object(forKey: surgeKey) as? NSNumber)?.int64Value ?? 0
+                    if !surge || now - told >= 3600 {
+                        if surge { AccountSpace.current.defaults.set(NSNumber(value: now), forKey: surgeKey) }
+                        Notifier.shared.message(conversation: id, sender: c.name, text: String(localized: "New request to join", bundle: AppLanguage.bundle), muted: false)
+                    }
                     continue
                 }
                 o.members.removeAll { $0.pk == j.memberPkHex }
@@ -348,6 +371,17 @@ enum ChannelCreator {
         o.noteJoin(memberPk, at: joined.joinedAt)
         save(id, o)
         await welcome(c, o, memberPk: memberPk)
+    }
+
+    // A reader told it is refused, and why (blocked, disabled, expired, used, removed, full).
+    private static func sendRefused(_ c: ChannelRec, _ o: ChannelOwn, memberPk: String, pq: Data, kemCt: Data, reason: String) async {
+        guard let conv = try? couraChannelMemberConv(ownSk: o.channelSk, otherPkHex: memberPk) else { return }
+        let t = ChannelEngine.now()
+        guard let tag = try? couraChannelMemberTag(memberConv: conv, epoch: couraChannelEpoch(timeSecs: UInt64(t))),
+              let w = try? couraChannelWrap(signingSk: o.channelSk, content: jsonString(["t": "refused", "reason": reason]), createdAt: UInt64(t),
+                                            publishedAt: UInt64(t), convKey: pq, tag: tag, expiration: nil, kemCt: kemCt, staffTagKey: nil, powBits: 0)
+        else { return }
+        _ = await pool(c).publish(Publisher.eventJson(w.outer))
     }
 
     // Declined: told so, under its hybrid key.
