@@ -59,11 +59,14 @@ struct ChatView: View {
     @ObservedObject private var keyMode = KeyMode.shared
     @ObservedObject private var polls = PollStore.shared
     @ObservedObject private var keyedPre = KeyedPredownload.shared
+    @ObservedObject private var downloads = MediaDownloads.shared
 
     var body: some View {
         let conv = chats.conversation(peerId)
         // A file received in key mode shows once downloaded (Android KeyedFilePreDownloadCache).
         let messages = (conv?.messages ?? []).filter { m in
+            // A voice or view-once message shows once its file is here (a failure shows it, to retry).
+            if !m.sent, downloads.hidesWhileArriving(m.id) { return false }
             guard !m.sent, let u = m.keyedFileUrl, !u.isEmpty, m.keyed != nil else { return true }
             if keyedPre.isReady(m.id) { return true }
             keyedPre.ensure(m.id, url: u)

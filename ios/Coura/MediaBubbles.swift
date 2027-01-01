@@ -11,6 +11,10 @@ final class MediaDownloads: ObservableObject {
     static let shared = MediaDownloads()
     @Published private(set) var running: Set<String> = []
     @Published private(set) var failed: Set<String> = []
+    // Received voice and view-once messages fetched by themselves: their bubble appears only once
+    // the file is here (Android IncomingFileMessage downloads them before storing the message).
+    @Published private(set) var arriving: Set<String> = []
+    func hidesWhileArriving(_ id: String) -> Bool { arriving.contains(id) && running.contains(id) }
     // Share received of each running download, by whole percent (Android's "42%").
     @Published private(set) var percent: [String: Int] = [:]
     // Paused by a tap (Android PendingDownloadState): what was received is kept and the next tap
@@ -157,7 +161,9 @@ final class MediaDownloads: ObservableObject {
         guard f.local == nil, let keyB64 = f.key, let key = Data(base64Encoded: keyB64) else { return }
         if !paused.contains(id) { percent[id] = nil }
         running.insert(id); failed.remove(id); paused.remove(id)
+        if auto && (f.isVoice || f.viewOnce == true) { arriving.insert(id) }
         Task {
+            defer { arriving.remove(id) }
             var body: Data? = nil
             if let url = f.url { body = await download(url, id: id) }
             tasks[id] = nil

@@ -54,6 +54,7 @@ struct GroupChatView: View {
     @State private var choosing = false
     @ObservedObject private var calls = GroupCallEngine.shared
     @ObservedObject private var polls = PollStore.shared
+    @ObservedObject private var downloads = MediaDownloads.shared
     var onLeft: () -> Void = {}
 
     // A member shows under the name this phone gave them, else their ID.
@@ -176,7 +177,8 @@ struct GroupChatView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         EncryptionBanner(wallpaper: ChatLooks.wallpaper(for: groupId))
-                        let msgs = group?.messages ?? []
+                        // A voice or view-once message shows once its file is here, as in a chat.
+                        let msgs = (group?.messages ?? []).filter { $0.sent || !downloads.hidesWhileArriving($0.id) }
                         ForEach(msgs.indices, id: \.self) { i in
                             // The day's name before its first message (Android DayLabel).
                             if i == 0 || !Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(msgs[i].ts) / 1000),
