@@ -245,7 +245,12 @@ enum ChannelEngine {
         }
         // The channel's own latest item wins; else the latest one (an administrator's link).
         let own = items.filter { $0.signer == link.channelPkHex }
-        return (own.isEmpty ? items : own).max(by: { $0.at < $1.at })?.item
+        // Who signed it travels with it ("_signer"): a link item not from the channel must come from
+        // a current administrator, checked once meta is read (see join).
+        guard let best = (own.isEmpty ? items : own).max(by: { $0.at < $1.at }) else { return nil }
+        var item = best.item
+        item["_signer"] = best.signer
+        return item
     }
 
     private static func refusal(_ link: ChannelLinkFfi, _ item: [String: Any]?, member: String) -> Refusal? {
@@ -322,8 +327,19 @@ enum ChannelEngine {
         for k in keys where !c.keys.contains(where: { $0.g == k.g }) { c.keys.append(k) }
         c.relays = (item?["relays"] as? [String]) ?? link.relays
         if c.joinState == "refused" { c.joinState = "pending" }
+        let existed = store.channel(link.channelPkHex) != nil
         store.upsert(c)
         await sync(c.id)
+        // A link made by an administrator (§3.4): kept only if meta lists its maker as a current
+        // administrator; otherwise the channel closes again as if the link were closed (Android).
+        // Without keys (approval, §6) nothing can be read yet: the creator's answer is the check.
+        if let signer = item?["_signer"] as? String, signer != link.channelPkHex, !keys.isEmpty {
+            let admins = store.channel(link.channelPkHex)?.admins ?? []
+            if !admins.contains(where: { $0.pk == signer && $0.until == nil }) {
+                if !existed { store.remove(link.channelPkHex) }
+                return .closed
+            }
+        }
         // The join packet: a sealed proof of the pseudonym, from a throwaway key (§6).
         if let sealed = try? couraChannelSealJoin(invitePkHex: link.invitePkHex, memberSk: member.secret, ts: UInt64(now())),
            let joinTag = try? couraChannelJoinTag(invitePkHex: link.invitePkHex) {

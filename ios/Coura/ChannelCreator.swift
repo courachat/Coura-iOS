@@ -57,6 +57,19 @@ enum ChannelCreator {
         return RelayPool(relays: Array(NSOrderedSet(array: current + previous)) as? [String] ?? current)
     }
 
+    // Creator: my open links published again once a day (Android republishOwnLinks), so a relay that
+    // dropped one (retention, pruning) has it back the next day and the link keeps working.
+    static func republishOwnLinks(_ id: String) async {
+        guard let o = own(id) else { return }
+        let key = "coura.channelLinksAt." + id
+        let t = ChannelEngine.now()
+        guard t - ((AccountSpace.current.defaults.object(forKey: key) as? NSNumber)?.int64Value ?? 0) >= 86_400 else { return }
+        for l in o.links where !l.closed && l.madeBy == nil && (l.expiresAt == 0 || l.expiresAt > t) {
+            await publishLinkItem(id, invitePk: l.invitePk, closed: false)
+        }
+        AccountSpace.current.defaults.set(NSNumber(value: t), forKey: key)
+    }
+
     // Creator side (§3.5): the channel follows my relay setting (Android followOwnRelays). The new
     // list goes out in meta and in the open link items, on the old relays too, kept 30 days.
     static func followOwnRelays(_ id: String) async {

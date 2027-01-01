@@ -569,7 +569,7 @@ struct SessionRunner: ViewModifier {
                         for c in ChannelStore.shared.channels {
                             // My own channels: the readers who joined get their welcome; a room's
                             // messages are read by everyone, its creator included.
-                            if ChannelCreator.isMine(c.id) { await ChannelCreator.followOwnRelays(c.id); await ChannelCreator.admit(c.id); if !c.isRoom { await ChannelInbox.sync(c.id); await AdminLinks.adopt(c.id); await ChannelViews.count(c.id) } }
+                            if ChannelCreator.isMine(c.id) { await ChannelCreator.followOwnRelays(c.id); await ChannelCreator.republishOwnLinks(c.id); await ChannelCreator.admit(c.id); if !c.isRoom { await ChannelInbox.sync(c.id); await AdminLinks.adopt(c.id); await ChannelViews.count(c.id) } }
                             if !ChannelCreator.isMine(c.id) || c.isRoom { await ChannelEngine.sync(c.id) }
                         }
                     }
