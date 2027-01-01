@@ -188,7 +188,8 @@ final class Inbox: ObservableObject {
             case "message":
                 // The id the sender gave the message (receipts answer with it).
                 let msgId = env.payload["id"] as? String ?? id
-                if env.payload["allowReceipts"] as? Bool == true { allowIds.insert(msgId) }
+                // Allowed unless the sender says otherwise (Android: permissive default when missing).
+                if env.payload["allowReceipts"] as? Bool != false { allowIds.insert(msgId) }
                 guard var text = Inbox.signalDecrypt(env.payload, from: env.from, myId: myId, store: store) else {
                     clog("INBOX", "\(AccountSpace.current.id.prefix(4)): a message not decrypted (\((env.payload["encrypted"] as? String).map { String($0.prefix(7)) } ?? "none"))")
                     if (env.payload["encrypted"] as? String)?.hasPrefix("SIG3.") == true { unreadable.append((env.from, msgId, ts)) }

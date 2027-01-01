@@ -85,7 +85,7 @@ final class ChatStore: ObservableObject {
             let t = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if CouraLink.isType(t, "join") || GroupLinkCard.parts(t) != nil { return String(localized: "COURA group invitation", bundle: AppLanguage.bundle) }
             if CouraLink.isType(t, "call") { return String(localized: "COURA call invitation", bundle: AppLanguage.bundle) }
-            if CouraLink.isType(t, "invite") { return String(localized: "Invitation link", bundle: AppLanguage.bundle) }
+            if CouraLink.isType(t, "invite") || CouraLink.isType(t, "add") { return String(localized: "Invitation link", bundle: AppLanguage.bundle) }
             return m.text
         }
 

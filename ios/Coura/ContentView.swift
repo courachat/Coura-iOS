@@ -313,8 +313,10 @@ struct SessionRunner: ViewModifier {
                         if chats.add(.init(id: m.id, text: m.text, ts: m.ts, sent: false, status: "delivered", replyTo: m.replyTo, expiresAt: deadline, file: m.file, poll: m.poll, preview: m.preview, keyed: m.keyed, keyedFileUrl: m.keyedFileUrl, allowReceipts: inbox.allowsReceipts(m.id) ? true : nil), peer: m.from) {
                             if let f = m.file { MediaDownloads.autoDownload(f, message: m.id, peer: m.from, chats: chats) }
                             if let c = chats.conversation(m.from) {
-                                let body = m.keyed != nil ? String(localized: "Encrypted — enter the key", bundle: AppLanguage.bundle)
-                                    : PollSpec.parse(json: m.poll).map { "📊 " + $0.question } ?? m.file.map { Notifier.shared.fileText($0) } ?? LongText.displayText(m.text)
+                                // As Android: a keyed message is only "New message", a COURA link a readable label.
+                                let body = m.keyed != nil ? String(localized: "New message", bundle: AppLanguage.bundle)
+                                    : m.file.map { Notifier.shared.fileText($0) }
+                                    ?? chats.message(m.id, peer: m.from).map { ChatStore.Conversation.preview($0) } ?? LongText.displayText(m.text)
                                 Notifier.shared.message(conversation: m.from, sender: c.name, text: LongText.displayText(body), muted: c.isMuted, messageId: m.id, expiresAt: deadline, lineKey: m.file?.gridId)
                             }
                             let receipt = jsonString(["isDeliveryReceipt": true, "messageId": m.id])
